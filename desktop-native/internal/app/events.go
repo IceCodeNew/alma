@@ -709,8 +709,10 @@ func (a *App) sendTo(threadID, text string) {
 		ux50Since[threadID] = time.Now() // the server's echo finds it generating already
 		ts.lastStreamAt = time.Now()
 	}
+	back, sent := a.held.hold(threadID) // send_hold.go
 	go func() {
-		err := sock.Send(a.ctx, typ, payload)
+		err := sock.SendWait(a.ctx, back, typ, payload)
+		sent()
 		if err != nil {
 			a.update(func() {
 				// The bubble never reached the server: removal with proof,
@@ -727,7 +729,10 @@ func (a *App) sendTo(threadID, text string) {
 					}
 					a.draft[threadID] = text
 				}
-				it := a.pushToast(toastError, i18n.T("chat.sendFailed", "Couldn't send message"), err.Error())
+				it := a.sendFailedToast(err)
+				if it == nil {
+					return
+				}
 				it.action = i18n.T("chat.loadRetry", "Retry")
 				it.onAction = func() {
 					if a.draft[threadID] == text {
@@ -794,6 +799,7 @@ func (a *App) stop(threadID string) {
 	if a.socket == nil {
 		return
 	}
+	a.held.takeBack(threadID) // send_hold.go: a message still waiting for the server
 	send := a.ux34Sender(threadID, a.socket, "stop_generation", map[string]any{"threadId": threadID})
 	go func() { _ = send() }()
 }

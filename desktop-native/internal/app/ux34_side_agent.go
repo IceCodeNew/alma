@@ -222,9 +222,17 @@ type ux34Ticket struct {
 // overtakes its question. Call it on the UI thread and run what it returns
 // off it.
 func (a *App) ux34Sender(key string, sock *api.Socket, typ string, payload map[string]any) func() error {
+	write := func() error { return sock.Send(a.ctx, typ, payload) }
+	if typ != "stop_generation" {
+		back, sent := a.held.hold(key) // send_hold.go
+		write = func() error {
+			defer sent()
+			return sock.SendWait(a.ctx, back, typ, payload)
+		}
+	}
 	ref := a.ux34RefOf(key)
 	if ref == nil {
-		return func() error { return sock.Send(a.ctx, typ, payload) }
+		return write
 	}
 	st := a.ux34S()
 	if st.line == nil {
@@ -259,7 +267,7 @@ func (a *App) ux34Sender(key string, sock *api.Socket, typ string, payload map[s
 			}
 			payload["ephemeralContext"] = text
 		}
-		return sock.Send(a.ctx, typ, payload)
+		return write()
 	}
 }
 

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1227,7 +1228,7 @@ func (a *App) cmpSend(key, typ, text string, atts []*cmpAtt, onErr func(error)) 
 					}
 					a.cmp.atts[key] = append([]*cmpAtt(nil), atts...)
 				}
-				a.showToast("Couldn't send: " + err.Error())
+				a.sendFailedToast(err)
 			})
 			return
 		}
@@ -1455,7 +1456,7 @@ func (a *App) cmpFlushN(key string, n int) {
 	a.cmpSend(key, "generate_response", strings.Join(texts, "\n\n"), atts, func(err error) {
 		// Not sent: back at the head of the line, where it is still seen.
 		a.cmp.queue[key] = append(rows, a.cmp.queue[key]...)
-		a.showToast("Couldn't send: " + err.Error())
+		a.sendFailedToast(err)
 	})
 }
 
@@ -1487,9 +1488,12 @@ func (a *App) cmpSteer(key, id string) {
 		}
 		i := min(idx, len(cur))
 		a.cmp.queue[key] = append(cur[:i:i], append([]*cmpQueued{row}, cur[i:]...)...)
+		if errors.Is(err, api.ErrTakenBack) {
+			return
+		}
 		// Why, too (after T3Code #31283): "the connection closed" tells
 		// what to do next; the bare failure did not.
-		a.pushToast(toastError, i18n.T("chat.queuedMessages.steerError", "Failed to steer the generation. The message is back in the queue."), err.Error())
+		a.pushToast(toastError, i18n.T("chat.queuedMessages.steerError", "Failed to steer the generation. The message is back in the queue."), sendWhy(err))
 	})
 }
 

@@ -196,6 +196,8 @@ type App struct {
 
 	navBack, navFwd []string
 
+	held heldSends // send_hold.go: messages on their way out
+
 	menu          *threadMenuState
 	modelMenuOpen bool
 	cmp           cmpState // the composer (composer_state.go)
