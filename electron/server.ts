@@ -568,6 +568,7 @@ import { getProviderTypeById, getAIModelByProviderId, getUnifiedProvider } from 
 import { withUsageTracking } from './usage-tracking';
 import { goCallSession, runInLlmSession } from './llm-session';
 import { setHerdrCallRelay } from './herdr/client';
+import { embedderOf, fetchMagpieEmbedders, storedEmbeds } from './magpie-embedders';
 import { applyGatewayModelHints, firstOfEachId, gatewayListHeaders, gatewayModelApiFormat, gatewayModelName, isMagpieProvider, resolveCustomApiFormat } from './gateway-model-hints';
 import { modelDisplayName } from './model-display-name';
 import { imagePromptOf } from './image-prompt';
@@ -12227,13 +12228,12 @@ Write it in the same language as the user's message (or the agent's reply if the
                     const baseURL = provider.baseURL || 'https://api.openai.com/v1';
                     const isCustomBaseURL = !!provider.baseURL;
                     try {
-                        const response = await networkFetch(`${baseURL}/models`, {
-                            headers: {
-                                Authorization: `Bearer ${provider.apiKey}`,
-                                'Content-Type': 'application/json',
-                                ...gatewayListHeaders(provider),
-                            },
-                        });
+                        const listHeaders = {
+                            Authorization: `Bearer ${provider.apiKey}`,
+                            'Content-Type': 'application/json',
+                            ...gatewayListHeaders(provider),
+                        };
+                        const response = await networkFetch(`${baseURL}/models`, { headers: listHeaders });
 
                         if (response.ok) {
                             const data = await response.json();
@@ -12250,6 +12250,11 @@ Write it in the same language as the user's message (or the agent's reply if the
                                             magpie: isMagpieProvider(provider),
                                         }),
                                     }))
+                            );
+                            modelsWithCapabilities.push(
+                                ...(await fetchMagpieEmbedders(provider, items, `${baseURL}/models`, listHeaders, id =>
+                                    getModelCapabilitiesForApi(id, 'openai')
+                                ))
                             );
                         } else {
                             const errorText = await response.text().catch(() => response.statusText);
@@ -12822,16 +12827,17 @@ Write it in the same language as the user's message (or the agent's reply if the
                                 ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
                                 : { Authorization: `Bearer ${provider.apiKey}` };
 
+                        const listHeaders = {
+                            ...authHeaders,
+                            'Content-Type': 'application/json',
+                            ...gatewayListHeaders(provider),
+                            ...customHeadersObj,
+                        };
                         let response: Awaited<ReturnType<typeof networkFetch>> | undefined;
+                        let listUrl = '';
                         for (const url of candidateUrls) {
-                            response = await networkFetch(url, {
-                                headers: {
-                                    ...authHeaders,
-                                    'Content-Type': 'application/json',
-                                    ...gatewayListHeaders(provider),
-                                    ...customHeadersObj,
-                                },
-                            });
+                            listUrl = url;
+                            response = await networkFetch(url, { headers: listHeaders });
                             if (response.ok) break;
                             console.warn(`[Models] Custom provider ${url} returned ${response.status} ${response.statusText}.`);
                         }
@@ -12859,6 +12865,11 @@ Write it in the same language as the user's message (or the agent's reply if the
                                         };
                                     })
                             );
+                            modelsWithCapabilities.push(
+                                ...(await fetchMagpieEmbedders(provider, items, listUrl, listHeaders, id =>
+                                    getModelCapabilitiesForApi(id, provider.apiFormat === 'anthropic' ? 'anthropic' : 'custom')
+                                ))
+                            );
                         } else {
                             // Fall through to stored models fallback below
                             throw new Error(response ? `HTTP ${response.status}: ${response.statusText}` : 'no response');
@@ -12879,7 +12890,10 @@ Write it in the same language as the user's message (or the agent's reply if the
                                 stored.map(async m => ({
                                     id: m.id,
                                     name: m.name || m.id,
-                                    capabilities: await getModelCapabilitiesForApi(m.id, 'custom'),
+                                    capabilities: {
+                                        ...(await getModelCapabilitiesForApi(m.id, 'custom')),
+                                        ...(storedEmbeds(m) ? { embedding: true } : {}), // only the gateway could say so
+                                    },
                                 }))
                             );
                         }
@@ -36046,7 +36060,7 @@ ${memoryList}`;
                     type: getEmbeddingSdkType(configuredProvider.type),
                     apiKey: configuredProvider.apiKey || undefined,
                     baseURL,
-                    model: embeddingModel,
+                    model: embedderOf(configuredProvider.availableModels, embeddingModel),
                 };
             }
         }
@@ -36060,7 +36074,7 @@ ${memoryList}`;
                 type: 'openai',
                 apiKey: openaiProvider.apiKey,
                 baseURL,
-                model: embeddingModel,
+                model: embedderOf(openaiProvider.availableModels, embeddingModel),
             };
         }
 

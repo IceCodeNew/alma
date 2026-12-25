@@ -222,7 +222,10 @@ func (a *App) frQsConnect(d *provDef, apiKey string) {
 		if err == nil {
 			if r.Models != nil {
 				for _, m := range r.Models {
-					ids = append(ids, provMID(m))
+					// One that embeds is for memory; a chat can't use it.
+					if caps, _ := m["capabilities"].(map[string]any); !provBool(caps["embedding"]) {
+						ids = append(ids, provMID(m))
+					}
 					avail = append(avail, map[string]any{"id": provMID(m), "name": provMName(m), "isManual": false})
 				}
 			} else {
