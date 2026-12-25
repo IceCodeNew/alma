@@ -19,6 +19,18 @@ alma-server --version
 
 Node.js、原生模块、bun 和 uv 都已内置，不需要再装别的。
 
+### 用 Homebrew
+
+在装了 [Homebrew](https://brew.sh) 的 Linux（x64 或 arm64）上：
+
+```bash
+brew tap yetone/alma https://github.com/yetone/alma-releases
+brew install yetone/alma/alma-server
+brew services start alma-server
+```
+
+最后一行让它在后台运行，并在登录时自动启动。如果服务器上平时没有人登录，再运行 `sudo loginctl enable-linger "$USER"`。服务器会[自己更新](#更新)，`brew upgrade` 可用可不用；用了之后，再运行 `brew services restart alma-server`。
+
 ### 用 Docker
 
 ```bash
