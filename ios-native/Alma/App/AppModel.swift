@@ -537,6 +537,18 @@ final class AppModel {
                 self.handleApproval(e)
             }
         }
+        // Whose chats the bots' and rooms' are, as last time: with the list
+        // below, not after the Mac has answered.
+        let known = threadCache
+        bots.cache = known
+        let knownBots = known.map { known in
+            let mac = pairing.id
+            return Task { [weak self] in
+                let copy = await Task.detached(priority: .userInitiated) { known.bots() }.value
+                guard let self, self.pairing?.id == mac else { return }
+                self.bots.restore(copy)
+            }
+        }
         // The list as it was last time, until the Mac's own answer. Read
         // off the main thread: a Mac with a couple of thousand chats keeps a
         // list of megabytes, and parsing it here held the first frames of
@@ -551,6 +563,7 @@ final class AppModel {
             api.startFrom(Task.detached(priority: .userInitiated) { await copy.value?.listing })
             Task { [weak self] in
                 let cached = await copy.value
+                await knownBots?.value
                 guard let self, let cached, self.pairing?.id == mac, !self.threadsLoaded, self.threads.isEmpty else { return }
                 self.threads = Self.listed(cached.threads)
                 if self.workspaces.isEmpty { self.workspaces = cached.workspaces }
@@ -887,7 +900,7 @@ final class AppModel {
             status = .online
             bootstrapRetryDelay = 2
             learnMacName(api)
-            bots.scheduleRefresh(api)
+            bots.scheduleRefresh(api, restart: true)
             Task { await self.refreshDesktopUpdate() }
             // This Mac is reachable: tell it where to push, and ask the
             // reader once, now that there is something worth hearing about.
@@ -2466,7 +2479,7 @@ final class AppModel {
             personalRuns.changed(api: api)
             // Cards too.
             boards.changed(boardId: nil, api: api)
-            bots.scheduleRefresh(api)
+            bots.scheduleRefresh(api, restart: true)
             refreshContextUsage()
         case "sync_disconnected":
             Log.app.info("sync_disconnected")

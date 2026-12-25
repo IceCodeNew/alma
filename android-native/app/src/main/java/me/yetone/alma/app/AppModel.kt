@@ -660,6 +660,10 @@ class AppModel {
             launch { aps.start() }
             events.collect { if (isActive) handleApproval(it) }
         }
+        // Whose chats the bots' and rooms' are, as last time: before the list
+        // below, not after the computer has answered.
+        bots.cache = threadCache
+        if (!bots.loaded) bots.restore(bots.cache?.bots())
         // The list as it was last time, until the computer's own answer.
         if (!threadsLoaded && threads.isEmpty()) {
             threadCache?.list()?.let { cached ->
@@ -998,7 +1002,7 @@ class AppModel {
             // them (ThreadModel.restoreOutbox).
             for (id in SendOutbox.heldThreadIds(pairing?.id)) if (threadModels[id] == null) threadModel(id)
             learnMacName(api)
-            bots.scheduleRefresh(api)
+            bots.scheduleRefresh(api, restart = true)
             scope.launch { refreshDesktopUpdate() }
             // This Mac is reachable: tell it where to push.
             registerPushDevice()
@@ -2490,7 +2494,7 @@ class AppModel {
                 // Runs may have moved on while the link was down.
                 personalRuns.changed(api)
                 if (boards.computer == null) boards.refresh(api)
-                bots.scheduleRefresh(api)
+                bots.scheduleRefresh(api, restart = true)
                 legionTick++
             }
             "sync_disconnected" -> {

@@ -25,7 +25,22 @@ final class BotsModel {
     private(set) var loaded = false
     private(set) var lastError: String?
 
-    private var reloadTask: Task<Void, Never>?
+    @ObservationIgnored private var reloadTask: Task<Void, Never>?
+    /// Asked for again while a read was under way: one more follows it.
+    @ObservationIgnored private var reloadAgain = false
+    /// `reloadTask` only waits to try a failed read again.
+    @ObservationIgnored private var reloadWaiting = false
+    @ObservationIgnored private var reloadAPI: AlmaAPI?
+    /// Grows as the phone turns to another Mac: a read begun before it
+    /// belongs to the last one.
+    @ObservationIgnored private var generation = 0
+
+    /// Where the bots and rooms are kept between launches.
+    @ObservationIgnored var cache: ThreadCache?
+    @ObservationIgnored private var saved: JSONValue?
+    /// The waits before a failed read is tried again; then the next event,
+    /// or coming back to the app, asks.
+    @ObservationIgnored var retryDelays: [Duration] = [.seconds(1), .seconds(3), .seconds(10), .seconds(30)]
 
     var pendingProposals: [BotProposal] {
         proposals.filter { $0.status == "pending" }
@@ -125,50 +140,138 @@ final class BotsModel {
         }
     }
 
-    func scheduleRefresh(_ api: AlmaAPI?) {
+    /// Reads the bots and rooms again. Asked for while a read is under way,
+    /// one more follows it: a room at work sends an event every few hundred
+    /// milliseconds, and starting over at each left a slow link without the
+    /// lists for as long as the room talked. `restart` is for a link that is
+    /// new, where the read under way may never be answered.
+    func scheduleRefresh(_ api: AlmaAPI?, restart: Bool = false) {
+        guard let api else { return }
+        if reloadTask != nil, !restart, !reloadWaiting, reloadAPI === api {
+            reloadAgain = true
+            return
+        }
         reloadTask?.cancel()
+        reloadAPI = api
+        reloadAgain = false
+        reloadWaiting = false
         reloadTask = Task { [weak self] in
-            await self?.refresh(api)
+            var failures = 0
+            while let self, !Task.isCancelled {
+                self.reloadAgain = false
+                let read = await self.refresh(api)
+                guard !Task.isCancelled else { return }
+                if read {
+                    failures = 0
+                    if self.reloadAgain { continue }
+                } else if failures < self.retryDelays.count {
+                    self.reloadWaiting = true
+                    try? await Task.sleep(for: self.retryDelays[failures])
+                    guard !Task.isCancelled else { return }
+                    self.reloadWaiting = false
+                    failures += 1
+                    continue
+                }
+                self.reloadTask = nil
+                self.reloadAPI = nil
+                return
+            }
         }
     }
 
-    func refresh(_ api: AlmaAPI?) async {
-        guard let api else { return }
-        let started = Date()
+    /// Whether everything was read. The bots, the rooms and the chat apps'
+    /// groups are three requests, and one that fails leaves the other two
+    /// standing: together, a failed list of groups kept every bot and room
+    /// off the chat list, and their chats fell into the projects under it
+    /// (Discord: Elon#24).
+    @discardableResult
+    func refresh(_ api: AlmaAPI?) async -> Bool {
+        guard let api else { return false }
+        let started = Date(), generation = generation
+        async let roomsReq = api.rooms()
+        async let groupsReq = api.groupTargets()
+        var failure: Error?
         do {
-            guard let overview = try await api.botsOverview() else {
+            let overview = try await api.botsOverview()
+            let fetchedRooms: (rooms: [BotRoom], raw: JSONValue)?
+            do { fetchedRooms = try await roomsReq } catch { fetchedRooms = nil; failure = error }
+            guard generation == self.generation, !Task.isCancelled else { return false }
+            guard let overview else {
                 supported = false
                 loaded = true
-                return
+                keep(nil)
+                return true
             }
             supported = true
-            async let roomsReq = api.rooms()
-            async let groupsReq = api.groupTargets()
-            let (fetchedRooms, fetchedGroups) = try await (roomsReq, groupsReq)
             bots = overview.bots
             templates = overview.templates
             proposals = overview.proposals
-            rooms = fetchedRooms
-            // The rooms as read are newer than an event they began after.
-            for (id, at) in thinkingAt where at < started {
-                thinkingAt.removeValue(forKey: id)
-                thinkingByRoom.removeValue(forKey: id)
+            if let fetchedRooms {
+                rooms = fetchedRooms.rooms
+                // The rooms as read are newer than an event they began after.
+                for (id, at) in thinkingAt where at < started {
+                    thinkingAt.removeValue(forKey: id)
+                    thinkingByRoom.removeValue(forKey: id)
+                }
+                keep((overview.raw, fetchedRooms.raw))
             }
+            loaded = true
+        } catch {
+            failure = error
+        }
+        do {
+            let fetchedGroups = try await groupsReq
+            guard generation == self.generation, !Task.isCancelled else { return false }
             groupTargets = fetchedGroups.targets
             groupMemberships = fetchedGroups.memberships
             channelBindings = fetchedGroups.bindings
-            lastError = nil
-            loaded = true
-        } catch is CancellationError {
-            return
         } catch {
-            lastError = error.localizedDescription
+            failure = failure ?? error
         }
+        guard generation == self.generation, !Task.isCancelled else { return false }
+        lastError = failure?.localizedDescription
+        return failure == nil
+    }
+
+    // MARK: The phone's copy
+
+    /// The bots and rooms as they were last time, until the Mac answers:
+    /// the chat list has a copy of its own, and without this one the bots'
+    /// and rooms' chats were in it as anybody's, under their project, for
+    /// as long as the Mac took, or was away.
+    func restore(_ copy: JSONValue?) {
+        guard !loaded, let copy, let list = copy["bots"]?.array else { return }
+        saved = copy
+        bots = list.compactMap(BotProfile.init)
+        rooms = (copy["rooms"]?.array ?? []).compactMap(BotRoom.init)
+        supported = true
+        loaded = true
+    }
+
+    private func keep(_ read: (bots: JSONValue, rooms: JSONValue)?) {
+        let copy = read.map { read in
+            JSONValue.object(["bots": read.bots, "rooms": .array((read.rooms.array ?? []).map { room in
+                // Who was thinking then says nothing about later.
+                guard var o = room.object else { return room }
+                o["runtime"] = nil
+                return .object(o)
+            })])
+        }
+        guard copy != saved || copy == nil else { return }
+        saved = copy
+        cache?.save(bots: copy)
     }
 
     func clear() {
+        generation += 1
         reloadTask?.cancel()
         reloadTask = nil
+        reloadAPI = nil
+        reloadAgain = false
+        reloadWaiting = false
+        cache = nil
+        saved = nil
+        supported = true
         bots = []
         templates = []
         proposals = []
