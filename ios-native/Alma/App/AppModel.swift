@@ -2329,15 +2329,15 @@ final class AppModel {
         pendingApprovals.first { a in a.toolCallId.map(ids.contains) ?? false }
     }
 
-    /// Tool calls a background run of Alma's waits on, for the personal
-    /// chat `mainId` to show over its composer: the run's own chat is one
-    /// tap away, and nothing said it was waiting (Discord: fan).
-    func personalRunApprovals(mainId: String) -> [PendingApproval] {
+    /// What the chat `threadId` shows over its composer to Allow or Deny:
+    /// all it waits on, and in the `personal` chat what Alma's background
+    /// runs wait on too (Discord: fan).
+    func composerApprovals(threadId: String, personal: Bool) -> [PendingApproval] {
         guard !pendingApprovals.isEmpty else { return [] }
+        guard personal else { return ComposerApprovals.waiting(pendingApprovals, threadId: threadId) }
         let runThreads = personalRuns.byThread
-        return pendingApprovals.filter { a in
-            guard let t = a.threadId, t != mainId else { return false }
-            return runThreads[t] != nil || threads.contains { $0.id == t && $0.isBackgroundRun }
+        return ComposerApprovals.waiting(pendingApprovals, threadId: threadId) { t in
+            runThreads[t] != nil || threads.contains { $0.id == t && $0.isBackgroundRun }
         }
     }
 

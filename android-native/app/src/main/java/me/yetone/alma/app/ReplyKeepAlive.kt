@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import me.yetone.alma.R
+import me.yetone.alma.networking.PendingApproval
 import me.yetone.alma.support.L10n
 import me.yetone.alma.support.Log
 
@@ -49,6 +50,8 @@ import me.yetone.alma.support.Log
 internal data class ReplyLive(
     val threadId: String?, val title: String, val waiting: Waiting?, val mac: String?,
     val done: Boolean = false, val step: ReplyStep? = null,
+    /** What it asks to be allowed, answered from the notification itself. */
+    val ask: PendingApproval? = null,
 ) {
     enum class Waiting { Approval, Question }
 
@@ -68,7 +71,7 @@ internal data class ReplyLive(
             val id = asked ?: ids.firstOrNull { id -> app.threads.any { it.id == id } } ?: ids.first()
             val title = app.threads.firstOrNull { it.id == id }?.title?.trim()?.takeIf { it.isNotEmpty() } ?: "Alma"
             val step = if (waiting == null) app.openThreadModel(id)?.let { ReplyStep.of(it.messages) } else null
-            return ReplyLive(id, title, waiting, app.pairing?.pushKey, step = step)
+            return ReplyLive(id, title, waiting, app.pairing?.pushKey, step = step, ask = approval)
         }
     }
 }
@@ -193,7 +196,7 @@ class ReplyKeepAlive : Service() {
                 .onFailure { Log.app.error("keep-alive refused: ${it.message}") }
         }
 
-        private fun notification(c: Context, s: ReplyLive): Notification {
+        internal fun notification(c: Context, s: ReplyLive): Notification {
             val nm = c.getSystemService(NotificationManager::class.java)
             if (nm != null && nm.getNotificationChannel(CHANNEL) == null) {
                 nm.createNotificationChannel(
@@ -208,7 +211,8 @@ class ReplyKeepAlive : Service() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .let { i -> s.threadId?.let { PushInfo(it, "reply", s.mac).into(i.setAction(PushInfo.ACTION_OPEN)) } ?: i }
             val text = if (s.done) L10n.tr("Done") else when (s.waiting) {
-                ReplyLive.Waiting.Approval -> L10n.tr("Waiting for approval")
+                ReplyLive.Waiting.Approval ->
+                    listOfNotNull(L10n.tr("Waiting for approval"), s.ask?.asked?.replace(Regex("\\s+"), " ")?.trim()?.take(200)).joinToString(" — ")
                 ReplyLive.Waiting.Question -> L10n.tr("Needs your input")
                 null -> s.step?.line() ?: L10n.tr("Replying…")
             }
@@ -225,6 +229,7 @@ class ReplyKeepAlive : Service() {
                 .apply { if (s.waiting != null) setColor(0xFFFF9500.toInt()) else if (!s.done) setProgress(0, 0, true) }
                 .setContentIntent(PendingIntent.getActivity(c, NOTIFICATION_ID, tap, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 .apply {
+                    if (s.waiting == ReplyLive.Waiting.Approval && s.ask != null) ApprovalActions.add(this, c, s.ask, s.mac)
                     val id = s.threadId
                     if (id != null && s.waiting == null && !s.done) {
                         val stop = Intent(c, ReplyKeepAlive::class.java).setAction(ACTION_STOP_REPLY).putExtra(EXTRA_THREAD, id)

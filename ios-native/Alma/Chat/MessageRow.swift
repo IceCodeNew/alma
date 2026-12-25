@@ -1274,17 +1274,16 @@ private struct AssistantRow: View {
     }
 
     /// What she has sent so far. Her words once finished; what she shows or
-    /// asks (images, widgets, a question); a step only when it waits on the
-    /// user's OK. The last group of a streaming turn is still being written.
+    /// asks (images, widgets, a question). Never a step: one that waits on the
+    /// user's OK asks over the composer. The last group of a streaming turn
+    /// is still being written.
     static func sent(_ groups: [Group], streaming: Bool) -> [Group] {
         var out: [Group] = []
         for (i, g) in groups.enumerated() {
             let writing = streaming && i == groups.count - 1
             switch g {
-            case .reasoning:
+            case .reasoning, .tools, .activity:
                 continue
-            case .tools(let ps), .activity(let ps):
-                if ps.contains(where: { $0.state == "approval-requested" }) { out.append(g) }
             case .text, .completion, .widget:
                 if !writing { out.append(g) }
             case .image, .file, .question:
@@ -1419,10 +1418,12 @@ private struct AssistantRow: View {
             ReasoningRow(parts: parts,
                          streaming: streaming && isLast,
                          duration: stamped.isEmpty ? message.metadata.reasoningDuration : stamped.reduce(0, +))
+        // What a chat waits on is over its composer (ComposerApprovals). A
+        // subagent's page has none: there the card sits under the step.
         case .tools(let parts):
             VStack(alignment: .leading, spacing: 8) {
                 ToolGroupRow(parts: parts.map { $0.withThread(message.threadId) })
-                ApprovalCards(parts: parts)
+                if thread == nil { ApprovalCards(parts: parts) }
             }
         case .activity(let parts):
             VStack(alignment: .leading, spacing: 8) {
@@ -1432,7 +1433,7 @@ private struct AssistantRow: View {
                                 messageDuration: message.metadata.reasoningDuration,
                                 userOpen: foldBinding(group.id),
                                 foldedWhileLive: botAuthor != nil)
-                ApprovalCards(parts: parts)
+                if thread == nil { ApprovalCards(parts: parts) }
             }
         case .widget(let p, let html):
             WidgetView(part: p, html: html)

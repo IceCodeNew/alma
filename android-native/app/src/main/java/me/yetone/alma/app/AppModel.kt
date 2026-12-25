@@ -2353,16 +2353,17 @@ class AppModel {
     fun pendingApproval(toolCallIds: Collection<String>): PendingApproval? =
         pendingApprovals.firstOrNull { a -> a.toolCallId != null && a.toolCallId in toolCallIds }
 
-    /** Tool calls a background run of Alma's waits on, for the personal
-     *  chat [mainId] to show over its composer: the run's own chat is one
-     *  tap away, and nothing said it was waiting (Discord: fan). */
-    fun personalRunApprovals(mainId: String): List<PendingApproval> {
+    @androidx.annotation.VisibleForTesting
+    internal fun seedApprovalsForTesting(list: List<PendingApproval>) { pendingApprovals = list }
+
+    /** What the chat [threadId] shows over its composer to Allow or Deny:
+     *  all it waits on, and in the [personal] chat what Alma's background
+     *  runs wait on too (Discord: fan). */
+    fun composerApprovals(threadId: String, personal: Boolean): List<PendingApproval> {
         if (pendingApprovals.isEmpty()) return emptyList()
+        if (!personal) return me.yetone.alma.chat.composerApprovals(pendingApprovals, threadId)
         val runThreads = personalRuns.byThread.keys
-        return pendingApprovals.filter { a ->
-            val t = a.threadId
-            t != null && t != mainId && (t in runThreads || threads.any { it.id == t && it.isBackgroundRun })
-        }
+        return me.yetone.alma.chat.composerApprovals(pendingApprovals, threadId) { t -> t in runThreads || threads.any { it.id == t && it.isBackgroundRun } }
     }
 
     private fun handleApproval(e: HandoffEvent) {
@@ -2375,7 +2376,10 @@ class AppModel {
                 if (i >= 0) list[i] = a else { list.add(a); PushCenter.noteApproval(this, a) }
                 pendingApprovals = list
             }
-            is HandoffEvent.Resolved -> pendingApprovals = pendingApprovals.filter { it.requestId != e.requestId }
+            is HandoffEvent.Resolved -> {
+                PushCenter.removeApproval(e.requestId)
+                pendingApprovals = pendingApprovals.filter { it.requestId != e.requestId }
+            }
         }
     }
 

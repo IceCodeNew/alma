@@ -1463,17 +1463,16 @@ internal fun LongReplyRow(text: String, message: ChatMessage, last: Boolean, per
 
 /**
  * What she has sent so far. Her words once finished; what she shows or
- * asks (images, widgets, a question); a step only when it waits on the
- * user's OK. The last group of a streaming turn is still being written.
+ * asks (images, widgets, a question). Never a step: one that waits on the
+ * user's OK asks over the composer. The last group of a streaming turn is
+ * still being written.
  */
 private fun sent(groups: List<Group>, streaming: Boolean): List<Group> {
     val out = mutableListOf<Group>()
     groups.forEachIndexed { i, g ->
         val writing = streaming && i == groups.size - 1
         when (g) {
-            is Group.Reasoning -> {}
-            is Group.Tools -> if (g.ps.any { it.state == "approval-requested" }) out.add(g)
-            is Group.Activity -> if (g.ps.any { it.state == "approval-requested" }) out.add(g)
+            is Group.Reasoning, is Group.Tools, is Group.Activity -> {}
             is Group.Text, is Group.Completion, is Group.Widget -> if (!writing) out.add(g)
             is Group.Image, is Group.File, is Group.Question -> out.add(g)
         }
@@ -1691,7 +1690,7 @@ internal fun personalTailStep(messages: List<ChatMessage>, generating: Boolean):
  * she is in. The dots also while she writes: her words come once she has
  * finished them, and without the dots the chat stood empty until they did
  * (Discord: fan). None for what already shows as its own card (a question,
- * a widget, a step awaiting OK).
+ * a widget, a step awaiting OK, over the composer).
  */
 internal fun personalLiveStep(parts: List<Part>): Part? {
     val p = parts.lastOrNull {
@@ -1746,10 +1745,11 @@ private fun GroupView(
                 duration = if (stamped.isEmpty()) message.metadata.reasoningDuration else stamped.sum(),
             )
         }
-        // The card that asks for the OK sits under the step that waits on it.
+        // What a chat waits on is over its composer (ComposerApprovals.kt). A
+        // subagent's page has none: there the card sits under the step.
         is Group.Tools -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ToolGroupRow(group.ps.map { it.withThread(message.threadId) })
-            ApprovalCards(group.ps)
+            if (LocalThread.current == null) ApprovalCards(group.ps)
         }
         is Group.Activity -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ActivitySegment(
@@ -1760,7 +1760,7 @@ private fun GroupView(
                 fold = fold?.let { it to TurnFold.key(message.id, group.id) },
                 foldedWhileLive = BotAuthorMeta.from(message.metadata.raw["botAuthor"]) != null,
             )
-            ApprovalCards(group.ps)
+            if (LocalThread.current == null) ApprovalCards(group.ps)
         }
         is Group.Widget -> WidgetView(group.p, group.html)
         is Group.Completion -> androidx.compose.runtime.CompositionLocalProvider(LocalLiveTranslatable provides true) {

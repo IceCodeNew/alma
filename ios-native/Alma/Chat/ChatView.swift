@@ -882,11 +882,9 @@ struct ChatView: View {
                     )
                     .transition(.opacity)
                 }
-                // A background run of Alma's waiting on Allow / Deny (Discord: fan).
-                if personalChat {
-                    PersonalRunApprovals(mainId: model.threadId)
-                        .padding(.horizontal, Theme.Spacing.gutter)
-                }
+                // What this chat waits on, to Allow or Deny (Discord: fan).
+                ComposerApprovals(threadId: model.threadId, personal: personalChat)
+                    .padding(.horizontal, Theme.Spacing.gutter)
                 // Sunk (a negative gap), the composer rests on a shallower safe
                 // area (below) with nothing under it.
                 ComposerView(model: model, bottomGap: max(0, composerBottomGap), placeholder: isLead ? Lead.placeholder : nil,
@@ -896,7 +894,7 @@ struct ChatView: View {
             .animation(Lead.enter, value: lead.showsStrip)
             .animation(Lead.enter, value: legion.shows)
             .animation(Lead.enter, value: model.thread?.scheduledSend)
-            .animation(Lead.enter, value: personalChat ? app.personalRunApprovals(mainId: model.threadId).map(\.requestId) : [])
+            .animation(Lead.enter, value: app.composerApprovals(threadId: model.threadId, personal: personalChat).map(\.requestId))
             .readableColumn()
             // On the band, not the scroll view: there the band's fade
             // is drawn over it and dims its lower half.

@@ -16,6 +16,9 @@ struct PendingApproval: Sendable, Equatable, Identifiable {
     let command: String?
     let description: String?
     let danger: Bool
+    /// What it asks, in the server's words: all there is to read for a
+    /// request without a `command` (an ACP agent's, a script's).
+    let message: String?
 
     init?(_ json: JSONValue) {
         guard let rid = json["requestId"]?.string else { return nil }
@@ -27,6 +30,7 @@ struct PendingApproval: Sendable, Equatable, Identifiable {
         command = meta?["command"]?.string
         description = meta?["description"]?.string
         danger = json["type"]?.string == "danger"
+        message = json["message"]?.string
     }
 }
 

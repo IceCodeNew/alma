@@ -134,6 +134,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".app.ApprovalReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".support.UpdateReceiver"
             android:exported="false">
             <intent-filter>
