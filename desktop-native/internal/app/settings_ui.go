@@ -255,6 +255,13 @@ func (a *App) settingsUI(c *ui.Context, p *theme.Palette) {
 				{z9SortRecent, T("settings.ui.projectThreadSortRecent", "Recent activity")},
 				{z9SortManual, T("settings.ui.projectThreadSortManual", "Manual order")},
 			}, sbIClock, luGripVertical)
+			// Manual order keeps the lists as they are now; the sidebar shows
+			// another computer's when a remote chat is open.
+			if sortMode != z9SortManual && z9NormalizeSort(s.str("ui.projectThreadSort")) == z9SortManual && !a.rcRemote() {
+				if all := a.z9Frozen(); all != nil {
+					s.set("ui."+z9OrderKey, all)
+				}
+			}
 			switchRow("settings-ui-show-lead-unread", leadUnreadPath,
 				T("settings.ui.showLeadChildrenInUnread", "Show Lead child chats in Unread"),
 				T("settings.ui.showLeadChildrenInUnreadDesc", "Include completed Lead child sessions in unread lists and badges; approval and question alerts always show"))

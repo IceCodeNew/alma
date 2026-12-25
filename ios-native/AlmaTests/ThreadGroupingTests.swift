@@ -54,6 +54,29 @@ final class ThreadGroupingTests: XCTestCase {
         XCTAssertEqual(parsedManual.projectThreadSort, .manual)
     }
 
+    /// Manual order holds still: chats the order doesn't know, all of them
+    /// in a project never dragged, go by when they were created, starred
+    /// first, and a reply moves nothing (Discord: 毛丁).
+    func testAReplyMovesNothingInManualOrder() {
+        let ws = Workspace(.object(["id": "p", "name": "Proj"]))!
+        func chat(_ id: String, made: Int, used: Int, star: Bool = false) -> ChatThread {
+            ChatThread(.object([
+                "id": .string(id), "workspaceId": "p", "isFavorited": .bool(star),
+                "createdAt": .string(String(format: "2026-01-%02dT00:00:00Z", made)),
+                "updatedAt": .string(String(format: "2026-02-%02dT00:00:00Z", used)),
+            ]))!
+        }
+        func shown(_ threads: [ChatThread], _ order: [String: [String]]) -> [String] {
+            ThreadGrouping.groups(threads: threads, workspaces: [ws], threadOrder: order, threadSort: .manual)[0].threads.map(\.id)
+        }
+        let before = [chat("a", made: 1, used: 9), chat("b", made: 2, used: 3), chat("c", made: 3, used: 5), chat("s", made: 1, used: 1, star: true)]
+        let after = [chat("a", made: 1, used: 9), chat("b", made: 2, used: 20), chat("c", made: 3, used: 5), chat("s", made: 1, used: 1, star: true)]
+        for threads in [before, after] {
+            XCTAssertEqual(shown(threads, [:]), ["s", "c", "b", "a"])
+            XCTAssertEqual(shown(threads, ["p": ["a"]]), ["s", "c", "b", "a"])
+        }
+    }
+
     /// X (@iamforu_): Projects and GTD sort by Pinned (favorites first)
     /// or Recent (newest first, favorites or not).
     func testPinnedAndRecentSorts() {

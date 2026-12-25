@@ -68,14 +68,20 @@ object ThreadGrouping {
     /**
      * A project's chats in the order they were dragged to on the computer
      * (desktop z9_threadorder.go; Discord: zyd147_79408): chats the order
-     * doesn't know (newer ones) lead in their usual order, the rest follow
-     * in the dragged order.
+     * doesn't know (newer ones) lead, the starred ones first, then the last
+     * created; the rest follow in the dragged order. A project never dragged
+     * has no order, so all of its chats go by when they were created: never
+     * by last use, or a reply would still move them (Discord: 毛丁).
      */
-    fun dragOrdered(threads: List<ChatThread>, order: List<String>?): List<ChatThread> {
-        if (order.isNullOrEmpty() || threads.size < 2) return threads
+    fun dragOrdered(
+        threads: List<ChatThread>, order: List<String>?,
+        isFavorited: (ChatThread) -> Boolean = { it.isFavorited },
+    ): List<ChatThread> {
+        if (threads.size < 2) return threads
         val rank = HashMap<String, Int>()
-        order.forEachIndexed { i, id -> rank.putIfAbsent(id, i) }
-        val (known, fresh) = threads.partition { rank.containsKey(it.id) }
+        order?.forEachIndexed { i, id -> rank.putIfAbsent(id, i) }
+        val (known, unknown) = threads.partition { rank.containsKey(it.id) }
+        val fresh = unknown.sortedWith(compareByDescending<ChatThread> { isFavorited(it) }.thenByDescending { it.createdAt })
         return fresh + known.sortedBy { rank.getValue(it.id) }
     }
 
@@ -103,7 +109,7 @@ object ThreadGrouping {
         }
         var out = buckets.filterKeys { it != UNCATEGORIZED }.map { (k, ts) ->
             val ordered = if (pinnedFirst) projectOrdered(ts, isFavorited) else ts.sortedByDescending { it.updatedAt }
-            val finalThreads = if (threadSort == ProjectThreadSort.Manual) dragOrdered(ordered, threadOrder[k]) else ordered
+            val finalThreads = if (threadSort == ProjectThreadSort.Manual) dragOrdered(ordered, threadOrder[k]) { pinnedFirst && isFavorited(it) } else ordered
             Group(k, map[k], finalThreads)
         }
         out = ordered(out, order, { it.id }, { it.workspace?.name ?: "" })

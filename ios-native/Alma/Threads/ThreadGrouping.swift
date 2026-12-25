@@ -66,12 +66,23 @@ enum ThreadGrouping {
 
     /// A project's chats in the order they were dragged to on the Mac
     /// (desktop z9_threadorder.go; Discord: zyd147_79408): chats the order
-    /// doesn't know (newer ones) lead in their usual order, the rest follow
-    /// in the dragged order.
-    static func dragOrdered(_ threads: [ChatThread], order: [String]?) -> [ChatThread] {
-        guard let order, !order.isEmpty, threads.count > 1 else { return threads }
-        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        let fresh = threads.filter { rank[$0.id] == nil }
+    /// doesn't know (newer ones) lead, the starred ones first, then the last
+    /// created; the rest follow in the dragged order. A project never
+    /// dragged has no order, so all of its chats go by when they were
+    /// created: never by last use, or a reply would still move them
+    /// (Discord: 毛丁).
+    static func dragOrdered(_ threads: [ChatThread], order: [String]?,
+                            isFavorited: (ChatThread) -> Bool = { $0.isFavorited }) -> [ChatThread] {
+        guard threads.count > 1 else { return threads }
+        let rank = Dictionary((order ?? []).enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let fresh = threads.enumerated().filter { rank[$0.element.id] == nil }
+            .map { (at: $0.offset, star: isFavorited($0.element), thread: $0.element) }
+            .sorted { a, b in
+                if a.star != b.star { return a.star }
+                if a.thread.createdAt != b.thread.createdAt { return a.thread.createdAt > b.thread.createdAt }
+                return a.at < b.at
+            }
+            .map(\.thread)
         let known = threads.enumerated().filter { rank[$0.element.id] != nil }
             .sorted { (rank[$0.element.id]!, $0.offset) < (rank[$1.element.id]!, $1.offset) }.map(\.element)
         return fresh + known
@@ -98,7 +109,7 @@ enum ThreadGrouping {
         var out: [Group] = []
         for (key, ts) in buckets where key != uncategorized {
             let ordered = projectOrdered(ts, favoritesFirst: favoritesFirst, isFavorited: isFavorited)
-            let finalThreads = threadSort == .manual ? dragOrdered(ordered, order: threadOrder[key]) : ordered
+            let finalThreads = threadSort == .manual ? dragOrdered(ordered, order: threadOrder[key], isFavorited: { favoritesFirst && isFavorited($0) }) : ordered
             out.append(Group(id: key, workspace: map[key], threads: finalThreads))
         }
         out = ordered(out, order: order, id: \.id, name: { $0.workspace?.name ?? "" })
