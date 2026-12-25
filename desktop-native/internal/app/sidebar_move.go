@@ -242,7 +242,7 @@ func (a *App) mvByPath(path string) string {
 func (a *App) mvMove(ids []string, wsID string) {
 	if wsID == mvNewID {
 		if a.selectMode {
-			a.selectMode, a.selected = false, map[string]bool{}
+			a.sbLeaveSelect()
 		}
 		a.mvNewProject(ids)
 		return
@@ -296,7 +296,7 @@ func (a *App) mvMove(ids []string, wsID string) {
 		n++
 	}
 	if a.selectMode && (len(ids) > 1 || len(ids) == 1 && a.selected[ids[0]]) {
-		a.selectMode, a.selected = false, map[string]bool{}
+		a.sbLeaveSelect()
 	}
 	if n == 0 {
 		return
@@ -373,9 +373,7 @@ func (a *App) mvBatchItems(c *ui.Context, p *theme.Palette, item func(key string
 		close()
 	}
 	if item("barchive", sbIArchive, p.Foreground, i18n.T("sidebar.contextMenu.archiveSelected", "Archive Selected", "count", len(ids)), p.Foreground) { // ux38_archive.go
-		if a.ux38ArchiveMany(ids) > 0 {
-			a.selectMode, a.selected = false, map[string]bool{}
-		}
+		a.ux38ArchiveSelected(ids)
 		close()
 	}
 	menuSeparator(c, p)

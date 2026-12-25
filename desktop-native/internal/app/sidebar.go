@@ -318,7 +318,7 @@ func (a *App) threadListView(c *ui.Context, p *theme.Palette, collapsed bool) {
 				return
 			}
 			if a.selectMode && !collapsed {
-				a.sbSelectRow(c, p, i, t)
+				a.sbSelectRow(c, p, t)
 				return
 			}
 			a.sbmoSimpleRow(c, t.ID, a.sbGhostAt(rows[i]), collapsed, func() {
@@ -531,7 +531,7 @@ func (a *App) threadRow(c *ui.Context, p *theme.Palette, t *api.Thread, collapse
 	}
 	a.ux20RowMenuKey(row, id)                        // ux20_menukeys.go
 	slid := a.ux21Shifted(c, row, &a.threadList, id) // ux21_shift.go
-	if row.Clicked() && a.current != id && !slid {
+	if row.Clicked() && !slid && !a.sbClickSelects(c, row, id, id) && a.current != id {
 		a.ux21OpenRow(id)
 	}
 	if row.DoubleClicked() && !slid {
@@ -642,14 +642,14 @@ func (a *App) selectBar(c *ui.Context, p *theme.Palette, vis []int) {
 		}
 		x := ghostIcon{w: iconBtn, h: 26, radius: radiusXl, icon: iconSize, fg: p.Foreground}.build(c, p, sbIX, i18n.T("common.cancel", "Cancel"))
 		if x.Clicked() {
-			a.selectMode, a.selected = false, map[string]bool{}
+			a.sbLeaveSelect()
 		}
 	})
 }
 
 // sbSelectRow is a Select Mode row: a 13px checkbox, the star, the title;
 // bg-primary/10 when picked, hover bg-muted; Shift-click picks a range.
-func (a *App) sbSelectRow(c *ui.Context, p *theme.Palette, i int, t *api.Thread) {
+func (a *App) sbSelectRow(c *ui.Context, p *theme.Palette, t *api.Thread) {
 	id := t.ID
 	on := a.selected[id]
 	row := ui.ButtonBase(c.Key("sel"+id)).Radius(radiusMd).PaddingX(9.75).Gap(4.875).AlignItems(ui.Center).Label(sbTitle(t)).Margin(0, 0, 3.7, 0)
@@ -692,16 +692,13 @@ func (a *App) sbSelectRow(c *ui.Context, p *theme.Palette, i int, t *api.Thread)
 	})
 	a.mvSelRowMenu(row, id) // sidebar_move.go
 	if row.Clicked() {
-		if c.Modifiers()&ui.Shift != 0 && a.sb.lastSel >= 0 {
-			vis := a.sbVisible()
-			lo, hi := min(a.sb.lastSel, i), max(a.sb.lastSel, i)
-			for k := lo; k <= hi && k < len(vis); k++ {
-				a.selected[a.threads[vis[k]].ID] = true
+		a.sbPick(c, row, id, id, func(yield func(any, string) bool) {
+			for _, ti := range a.sbVisible() {
+				if t := a.threads[ti]; !yield(t.ID, t.ID) {
+					return
+				}
 			}
-		} else {
-			a.selected[id] = !on
-		}
-		a.sb.lastSel = i
+		})
 	}
 }
 

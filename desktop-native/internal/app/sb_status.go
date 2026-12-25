@@ -109,7 +109,7 @@ func (a *App) sbStatusRows() []sbStatusRow {
 			n = append(n, sbStatusRow{t: *t, kind: sbStNeeds})
 		case a.sbThreadWorking(t.ID):
 			r = append(r, sbStatusRow{t: *t, kind: sbStRunning})
-		case a.threadUnread(t.ID) && len(u) < sbStUnreadMax:
+		case a.threadUnread(t.ID) && !ux38Archived(t) && len(u) < sbStUnreadMax:
 			u = append(u, sbStatusRow{t: *t, kind: sbStUnread})
 		}
 	}
@@ -401,10 +401,14 @@ func (a *App) sbStatusRow(c *ui.Context, p *theme.Palette, r sbStatusRow) {
 		})
 		a.gwcRedact(ui.Text(c, sbTitle(t)).Grow(1).Shrink(1).MinWidth(0).TextAlign(ui.Start).MaxLines(1).Ellipsis("…").FontSize(sbProjTitleFs).LineHeight(1.3).
 			TextColor(fg), fg, gwcBar)
+		if hovered && a.ux38CanArchive(t) { // in the project's place, as an unread chat has one
+			a.sbArchiveButton(c, p, t) // ux38_archive.go
+			return
+		}
 		a.gwcRedact(ui.Text(c, a.sbWsDisplayName(t.WorkspaceID)).MaxLines(1).Ellipsis("…").Shrink(2).MinWidth(0).MaxWidth(90).
 			FontSize(mgTextLabel).LineHeight(1.43).TextColor(p.MutedForeground), p.MutedForeground, gwcBar)
 	})
-	if row.Clicked() && !foldClicked && !active {
+	if row.Clicked() && !foldClicked && !a.sbClickSelects(c, row, id, id) && !active {
 		a.ux21OpenRow(id)
 		// The group lists chats of every workspace: the footer's workspace
 		// follows to the one the chat is in, and the tree below opens on

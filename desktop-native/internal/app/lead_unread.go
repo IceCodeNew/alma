@@ -58,7 +58,9 @@ func (a *App) threadSets() *leadThreadSets {
 	clear(s.kids)
 	for i := range a.threads {
 		t := &a.threads[i]
-		s.listed[t.ID] = true
+		if !ux38Archived(t) {
+			s.listed[t.ID] = true
+		}
 		if sbLeadParentOf(t) != "" {
 			s.kids[t.ID] = true
 		}

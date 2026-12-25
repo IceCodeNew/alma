@@ -1,7 +1,11 @@
 package app
 
 import (
+	"cmp"
 	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,12 +47,18 @@ func TestUx38ArchiveHides(t *testing.T) {
 // A row's hover Archive archives it in one click, beside Snooze and
 // Delete, in the list and in the project sidebar (Discord: xiaoyumuxi).
 func TestUx38RowArchiveButton(t *testing.T) {
-	for _, mode := range []string{"chrono", "project"} {
+	for _, mode := range []string{"chrono", "project", "gtd"} {
 		a, _ := liveApp()
 		a.sidebarMode = mode
 		now := time.Now().UTC().Format(time.RFC3339)
 		a.threads = append(a.threads, api.Thread{ID: "t2", Title: "Second thread", UpdatedAt: now})
 		a.goneThreads = map[string]bool{}
+		if mode == "gtd" {
+			a.sbInit()
+			for _, st := range sbGtdStatuses {
+				a.sb.gtdOpen[st.id] = true
+			}
+		}
 		tt := ui.NewTester(a.View, 1100, 760)
 		frames := func() {
 			for i := 0; i < 20; i++ {
@@ -63,6 +73,9 @@ func TestUx38RowArchiveButton(t *testing.T) {
 		}
 		tt.Move(r[0].X+r[0].W/2, r[0].Y+r[0].H/2)
 		frames()
+		if h := tt.FindAll("Second thread")[0]; h.H != r[0].H || h.Y != r[0].Y {
+			t.Fatalf("%s: row shifted", mode)
+		}
 		b := tt.FindAll("Archive")
 		if len(b) != 1 {
 			t.Fatalf("%s: %d Archive buttons under the pointer", mode, len(b))
@@ -76,4 +89,142 @@ func TestUx38RowArchiveButton(t *testing.T) {
 			t.Fatalf("%s: the click opened the thread too", mode)
 		}
 	}
+}
+
+func TestUx38BatchSelectTopRowsUnreadAndLeadTree(t *testing.T) {
+	ok := func(b bool, msg string) {
+		t.Helper()
+		if !b {
+			t.Fatal(msg)
+		}
+	}
+	picked := func(a *App) string { return strings.Join(slices.Sorted(maps.Keys(a.selected)), "") }
+	for _, pin := range []bool{false, true} {
+		a, tt := sbStatusApp(t)
+		slot := 1
+		if pin {
+			a.threadByID("c5").SidebarPinSlot = &slot
+		} else {
+			a.unread = map[string]bool{"c5": true}
+		}
+		a.sbTouch()
+		sbStatusFrames(tt)
+		r := slices.MinFunc(tt.FindAll("Chat 5"), func(x, y ui.Rect) int { return cmp.Compare(x.Y, y.Y) })
+		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		sbStatusFrames(tt)
+		b := tt.FindAll("Archive")
+		ok(len(b) == 1, "top archive btn")
+		tt.ClickAt(b[0].X+b[0].W/2, b[0].Y+b[0].H/2)
+		tt.Move(900, 700)
+		sbStatusFrames(tt)
+		ok(ux38Archived(a.threadByID("c5")) && a.current == "c0" && len(tt.FindAll("Chat 5")) == 0, "top hover")
+		a.ux38Unarchive("c5")
+		sbStatusFrames(tt)
+		tt.ClickAtWith(ui.Cmd, r.X+r.W/2, r.Y+r.H/2)
+		sbStatusFrames(tt)
+		ok(a.selectMode && picked(a) == "c5" && a.current == "c0", "top cmd")
+	}
+	a, _ := liveApp()
+	a.sidebarMode, a.sb.projFilter, a.goneThreads, a.threads, a.current = "chrono", map[string]uint8{}, map[string]bool{}, nil, ""
+	a.sb.workspaces = []api.Workspace{{ID: "p1", Name: "Website"}, {ID: "p2", Name: "Backend"}}
+	now, ws1, ws2 := time.Now().UTC(), "p1", "p2"
+	for i, id := range []string{"A", "B", "C", "D", "E"} {
+		ws, meta := &ws1, `{"gtdStatus":"inbox"}`
+		if i%2 == 1 {
+			ws, meta = &ws2, `{"gtdStatus":"done"}`
+		}
+		a.threads = append(a.threads, api.Thread{ID: id, Title: "Row " + id, WorkspaceID: ws, Metadata: json.RawMessage(meta), UpdatedAt: now.Add(-time.Duration(i) * time.Minute).Format(time.RFC3339)})
+	}
+	a.sbTouch()
+	tt := ui.NewTester(a.View, 1200, 800)
+	mvFrames(tt, 20)
+	at := func(s string) (float32, float32) {
+		for _, r := range tt.FindAll(s) {
+			if r.Y > topBarH {
+				return r.X + r.W/2, r.Y + r.H/2
+			}
+		}
+		return 0, 0
+	}
+	hit := func(mod ui.Modifiers, s string, n int) {
+		x, y := at(s)
+		tt.HoldModifiers(mod)
+		tt.ClickAtWith(mod, x, y)
+		tt.HoldModifiers(0)
+		mvFrames(tt, n)
+	}
+	x, y := at("Row C")
+	tt.ClickAtWith(ui.Cmd, x, y)
+	mvFrames(tt, 6)
+	tt.ClickAtWith(ui.Cmd, x, y)
+	mvFrames(tt, 2)
+	ok(picked(a) == "C" && a.renaming == "", "cmd dblclick")
+	hit(ui.Cmd, "Row E", 2)
+	ok(picked(a) == "CE", "second pick")
+	a.sbLeaveSelect()
+	mvFrames(tt, 20)
+	hit(ui.Cmd, "Row A", 40)
+	d := a.threads[3]
+	d.UpdatedAt = now.Add(time.Minute).Format(time.RFC3339)
+	a.threads = append([]api.Thread{d}, slices.Delete(a.threads, 3, 4)...)
+	a.sbTouch()
+	mvFrames(tt, 60)
+	hit(ui.Shift, "Row E", 0)
+	ok(picked(a) == "ABCE", "moved shift")
+	a.sbLeaveSelect()
+	a.sidebarMode = "gtd"
+	for _, st := range sbGtdStatuses {
+		a.sb.gtdOpen[st.id] = true
+	}
+	a.sbTouch()
+	mvFrames(tt, 20)
+	hit(ui.Cmd, "Row A", 20)
+	hit(0, "Row B", 20)
+	tt.RightClickAt(at("Row B"))
+	mvFrames(tt, 20)
+	hit(0, "Archive Selected", 20)
+	ok(ux38Archived(a.threadByID("A")) && ux38Archived(a.threadByID("B")) && !ux38Archived(a.threadByID("C")) && !a.selectMode, "gtd archive sel")
+	hit(0, "Undo", 10)
+	ok(sbThreadMeta(a.threadByID("A")).GtdStatus == "inbox" && sbThreadMeta(a.threadByID("B")).GtdStatus == "done", "gtd undo")
+	a.ux38Archive("A")
+	a.sbEnterSelect("A", nil)
+	mvFrames(tt, 40)
+	tt.RightClickAt(at("Row A"))
+	mvFrames(tt, 20)
+	ok(!tt.HasText("Archive Selected"), "nothing to archive")
+	tt.Key(0, ui.KeyEscape)
+	mvFrames(tt, 4)
+	tt.Key(0, ui.KeyEscape)
+	mvFrames(tt, 16)
+	hit(0, "Row E", 0)
+	ok(!a.selectMode && a.current == "E", "click after escape")
+	a.ux38Unarchive("A")
+	a.threadsReady = true
+	dot := func(u bool) []byte {
+		a.unread = map[string]bool{"A": u}
+		a.sbTouch()
+		tt.Move(900, 700)
+		mvFrames(tt, 40)
+		_, ry := at("Row A")
+		for _, r := range tt.FindAll("Website") {
+			if r.Y < ry && ry < r.Y+r.H {
+				return slices.Clone(tt.Image().Pix[tt.Image().PixOffset(int(r.X), int(ry)):tt.Image().PixOffset(int(r.X+r.W)+16, int(ry))])
+			}
+		}
+		return nil
+	}
+	ok(!slices.Equal(dot(true), dot(false)), "gtd dot active")
+	a.unread = map[string]bool{"A": true}
+	ok(a.hasAnyUnread() && a.hdsAlmaUnread() > 0 && len(a.ux42Unread()) > 0, "unread before")
+	a.ux38Archive("A")
+	ok(!a.hasAnyUnread() && a.hdsAlmaUnread() == 0 && len(a.ux42Unread()) == 0 && slices.Equal(dot(true), dot(false)), "archived unread")
+	a.toasts, a.threads = nil, []api.Thread{
+		{ID: "g", UpdatedAt: now.Format(time.RFC3339), Metadata: json.RawMessage(`{"gtdStatus":"todo","leadParentId":"k"}`)},
+		{ID: "k", UpdatedAt: now.Format(time.RFC3339), Metadata: json.RawMessage(`{"gtdStatus":"inbox","leadParentId":"l"}`)},
+		{ID: "l", UpdatedAt: now.Format(time.RFC3339), Metadata: json.RawMessage(`{"gtdStatus":"inbox"}`)},
+		{ID: "c", UpdatedAt: now.Format(time.RFC3339), Metadata: json.RawMessage(`{"gtdStatus":"inbox","isCron":true}`)},
+	}
+	ok(a.ux38ArchiveMany([]string{"g", "l", "c"}) == 2 && !ux38Archived(a.threadByID("c")) && a.toasts[0].title == "Archived 2 conversations", "lead tree + cron")
+	a.ux38Unarchive("l")
+	ok(sbThreadMeta(a.threadByID("l")).GtdStatus == "inbox" && sbThreadMeta(a.threadByID("k")).GtdStatus == "inbox" && sbThreadMeta(a.threadByID("g")).GtdStatus == "todo", "lead undo")
 }

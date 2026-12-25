@@ -1305,10 +1305,12 @@ func (a *App) sbPinnedRow(c *ui.Context, p *theme.Palette, t *api.Thread) {
 		a.sbDraftPen(c, p, id, 12)
 		if a.sbBusy(id) {
 			p3ClockSpinner(c).FontSize(textXs).LineHeight(lhXs).Shrink(0)
+		} else if hovered {
+			a.sbArchiveButton(c, p, t) // ux38_archive.go
 		}
 	})
 	slid := a.ux21Shifted(c, row, nil, "pin:"+id) // ux21_shift.go
-	if row.Clicked() && !active && !slid {
+	if row.Clicked() && !slid && !a.sbClickSelects(c, row, id, id) && !active {
 		a.ux21OpenRow(id)
 	}
 	if row.RightClicked() {
@@ -1351,6 +1353,8 @@ func (a *App) sbPinnedNavRow(c *ui.Context, p *theme.Palette, t *api.Thread) {
 		lit.lightAll(a.sbDraftPen(c, p, id, 12))
 		if a.sbBusy(id) {
 			p3ClockSpinner(c).FontSize(textXs).LineHeight(lhXs).Shrink(0)
+		} else if hovered && a.ux38CanArchive(t) {
+			a.sbArchiveButton(c, p, t) // ux38_archive.go
 		} else {
 			a.gwcRedact(ui.Text(c, a.sbWsDisplayName(t.WorkspaceID)).MaxLines(1).Ellipsis("…").Shrink(2).MinWidth(0).MaxWidth(90).
 				FontSize(mgTextLabel).LineHeight(1.43).TextColor(p.MutedForeground), p.MutedForeground, gwcBar)
@@ -1361,7 +1365,7 @@ func (a *App) sbPinnedNavRow(c *ui.Context, p *theme.Palette, t *api.Thread) {
 		return
 	}
 	slid := a.ux21Shifted(c, row, nil, "pin:"+id) // ux21_shift.go
-	if row.Clicked() && !active && !slid {
+	if row.Clicked() && !slid && !a.sbClickSelects(c, row, id, id) && !active {
 		a.ux21OpenRow(id)
 	}
 	if row.RightClicked() {
@@ -1540,7 +1544,7 @@ func (a *App) sbProjSelectBand(c *ui.Context, p *theme.Palette) {
 		ui.Spacer(c)
 		x := ghostIcon{w: 19.5, radius: radiusMd, icon: 14, fg: p.Foreground}.build(c, p, sbIX, i18n.T("common.cancel", "Cancel"))
 		if x.Clicked() {
-			a.selectMode, a.selected = false, map[string]bool{}
+			a.sbLeaveSelect()
 		}
 	})
 }
@@ -2140,7 +2144,7 @@ func (a *App) sbProjRow(c *ui.Context, p *theme.Palette, it *sbProjItem, t *api.
 		a.sbOpenMenu(id, b.X+x, b.Y+y)
 	}
 	slid := a.ux21Shifted(c, row, &a.sb.projList, id) // ux21_shift.go
-	if row.Clicked() && !active && !slid {
+	if row.Clicked() && !slid && !a.sbClickSelects(c, row, id, id) && !active {
 		a.ux21OpenRow(id)
 	}
 	if row.DoubleClicked() && !slid {
@@ -2183,7 +2187,13 @@ func (a *App) sbProjSelectRow(c *ui.Context, p *theme.Palette, t *api.Thread) {
 	})
 	a.mvSelRowMenu(row, id) // sidebar_move.go
 	if row.Clicked() {
-		a.selected[id] = !on
+		a.sbPick(c, row, id, id, func(yield func(any, string) bool) {
+			for _, it := range a.sb.projItems {
+				if it.kind == sbPKRow && it.ti < len(a.threads) && !yield(a.threads[it.ti].ID, a.threads[it.ti].ID) {
+					return
+				}
+			}
+		})
 	}
 }
 

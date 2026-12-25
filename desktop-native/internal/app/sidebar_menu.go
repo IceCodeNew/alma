@@ -1,9 +1,11 @@
 package app
 
 import (
+	"iter"
 	"math"
 	"runtime"
 	"strconv"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -226,7 +228,7 @@ func (a *App) sbThreadMenu(c *ui.Context, p *theme.Palette) bool {
 			a.persMenuItems(c, p, t, item, sub, close) // d6_persona.go
 			if gtd && !a.selectMode {
 				if item("sel", luSquareCheckBig, p.Foreground, i18n.T("sidebar.gtd.selectMode", "Select Mode"), p.Foreground) {
-					a.sbEnterSelect(t.ID)
+					a.sbEnterSelect(t.ID, m.inst)
 					close()
 				}
 				menuSeparator(c, p)
@@ -337,7 +339,7 @@ func (a *App) sbThreadMenu(c *ui.Context, p *theme.Palette) bool {
 			} else {
 				menuSeparator(c, p)
 				if item("sel", luSquareCheckBig, p.Foreground, i18n.T("sidebar.contextMenu.selectMode", "Select Mode"), p.Foreground) {
-					a.sbEnterSelect(t.ID)
+					a.sbEnterSelect(t.ID, t.ID)
 					close()
 				}
 			}
@@ -560,15 +562,58 @@ func (a *App) sbSubMenu(c *ui.Context, p *theme.Palette, t *api.Thread, x, y flo
 	return sp
 }
 
-// sbEnterSelect starts Select Mode with id picked.
-func (a *App) sbEnterSelect(id string) {
-	a.selectMode = true
-	a.selected = map[string]bool{id: true}
-	a.sb.lastSel = -1
-	for k, i := range a.sbVisible() {
-		if a.threads[i].ID == id {
-			a.sb.lastSel = k
+// sbEnterSelect starts Select Mode with id picked, anchored at key.
+func (a *App) sbEnterSelect(id string, key any) {
+	a.ux21OwnMove()
+	a.selectMode, a.selected = true, map[string]bool{id: true}
+	a.sb.selAnchor, a.sb.selFromAt = key, time.Time{}
+}
+
+func (a *App) sbLeaveSelect() {
+	a.ux21OwnMove()
+	a.selectMode, a.selected = false, map[string]bool{}
+}
+
+// sbClickSelects starts Select Mode on Cmd-click (Ctrl off macOS).
+func (a *App) sbClickSelects(c *ui.Context, row ui.Element, id string, key any) bool {
+	if row.ClickModifiers()&ui.Cmd == 0 {
+		return false
+	}
+	a.sbEnterSelect(id, key)
+	b := row.Bounds()
+	px, py, _ := row.PointerPosition()
+	a.sb.selFromX, a.sb.selFromY, a.sb.selFromAt = b.X+px, b.Y+py, c.Now()
+	return true
+}
+
+// sbPick toggles id in Select Mode, or selects the key span on Shift-click.
+func (a *App) sbPick(c *ui.Context, row ui.Element, id string, key any, rows iter.Seq2[any, string]) {
+	if c.Now().Sub(a.sb.selFromAt) < 500*time.Millisecond {
+		b := row.Bounds()
+		if px, py, _ := row.PointerPosition(); abs32f(b.X+px-a.sb.selFromX) <= 5 && abs32f(b.Y+py-a.sb.selFromY) <= 5 {
+			return
 		}
+	}
+	from := a.sb.selAnchor
+	a.sb.selAnchor = key
+	if c.Modifiers()&ui.Shift != 0 && from != nil {
+		var span []string
+		for k, tid := range rows {
+			if len(span) > 0 || k == from || k == key {
+				span = append(span, tid)
+			}
+			if (k == from && k == key) || (len(span) > 1 && (k == from || k == key)) {
+				for _, tid := range span {
+					a.selected[tid] = true
+				}
+				return
+			}
+		}
+	}
+	if a.selected[id] {
+		delete(a.selected, id)
+	} else {
+		a.selected[id] = true
 	}
 }
 
@@ -622,7 +667,7 @@ func (a *App) sbSummarize(ids []string) {
 			a.pushToast(toastPlain, i18n.T("sidebar.gtd.summarizeQueued", "Queued — Alma will read them in the background"), desc)
 		})
 	}()
-	a.selectMode, a.selected = false, map[string]bool{}
+	a.sbLeaveSelect()
 }
 
 // sbConfirms are the AlertDialogs: one thread, the selection, a project, and group menu/dialog.
@@ -670,7 +715,7 @@ func (a *App) sbConfirms(c *ui.Context, p *theme.Palette) {
 				a.sbmoBatchDelete() // staggered smoke, sidebar_sbmo.go
 				a.sbTouch()
 				s.batch = false
-				a.selectMode, a.selected = false, map[string]bool{}
+				a.sbLeaveSelect()
 			}
 		})
 	if s.wsDel != nil {

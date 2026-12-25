@@ -145,8 +145,10 @@ type sbState struct {
 	// The rows' motion: ghosts, stagger, fades, the highlight.
 	mo sbMotion
 
-	// Selection mode's Shift-click anchor.
-	lastSel int
+	// Selection mode's Shift-click anchor and Cmd-click guard.
+	selAnchor          any
+	selFromX, selFromY float32
+	selFromAt          time.Time
 	// The double-click rename guard: the row a first click activated.
 	clickID string
 	clickAt time.Time
@@ -198,7 +200,6 @@ func (a *App) sbInit() {
 	s.projRevealed = map[string]bool{}
 	s.gtdOpen = map[string]bool{}
 	s.gtdMore = map[string]bool{}
-	s.lastSel = -1
 	s.extSeen = a.showExternal
 	// The renderer's lists are virtualized by scrollTop: rows coming or
 	// going above leave the offset where it is (a new chat shows at the

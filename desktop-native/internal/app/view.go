@@ -238,7 +238,7 @@ func (a *App) shortcuts(c *ui.Context) {
 		case a.menu != nil:
 			a.menu = nil
 		case a.selectMode:
-			a.selectMode, a.selected = false, map[string]bool{}
+			a.sbLeaveSelect()
 		case a.c1ArtPptEscape(c): // pptx design mode (c1_art_ppt.go)
 		case a.cmpExpandEscape(): // the focused composer's opened box (composer_expand.go)
 		case a.hdcEditEscape(): // the focused herdr composer's edit (hdc_resend.go)
