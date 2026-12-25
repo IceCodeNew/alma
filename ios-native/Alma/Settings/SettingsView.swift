@@ -302,6 +302,8 @@ struct SettingsView: View {
                             LabeledContent("Providers", value: String(localized: "\(app.models.count) models"))
                         }
                         .accessibilityIdentifier("settings.providers")
+                        NavigationLink("Coding Agents") { CodingAgentsSettings() }
+                            .accessibilityIdentifier("settings.codingAgents")
                         BackgroundModelRow(kind: .tool)
                     }
                     Section {

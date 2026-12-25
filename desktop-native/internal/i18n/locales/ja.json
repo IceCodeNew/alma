@@ -1682,6 +1682,10 @@
             "syncSidebarHost": "Alma と Herdr でコンピュータ切替を同期",
             "codingAgents": "コーディングエージェント",
             "installAgent": "インストール",
+            "updateAgent": "更新",
+            "updateAgents": "すべて更新",
+            "agentQueued": "待機中",
+            "agentUpdating": "更新中",
             "herdrEnabled": "Herdr を使う",
             "use": {
                 "title": "使用",

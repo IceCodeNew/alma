@@ -1582,6 +1582,10 @@
             "syncSidebarHost": "Sync computer switch between Alma and Herdr",
             "codingAgents": "Coding agents",
             "installAgent": "Install",
+            "updateAgent": "Update",
+            "updateAgents": "Update all",
+            "agentQueued": "Waiting",
+            "agentUpdating": "Updating",
             "herdrEnabled": "Use Herdr",
             "use": {
                 "title": "Use",

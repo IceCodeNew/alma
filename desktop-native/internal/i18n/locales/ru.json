@@ -1588,6 +1588,10 @@
             "syncSidebarHost": "Синхронизировать выбор компьютера между Alma и Herdr",
             "codingAgents": "Агенты для программирования",
             "installAgent": "Установить",
+            "updateAgent": "Обновить",
+            "updateAgents": "Обновить все",
+            "agentQueued": "В очереди",
+            "agentUpdating": "Обновление",
             "herdrEnabled": "Использовать Herdr",
             "use": {
                 "title": "Использование",

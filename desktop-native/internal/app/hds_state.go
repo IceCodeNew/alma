@@ -107,6 +107,7 @@ type hdsState struct {
 	mergeFor           *App
 	sideHold           int
 	ob                 hdsOnboardState
+	versions           hdsAgentVersions
 	// migrateClosed: the hosts whose note about moving into Herdr Core
 	// the user closed (hds_migrate.go), read once from the prefs.
 	migrateClosed map[string]bool

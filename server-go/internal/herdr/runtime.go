@@ -200,6 +200,9 @@ type Runtime struct {
 	// AgentSetup is the agents being installed with Herdr Core (nil: none;
 	// the server gives it where there is Herdr Core).
 	AgentSetup *AgentSetup
+
+	// AgentUpdates is the agents' versions and their updates (nil: none).
+	AgentUpdates *AgentUpdates
 	// onboarding is an Onboard under way: a second one waits for it.
 	onboardMu  sync.Mutex
 	onboarding *setupCall
