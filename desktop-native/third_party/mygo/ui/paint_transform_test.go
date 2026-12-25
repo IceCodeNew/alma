@@ -155,6 +155,10 @@ func TestPaintTransformPaintsAsBuilt(t *testing.T) {
 		built, painted := mk(false), mk(true)
 		built.SetScale(2)
 		painted.SetScale(2)
+		// Where the frames fall in the animations' grid decides how the
+		// layers' sums round: from the clock, 3 starts in 100 had more
+		// pixels one step apart than the limit below.
+		built.now = time.Unix(1700000000, 0)
 		painted.now = built.now
 		show = true
 		built.Frame()

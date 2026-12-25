@@ -291,7 +291,11 @@ func zero(fs *token.FileSet, e ast.Expr) string {
 	case "int", "uint64", "uint32", "float32", "float64", "Modifiers", "time.Duration":
 		return "0"
 	}
-	if strings.HasPrefix(t, "*") || strings.HasPrefix(t, "[]") || strings.HasPrefix(t, "func(") {
+	if ft, ok := e.(*ast.FuncType); ok {
+		// A callback calls what it was given: nil would panic there.
+		return t + " { " + zeroReturn(fs, ft.Results) + " }"
+	}
+	if strings.HasPrefix(t, "*") || strings.HasPrefix(t, "[]") {
 		return "nil"
 	}
 	return "*new(" + t + ")"
