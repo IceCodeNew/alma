@@ -15,6 +15,10 @@ class AlmaApplication : Application() {
         Platform.init(this)
         AppIconManager.refresh(this)
         Thread({ AppIconImages.prewarm(resources) }, "app-icon-prewarm").apply { priority = Thread.MIN_PRIORITY }.start()
+        // Her picture for the first frame of her home (PersonalHomeView).
+        Thread({
+            if (me.yetone.alma.support.Defaults.string("home.personal") != "false") runCatching { me.yetone.alma.personal.MascotPicture.get(resources) }
+        }, "mascot-picture").start()
         me.yetone.alma.support.CrashLog.carryIntoLog()
         PushCenter.setup(this)
         Log.app.info("launch · ${Log.deviceLine}")

@@ -319,6 +319,7 @@ if (!gl) {
     compose(true);
     comp.id = 'stage';
     canvas.replaceWith(comp);
+    document.title = 'drawn';
   } catch (e) { console.error('mascot still', e); }
   const q = new URLSearchParams(location.search), tries = Number(q.get('glretry')) || 0;
   q.set('glretry', String(tries + 1));
@@ -881,6 +882,7 @@ function live(t, dt) {
   const drive = -yawV * 0.55 - rollV * 1.4 + Math.sin(t * 0.9) * 0.05;
   for (let i = 0, n = Math.ceil(dt * 480), h = dt / n; i < n; i++) { hair.v += (-kH * hair.x - cH * hair.v + drive * 9) * h; hair.x += hair.v * h; }
 }
+let here = false;
 function frame() {
   const t = now(); const dt = Math.min(rest ? REST + 0.1 : embed ? 0.1 : 1 / 30, t - last); last = t; frameT = t;
   if (script) script(t);
@@ -917,6 +919,8 @@ function frame() {
   gl.uniform1f(U('uBreath'), pose.breath); gl.uniform1f(U('uLean'), pose.lean);
   gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_INT, 0);
   drawFx(t);
+  // The app shows a picture of her until she is here.
+  if (!here) { here = true; document.title = 'drawn'; }
 }
 // She must never freeze. The loop is one rAF chain that always comes back,
 // even when a frame throws; a watchdog restarts it when the view sees no
