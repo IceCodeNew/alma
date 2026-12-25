@@ -19,6 +19,9 @@ enum BodyStats {
     static var agentsListLive = 0
     static var agentsListIdle = 0
     static var agentsListChanged = 0
+    /// Rows the chat list and herdr's list have made (postmortem/541).
+    static var threadRows = 0
+    static var agentRows = 0
 }
 
 struct ChatView: View {

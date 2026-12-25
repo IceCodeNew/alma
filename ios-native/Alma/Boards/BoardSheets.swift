@@ -213,7 +213,6 @@ private struct BoardModelPicker: View {
                             checked: m.id == pickedListed || m.id == picked) {
                             choose(m.id)
                         }
-                        .id(m.id)
                     }
                 } header: {
                     if let g = s.group {

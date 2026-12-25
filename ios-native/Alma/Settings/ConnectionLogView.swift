@@ -52,12 +52,13 @@ struct ConnectionLogView: View {
             } else {
                 ScrollViewReader { proxy in
                     List {
+                        // Found by its ForEach id: an .id() on a row has the
+                        // List build every row (AgentLine).
                         ForEach(entries) { e in
                             Row(entry: e)
                                 .listRowInsets(EdgeInsets(top: SettingsGrid.plainRowPadY, leading: SettingsGrid.pageMarginX, bottom: SettingsGrid.plainRowPadY, trailing: SettingsGrid.pageMarginX))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
-                                .id(e.id)
                         }
                     }
                     .listStyle(.plain)

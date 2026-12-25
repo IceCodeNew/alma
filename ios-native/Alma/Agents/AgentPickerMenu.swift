@@ -163,9 +163,10 @@ struct AgentModelSheet: View {
             }
             ForEach(sections, id: \.group) { s in
                 Section {
+                    // scrollTo finds a row by its ForEach id. An .id() on it
+                    // has the List make every row (postmortem/541).
                     ForEach(s.models) { m in
                         row(m.name, id: m.label == nil || m.label == m.id ? nil : m.id, description: m.description, checked: m.id == picked) { choose(m.id) }
-                            .id(m.id)
                     }
                 } header: {
                     if let g = s.group {
