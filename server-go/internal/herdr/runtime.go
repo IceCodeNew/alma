@@ -181,6 +181,9 @@ type Runtime struct {
 	screenStreams map[string]map[*ScreenStream]bool
 	parkedHolds   *ParkedHolds
 	coreHold      func(terminal string, cols, rows int) ScreenHold
+	// coreCLI is Herdr Core's command and the environment that points it at
+	// the core Alma talks to (machines.go); nil without Herdr Core.
+	coreCLI func() (bin string, env []string)
 	// lingering is the phones' holds whose sockets closed, by pane
 	// (LeaveGrace); holdAfter is time.AfterFunc's (nil: it).
 	lingering  map[string]*lingerEntry
@@ -335,6 +338,14 @@ func NewRuntime(o RuntimeOptions) *Runtime {
 		route = cb.Source
 		r.CoreIds = NewHerdrCoreIds(cb.Client.Call, r.Hub.Redecorate)
 		r.coreHold = func(terminal string, cols, rows int) ScreenHold { return cb.Client.Hold(terminal, cols, rows, nil) }
+		r.coreCLI = func() (string, []string) {
+			exe, _ := os.Executable()
+			env := CoreEnv(os.Environ(), runtime.GOOS, exe)
+			if socket := cb.Client.Socket(); socket != "" {
+				env = append(env, "HC_SOCKET="+socket)
+			}
+			return CoreBinary(r.o.Getenv, r.o.Home, runtime.GOOS), env
+		}
 	}
 
 	// Sleeping chats are kept where every server on this herdr sees them.

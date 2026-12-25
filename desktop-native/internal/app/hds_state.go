@@ -260,7 +260,9 @@ type hdsState struct {
 	newWsBusy              bool
 	newWsErr               string
 	newWsStore             *herdr.Store
-	newWsDirs              []string // more folders (hds_folders.go)
+	newWsMachine           string      // the ssh computer it is made on; "" for the store's
+	ssh                    hdsMachines // hds_machines.go
+	newWsDirs              []string    // more folders (hds_folders.go)
 	newWsDirIn             string
 	newWsDirsOpen          bool
 	folders                hdsFolders           // hds_folders.go

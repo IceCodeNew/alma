@@ -60,6 +60,8 @@ herdr 有的，Alma 都有：
 
 一个 Alma 可以操控多台电脑上的 Agent。在**添加电脑…**中，粘贴另一台电脑上 Alma 的 **设置 › 远程访问** 里的配对链接即可。能直连时 Alma 走局域网，否则通过端到端加密的 Alma 中继连接。
 
+没装 Alma 的电脑也可以，只要不输密码就能用 `ssh` 登录：在同一个对话框里输入 `user@host`（或 `~/.ssh/config` 里的名称）。如果那台电脑还没有 Herdr Core，Alma 可以帮你装上。之后在**新建工作区**里就能选这台电脑、它上面的文件夹和已安装的 Agent；你自己的电脑休眠后，那边的 Agent 会继续运行。这需要 Alma 所在的电脑装有 Herdr Core，另一端支持 macOS 和 Linux。目前还不能在那边新建工作树或选择模型。
+
 ## 在 iPhone 和 Android 上
 
 iPhone 版（公测中，通过 [TestFlight](https://testflight.apple.com/join/rSzrhtBH) 安装）和 [Android 版](https://alma.now/zh/#download)与电脑上的 Alma 配对后，同样的 Agent 都会跟过来：

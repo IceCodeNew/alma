@@ -93,7 +93,7 @@ func (a *App) hdsOpenWorktree(ws herdr.Workspace) {
 	d := &a.hds.worktree
 	*d = hdsWorktreeDlg{open: true, pres: d.pres, ws: ws, on: ws.Worktree.On, base: ws.Worktree.Base, seq: d.seq + 1}
 	st, seq := a.hdsSelected().Store, d.seq
-	if st == nil || ws.Machine != "" { // Herdr Core makes no workspace on another machine
+	if st == nil || ws.Machine != "" { // Herdr Core makes no worktree on another machine
 		return
 	}
 	go func() {

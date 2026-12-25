@@ -83,7 +83,7 @@ func DecodeFrames(buf []byte) (frames []CoreFrame, rest []byte) {
 // coreRPCError is rpcError: herdr-core's error as a HerdrRpcError, its
 // kind the code.
 func coreRPCError(e any) *RPCError {
-	code, msg := "error", "herdr-core error"
+	code, msg, hint := "error", "herdr-core error", ""
 	if o := objOf(e); o != nil {
 		if s, ok := o.Val("message").(string); ok {
 			msg = s
@@ -92,9 +92,10 @@ func coreRPCError(e any) *RPCError {
 			if s, ok := d.Val("kind").(string); ok {
 				code = s
 			}
+			hint, _ = strAt(d, "hint")
 		}
 	}
-	return &RPCError{Code: code, Message: msg}
+	return &RPCError{Code: code, Message: msg, Hint: hint}
 }
 
 func unavailable(msg string) *RPCError { return &RPCError{Code: "herdr_unavailable", Message: msg} }

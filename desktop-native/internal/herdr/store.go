@@ -1179,7 +1179,16 @@ func (s *Store) NewWorkspace(ctx context.Context, label, cwd string, agent Agent
 // NewWorkspaceWithPerm is NewWorkspace with an explicit permission mode
 // override ("ask", "bypass", or "" for the global default).
 func (s *Store) NewWorkspaceWithPerm(ctx context.Context, label, cwd string, agent AgentKind, extraDirs []string, permMode string) (string, error) {
+	return s.NewWorkspaceOn(ctx, "", label, cwd, agent, extraDirs, permMode)
+}
+
+// NewWorkspaceOn is NewWorkspaceWithPerm in a folder of one of the
+// computer's ssh computers (machines.go); "" for its own.
+func (s *Store) NewWorkspaceOn(ctx context.Context, machine, label, cwd string, agent AgentKind, extraDirs []string, permMode string) (string, error) {
 	params := map[string]any{"focus": false}
+	if machine != "" {
+		params["machine"] = machine
+	}
 	if label != "" {
 		params["label"] = label
 	}

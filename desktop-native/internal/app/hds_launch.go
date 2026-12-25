@@ -77,8 +77,10 @@ func (a *App) hdsLaunchPut(host, agent, cwd string, opts herdr.AgentLaunch) {
 }
 
 // hdsLaunchOf is cr's pickers, asking the host what the agent takes once.
+// None in a workspace on another machine: what the host lists are its own
+// models, and the agent there may know none of them, so it starts on its own.
 func (a *App) hdsLaunchOf(cr *hdsCreating, b *herdr.ChatBackend) *hdsLaunch {
-	if !herdr.AgentHasChat(string(cr.agent)) {
+	if !herdr.AgentHasChat(string(cr.agent)) || cr.ws.Machine != "" {
 		return nil
 	}
 	if cr.launch == nil {

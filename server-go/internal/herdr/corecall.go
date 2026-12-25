@@ -531,9 +531,22 @@ func (s *CoreSource) openShellFor(spaceID, cwd, machine, parent string) (string,
 	return s.openShellParams(spaceID, cwd, nil)
 }
 
+// openShellOn is openShell on another machine. Herdr Core starts it in its
+// home when no folder is given, and takes a folder as it is: "~/app" is
+// looked up there first (farFolder).
 func (s *CoreSource) openShellOn(spaceID, cwd, machine string) (string, error) {
-	labels := obj(SpaceLabel, spaceID)
-	r, err := s.client.Call("terminal.run", obj("argv", []any{}, "cwd", cwd, "keep", true, "labels", labels, "on", machine), 30*time.Second)
+	params := obj("argv", []any{}, "keep", true, "labels", obj(SpaceLabel, spaceID), "on", machine)
+	if strings.HasPrefix(cwd, "~/") {
+		at, err := s.farFolder(machine, cwd)
+		if err != nil {
+			return "", err
+		}
+		cwd = at
+	}
+	if cwd != "" && cwd != "~" {
+		params.Set("cwd", cwd)
+	}
+	r, err := s.client.Call("terminal.run", params, 30*time.Second)
 	if err != nil {
 		return "", err
 	}
@@ -812,6 +825,9 @@ func (s *CoreSource) callCore(method string, p *jsonx.Object, timeout time.Durat
 		return obj("tab", obj("workspace_id", coreID(spaceID)), "root_pane", obj("pane_id", coreID(address))), nil
 
 	case "workspace.create":
+		if machine, _ := strAt(p, MachineParam); machine != "" {
+			return s.createOn(machine, p)
+		}
 		cwd, _ := strAt(p, "cwd")
 		if cwd == "" {
 			cwd = s.home

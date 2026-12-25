@@ -291,6 +291,9 @@ func (a *App) hdsHeader(c *ui.Context, p *theme.Palette, sel hdsSel) {
 		})
 		if b.Clicked() {
 			s.hostMenu = !s.hostMenu
+			if s.hostMenu {
+				a.hdsLoadMachines(a.hdsLocal())
+			}
 		}
 		a.hdsHostMenu(c, p, b, sel)
 		a.hdmManage(c, p, "hds", sel.Hosts.Hosts, func(id string) {
@@ -670,15 +673,11 @@ func (a *App) hdsHostMenu(c *ui.Context, p *theme.Palette, anchor ui.Element, se
 				s.reg.Reconnect(id)
 			}
 		}
-		add := hdsPopItem(c, p, "add", hdsIPlus, i18n.T("herdr.host.add", "Add computer…"), p.Foreground, !sel.Hosts.CanRemember)
-		if !sel.Hosts.CanRemember {
-			szTitleTip(c, p, add, i18n.T("herdr.host.noKeychain", "This computer can't store keys safely, so it can't remember other computers.")) // z6: title=, the system tooltip
-		}
-		if add.Clicked() && s.hostMenu && sel.Hosts.CanRemember {
+		if hdsPopItem(c, p, "add", hdsIPlus, i18n.T("herdr.host.add", "Add computer…"), p.Foreground, false).Clicked() && s.hostMenu {
 			s.hostMenu = false
 			a.hdmOpenAdd()
 		}
-		if remote && hdsPopItem(c, p, "manage", hdsISettings2, i18n.T("herdr.host.manage", "Manage computers…"), p.Foreground, false).Clicked() && s.hostMenu {
+		if (remote || len(a.hdsMachinesOf(a.hdsLocal())) > 0) && hdsPopItem(c, p, "manage", hdsISettings2, i18n.T("herdr.host.manage", "Manage computers…"), p.Foreground, false).Clicked() && s.hostMenu {
 			s.hostMenu = false
 			s.hdm.managing, s.hdm.manageFrom = true, "hds"
 		}
