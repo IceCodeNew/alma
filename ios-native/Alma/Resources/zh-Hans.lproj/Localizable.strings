@@ -344,6 +344,8 @@
 "Native" = "原画";
 "Needs Input" = "需要输入";
 "Needs Remote Access" = "需要远程访问";
+"Not supported by this relay" = "当前中继不支持";
+"Your computer uses a self-hosted relay without push keys, so it can't notify this phone. Notifications reach the Alma app only through the Alma relay." = "电脑使用的自建中继没有推送密钥，无法向这台手机发送通知。Alma App 只能经 Alma 官方中继收到通知。";
 "Needs You" = "需要你";
 "Needs input" = "需要输入";
 "Needs your OK" = "需要你确认";

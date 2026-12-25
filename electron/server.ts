@@ -167,6 +167,7 @@ import {
     withoutExcludedContextImages,
 } from './contextImages';
 import { MobileRelayClient, generateConnectCode, importedRelay } from './mobile-relay-client';
+import { relayKeysForMove } from './mobile-relay-keys';
 import { LanDirectServer, manualTailnetHosts } from './lan-direct-server';
 import { MobileClientPresence, RECENT_WINDOW_MS as MOBILE_PRESENCE_RECENT_WINDOW_MS, isPhoneRequest } from './mobile-client-presence';
 import { MOBILE_DEVICE_HEADER, MobileDeviceRevokedError, MobilePushService, registerMobilePushGoBridge } from './mobile-push';
@@ -6591,12 +6592,20 @@ export class APIServer {
                 }
                 const e2eEncryption = typeof req.body?.e2eEncryption === 'boolean' ? req.body.e2eEncryption : undefined;
                 const relayToken = typeof req.body?.relayToken === 'string' ? req.body.relayToken.trim() : undefined;
-                await this.mutateMobileRelaySettings(current => ({
+                await this.mutateMobileRelaySettings((current, stored) => ({
                     enabled: true,
                     serverUrl,
                     connectCode: current.connectCode || generateConnectCode(),
                     e2eEncryption: e2eEncryption ?? current.e2eEncryption,
-                    registrationKey: relayToken !== undefined ? relayToken || undefined : current.registrationKey,
+                    ...relayKeysForMove({
+                        from: current.serverUrl,
+                        to: serverUrl,
+                        current: current.registrationKey,
+                        given: relayToken,
+                        stored: stored?.registrationKeys,
+                        defaultUrl: DEFAULT_MOBILE_RELAY_URL,
+                        legacyUrl: LEGACY_MOBILE_RELAY_URL,
+                    }),
                 }));
                 res.json(this.getMobileRelayPublicStatus());
             } catch (error) {
@@ -43751,11 +43760,15 @@ ${result.logs}
     }
 
     private async mutateMobileRelaySettings(
-        mutate: (current: { enabled: boolean; serverUrl: string; connectCode: string; registrationKey?: string; e2eEncryption: boolean }) => {
+        mutate: (
+            current: { enabled: boolean; serverUrl: string; connectCode: string; registrationKey?: string; e2eEncryption: boolean },
+            stored: { registrationKeys?: unknown } | undefined
+        ) => {
             enabled: boolean;
             serverUrl: string;
             connectCode: string;
             registrationKey?: string;
+            registrationKeys?: Record<string, string>;
             e2eEncryption?: boolean;
             retiredCodes?: RetiredRelayCode[];
         }
@@ -43764,7 +43777,7 @@ ${result.logs}
         try {
             const settingsRow = databaseService.getSettings();
             const settings = settingsRow?.settingsData ? JSON.parse(settingsRow.settingsData) : {};
-            const next = mutate(this.readMobileRelaySettings());
+            const next = mutate(this.readMobileRelaySettings(), settings.mobileRelay);
             settings.mobileRelay = { ...settings.mobileRelay, ...next };
             const saved = databaseService.saveSettings(JSON.stringify(settings));
             this.broadcastSettingsSync('settings_updated', JSON.parse(saved.settingsData));
@@ -44190,7 +44203,9 @@ ${result.logs}
     private teamRelayConfig(cfg: TeamHostSettings): { serverUrl: string; registrationKey?: string; shouldRun: boolean } {
         const relay = this.readMobileRelaySettings();
         const serverUrl = relay.serverUrl || DEFAULT_MOBILE_RELAY_URL;
-        const shouldRun = cfg.enabled && cfg.relay && !!cfg.relayCode && !!relay.registrationKey && this.teamCore?.isHosting === true;
+        // relay.alma.now wants the Alma account; a self-hosted relay may be open, and answers for itself.
+        const ready = !!relay.registrationKey || serverUrl !== DEFAULT_MOBILE_RELAY_URL;
+        const shouldRun = cfg.enabled && cfg.relay && !!cfg.relayCode && ready && this.teamCore?.isHosting === true;
         return { serverUrl, registrationKey: relay.registrationKey, shouldRun };
     }
 
@@ -44347,7 +44362,7 @@ ${result.logs}
         const status = this.goTeam ? this.goTeam.relayStatus() : (this.teamRelay?.getStatus() ?? { state: 'stopped' as const, lastError: null });
         return {
             enabled: cfg.relay,
-            signedIn: !!registrationKey,
+            signedIn: !!registrationKey || serverUrl !== DEFAULT_MOBILE_RELAY_URL,
             accountEmail: this.getMobileRelayPublicStatus().accountEmail,
             url: (this.teamRelay || goRunning) && status.state === 'connected' ? `${serverUrl}/c/${cfg.relayCode}` : null,
             state: status.state,

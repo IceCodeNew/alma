@@ -2209,7 +2209,7 @@
             "selfHostedToggle": "使用自建中继",
             "useOfficialRelay": "切回 Alma 官方中继",
             "useThisRelay": "使用此中继",
-            "selfHostedHint": "自行部署一个中继（Docker 或 Cloudflare Workers），通过 HTTPS 提供服务，再填入它的地址。手机会跟随这台桌面端使用的中继；切换后需重新配对。如果你的中继设置了注册密钥，请在下方以令牌形式粘贴。",
+            "selfHostedHint": "自行部署一个中继（Docker 或 Cloudflare Workers），通过 HTTPS 提供服务，再填入它的地址。手机会跟随这台桌面端使用的中继；切换后需重新配对。如果你的中继设置了注册密钥，请填在下方。",
             "selfHostedGuide": "部署指南",
             "selfHostedTitle": "自建中继服务器",
             "selfHostedCardDesc": "自行部署中继服务器，获得更低延迟或完全自主控制。",
@@ -2299,8 +2299,16 @@
                 "hintSlowAnswer": "中继自己要 {{ms}} 才响应：看看服务器的 CPU、内存，或者前面挂的代理。",
                 "hintOld": "中继版本是 {{version}}。1.5 起电脑网络短暂断开时手机不会跟着断，建议升级中继。",
                 "hintSlowTunnel": "电脑发给中继再回来要 {{ms}}。如果比上面的连接时间长很多，说明中继那条线路被占满了，通常是带宽不够。",
-                "hintBandwidth": "各段都很快。如果看图、远程桌面还是慢，多半卡在中继的带宽上，换成按流量计费、峰值更高的带宽最有效。"
-            }
+                "hintBandwidth": "各段都很快。如果看图、远程桌面还是慢，多半卡在中继的带宽上，换成按流量计费、峰值更高的带宽最有效。",
+                "push": "手机通知",
+                "pushMissing": "这个中继没有推送密钥，无法向手机发送通知。官方版 Alma App 只能经 Alma 官方中继收到通知。",
+                "turn": "TURN（远程屏幕）",
+                "turnMissing": "这个中继没有配置 TURN。手机和电脑无法直连的网络下，远程屏幕可能连不上。",
+                "ready": "可用",
+                "notSetUp": "未配置",
+                "failed": "失败"
+            },
+            "removeKey": "移除"
         },
         "permissions": {
             "title": "权限",

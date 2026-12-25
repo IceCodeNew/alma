@@ -334,6 +334,9 @@ class AppModel {
      * raised locally from the live sockets while the process lives.
      */
     var pushCapable by mutableStateOf<Boolean?>(null); private set
+    /** Why a push can't travel when it isn't Remote Access being off:
+     *  "relay" is a self-hosted relay without push keys. */
+    var pushBlocked by mutableStateOf<String?>(null); private set
 
     /** The computer's own Alma update, as its updater reports it (null until asked). */
     var desktopUpdate by mutableStateOf<DesktopUpdate?>(null); private set
@@ -422,6 +425,7 @@ class AppModel {
                 val r = api.backend.post("/api/mobile/push-devices", body)
                 if (r.isOK) {
                     pushCapable = r.json?.get("pushCapable")?.bool ?: false
+                    pushBlocked = r.json?.get("pushBlocked")?.string
                     Log.app.info("push device registered ($environment, capable=${pushCapable == true})")
                 } else {
                     // A Mac that predates Android push answers 400 "Unsupported
@@ -586,6 +590,7 @@ class AppModel {
         landOnAnswerThreadId = null
         visibleThread = null
         pushCapable = null
+        pushBlocked = null
         desktopUpdate = null
         desktopRestarting = null
         desktopUpdatePoll?.cancel()

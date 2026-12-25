@@ -2211,7 +2211,7 @@
             "selfHostedToggle": "Use a self-hosted relay",
             "useOfficialRelay": "Switch back to the Alma relay",
             "useThisRelay": "Use this relay",
-            "selfHostedHint": "Deploy your own relay (Docker or Cloudflare Workers) behind HTTPS, then enter its address. Paired phones follow this desktop's relay; re-pair after switching. If your relay sets a registration key, paste it as the token below.",
+            "selfHostedHint": "Deploy your own relay (Docker or Cloudflare Workers) behind HTTPS, then enter its address. Paired phones follow this desktop's relay; re-pair after switching. If your relay sets a registration key, enter it below.",
             "selfHostedGuide": "Deployment guide",
             "selfHostedTitle": "Self-hosted relay",
             "selfHostedCardDesc": "Run your own relay server for lower latency or full control.",
@@ -2301,8 +2301,16 @@
                 "hintSlowAnswer": "The relay takes {{ms}} to answer: check the server's CPU and memory, or a proxy in front of it.",
                 "hintOld": "The relay is {{version}}. From 1.5 on, phones stay connected when this computer's network drops for a moment; update the relay.",
                 "hintSlowTunnel": "A message from this computer takes {{ms}} to reach the relay and come back. If that is much more than the connect time above, the relay's link is saturated, usually by its bandwidth.",
-                "hintBandwidth": "Every hop answers quickly. If pictures and Remote Desktop are still slow, the relay's bandwidth is the likely limit; a server billed by traffic with a higher peak helps."
-            }
+                "hintBandwidth": "Every hop answers quickly. If pictures and Remote Desktop are still slow, the relay's bandwidth is the likely limit; a server billed by traffic with a higher peak helps.",
+                "push": "Phone notifications",
+                "pushMissing": "This relay has no push keys, so it can't notify your phone. Notifications reach the official Alma apps only through the Alma relay.",
+                "turn": "TURN (remote screen)",
+                "turnMissing": "This relay hands out no TURN servers. On networks where the phone can't reach this computer directly, the remote screen may not connect.",
+                "ready": "Available",
+                "notSetUp": "Not set up",
+                "failed": "Failed"
+            },
+            "removeKey": "Remove"
         },
         "permissions": {
             "title": "Permissions",

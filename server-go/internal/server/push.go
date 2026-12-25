@@ -66,7 +66,15 @@ func (s *Server) pushedFrame(frame *jsonx.Object) {
 // push service; a push can travel while the relay socket is connected.
 func (s *Server) pushStatus(ctx context.Context) (mobilepush.Status, error) {
 	if s.Push != nil && s.Relay != nil {
-		return mobilepush.Status{Ready: true, PushCapable: s.Relay.Status().State == "connected"}, nil
+		st := mobilepush.Status{Ready: true, PushCapable: s.Relay.Status().State == "connected"}
+		if st.PushCapable {
+			// A self-hosted relay without push keys carries the phone and
+			// drops its notifications.
+			if can, known := s.Relay.CanPush(ctx); known && !can {
+				st.PushCapable, st.Blocked = false, "relay"
+			}
+		}
+		return st, nil
 	}
 	ready, capable, err := s.Bridge.MobilePushStatus(ctx)
 	return mobilepush.Status{Ready: ready, PushCapable: capable}, err

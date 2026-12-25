@@ -293,7 +293,7 @@ private fun SettingsRoot(
                 when {
                     status.isOn -> {
                         NotifyRows(last = app.pushCapable != false && !leadRows)
-                        if (app.pushCapable == false) Labeled("Delivery", "Needs Remote Access", valueColor = Theme.Status.waiting, separator = leadRows)
+                        if (app.pushCapable == false) Labeled("Delivery", if (app.pushBlocked == "relay") "Not supported by this relay" else "Needs Remote Access", valueColor = Theme.Status.waiting, separator = leadRows)
                     }
                     status == NotificationStatus.Denied -> {
                         Labeled("Notifications", "Off")
@@ -586,6 +586,8 @@ private fun StatusText(app: AppModel) {
 private fun notificationsFooter(app: AppModel): String = when {
     app.notificationStatus == NotificationStatus.Denied ->
         "Alma can't tell you when a reply finishes or it has a question while you're away from your computer."
+    app.notificationStatus.isOn && app.pushBlocked == "relay" ->
+        "Your computer uses a self-hosted relay without push keys, so it can't notify this phone. Notifications reach the Alma app only through the Alma relay."
     app.notificationStatus.isOn && app.pushCapable == false ->
         "Notifications travel through Remote Access. Turn it on in Alma on your computer (Settings → Remote Access) and pair again."
     else -> "Alma tells you when a reply finishes or it has a question, while you're away from your computer."

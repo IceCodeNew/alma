@@ -264,6 +264,8 @@ type Client struct {
 	// the link.
 	parked    map[string]*parkedLeg
 	parkTimer *time.Timer
+
+	caps relayCaps
 }
 
 // parkedLeg is one phone's E2E tunnel while the relay link is down.
@@ -1187,6 +1189,7 @@ func (c *Client) handleFrame(frame *jsonx.Object) {
 		} else {
 			c.proto = 1
 		}
+		c.caps = relayCaps{}
 		c.streamWindow = math.Inf(1)
 		if w := jsonx.ToNumber(frame.Val("window")); c.proto >= 3 && !math.IsInf(w, 0) && !math.IsNaN(w) && w > 0 {
 			c.streamWindow = max(minStreamWindow, w)
@@ -1245,7 +1248,7 @@ func (c *Client) handleFrame(frame *jsonx.Object) {
 			body.end()
 		}
 	case "pushed":
-		if c.cfg.OnPushResult != nil {
+		if own := c.notePushed(frame); !own && c.cfg.OnPushResult != nil {
 			c.cfg.OnPushResult(frame)
 		}
 	case "hcancel":

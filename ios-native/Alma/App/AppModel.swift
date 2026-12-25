@@ -169,6 +169,9 @@ final class AppModel {
     /// tunnel, a LAN pairing has no road to a locked phone. Nil until the
     /// Mac has been asked.
     private(set) var pushCapable: Bool?
+    /// Why a push can't travel when it isn't Remote Access being off:
+    /// "relay" is a self-hosted relay without push keys.
+    private(set) var pushBlocked: String?
     /// The computer's own Alma update, as its updater reports it (nil
     /// until asked, or from an Alma that doesn't say).
     private(set) var desktopUpdate: DesktopUpdate?
@@ -436,6 +439,7 @@ final class AppModel {
     /// Everything that belongs to the Mac being left.
     private func resetMacState() {
         pushCapable = nil
+        pushBlocked = nil
         desktopUpdate = nil
         desktopRestarting = nil
         desktopUpdatePoll?.cancel()
@@ -2193,6 +2197,7 @@ final class AppModel {
                 guard let self, !Task.isCancelled else { return }
                 if r.isOK {
                     self.pushCapable = r.json?["pushCapable"]?.bool ?? false
+                    self.pushBlocked = r.json?["pushBlocked"]?.string
                     Log.app.info("push device registered (\(environment), capable=\(self.pushCapable == true))")
                 } else {
                     Log.app.error("push device registration rejected: HTTP \(r.status)")
