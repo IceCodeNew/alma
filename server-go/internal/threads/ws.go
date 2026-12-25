@@ -192,6 +192,12 @@ type Service struct {
 	LocalHub      func() bool
 	Demand        func(reason string)
 	LiveSubagents func() []string
+
+	// LiveRooms is the bot rooms whose members are at work. They think in
+	// threads of their own, so a room has no turn in the registry and a
+	// snapshot has to be told of it (room_snapshot.go).
+	LiveRooms func() []string
+
 	// upEver: the bridge has connected (the hub is Node's from then).
 	upEver atomic.Bool
 	// localMu orders Go's own fan-out with a client's snapshot and join.
@@ -607,7 +613,7 @@ func (s *Service) onUpstream(msg []byte) bool {
 		}
 		if !st.joined {
 			// B27: the client's first frame, its generating_snapshot, from Go's registry.
-			st.c.Send(s.shownSnapshot(s.snapshotFrame(env.ClientID, env.Payload)))
+			st.c.Send(s.shownSnapshot(s.withLiveRooms(s.snapshotFrame(env.ClientID, env.Payload))))
 		} else {
 			st.c.Send([]byte(env.Payload))
 		}

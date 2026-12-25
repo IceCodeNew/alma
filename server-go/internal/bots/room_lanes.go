@@ -480,6 +480,22 @@ func (o *Orchestrator) syncRoomGenerating(roomID string) {
 	host.Broadcast(ctx, "thread_generating", data)
 }
 
+// GeneratingRooms is the rooms whose members are at work, as the clients
+// were last told. It takes only o.mu: the thread hub asks while it holds its
+// own lock, and syncRoomGenerating broadcasts through that hub with genMu held.
+func (o *Orchestrator) GeneratingRooms() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var ids []string
+	for id, st := range o.rooms {
+		if st != nil && st.generating {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 type laneDone struct {
 	typ  string
 	data *jsonx.Object
@@ -853,7 +869,7 @@ func (o *Orchestrator) runLane(ctx context.Context, r *roomRunner) {
 		}
 		o.mu.Unlock()
 		if first {
-			o.clearRoomGenerating(context.WithoutCancel(ctx), host, r.room, "No model configured for this room or bot. Select a model or set a default model in Settings.")
+			o.roomError(context.WithoutCancel(ctx), host, r.room, "No model configured for this room or bot. Select a model or set a default model in Settings.")
 		}
 		return
 	}

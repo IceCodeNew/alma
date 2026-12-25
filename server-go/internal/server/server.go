@@ -689,6 +689,12 @@ func New(cfg Config) *Server {
 		s.idleThreadHookEvent(frame)  // file-based thread.created/deleted while Node is idle
 	}
 	s.Threads.HiddenThread = s.lanes.Has       // after OnBroadcast: the orchestrator above hears a lane, no client does
+	s.Threads.LiveRooms = func() []string {    // a room's members think in their lanes: it has no turn of its own
+		if s.Bots == nil {
+			return nil
+		}
+		return s.Bots.GeneratingRooms()
+	}
 	s.Threads.UnlistedThread = s.sideChats.Has // beside a coding agent's session: opened there, on no list
 	s.Threads.OnTurnEnd = s.turnEndFanout      // G7d step 3: Node idle
 	// The AskUserQuestion dispatcher: every turn's question cards, the

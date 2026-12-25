@@ -1257,14 +1257,14 @@ func (o *Orchestrator) botTurnModel(ctx context.Context, host RoomHost, bot *Bot
 	return host.DefaultModel(ctx)
 }
 
-func (o *Orchestrator) clearRoomGenerating(ctx context.Context, host RoomHost, threadID, errMsg string) {
-	if host == nil || threadID == "" {
+// roomError tells the room's clients that a member could not start. Whether
+// the room is still at work is syncRoomGenerating's to say: another member
+// may well be thinking (postmortem 539).
+func (o *Orchestrator) roomError(ctx context.Context, host RoomHost, threadID, errMsg string) {
+	if host == nil || threadID == "" || errMsg == "" {
 		return
 	}
-	host.Broadcast(ctx, "thread_generating", map[string]any{"id": threadID, "isGenerating": false, "reason": "reset"})
-	if errMsg != "" {
-		host.Broadcast(ctx, "generation_error", map[string]any{"threadId": threadID, "error": errMsg})
-	}
+	host.Broadcast(ctx, "generation_error", map[string]any{"threadId": threadID, "error": errMsg})
 }
 
 // ── Goal Execution Automation ───────────────────────────────────────────

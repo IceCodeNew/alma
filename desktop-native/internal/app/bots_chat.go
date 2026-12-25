@@ -47,11 +47,18 @@ func (a *App) botAuthorBadge(c *ui.Context, p *theme.Palette, m *api.Message, st
 // a group chat says who is typing: "A is thinking", "A and B are thinking",
 // "A and 3 more are thinking", with up to three avatars stacked.
 func (a *App) botTypingBanner(c *ui.Context, p *theme.Palette, ts *threadState) {
-	if ts == nil || !a.generating[ts.id] {
+	if ts == nil {
+		return
+	}
+	// A room is at work while a member thinks: the members think in threads
+	// of their own, and a server from before postmortem 539 leaves the room
+	// out of generating_snapshot.
+	room := a.botRoomFor(ts.id)
+	if room == nil && !a.generating[ts.id] {
 		return
 	}
 	var who []api.BotAuthorMeta
-	if room := a.botRoomFor(ts.id); room != nil {
+	if room != nil {
 		for _, id := range a.botRoomThinking(room) {
 			if ba, ok := a.botCapsuleAuthor(room, id); ok {
 				who = append(who, ba)
