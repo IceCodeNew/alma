@@ -146,6 +146,7 @@ export default defineConfig({
                 { text: 'Introduction', link: '/guide/' },
                 { text: 'Installation', link: '/guide/installation' },
                 { text: 'Quick Start', link: '/guide/quick-start' },
+                { text: 'Three Examples', link: '/guide/examples' },
               ]
             },
             {
@@ -283,6 +284,7 @@ export default defineConfig({
                 { text: '简介', link: '/zh/guide/' },
                 { text: '安装', link: '/zh/guide/installation' },
                 { text: '快速开始', link: '/zh/guide/quick-start' },
+                { text: '跟着做：三个例子', link: '/zh/guide/examples' },
               ]
             },
             {
