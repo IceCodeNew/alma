@@ -386,6 +386,20 @@ func (a *App) cmpAttachments(c *ui.Context, p *theme.Palette, key string) {
 	})
 }
 
+type cmpBars struct {
+	key                string
+	reply, atts, picks bool
+}
+
+// cmpBarsChanged reports whether a bar above key's draft appeared or disappeared.
+func (a *App) cmpBarsChanged(form ui.Element, key string) bool {
+	now := cmpBars{key: key, reply: a.n3aS().pending[key] != nil, atts: len(a.cmp.atts[key]) > 0, picks: len(a.cmp.picks[key]) > 0}
+	last := ui.Local(form, cmpBars{}, func() cmpBars { return now })
+	changed := last.key == key && *last != now
+	*last = now
+	return changed
+}
+
 func (a *App) cmpAttChip(c *ui.Context, p *theme.Palette, key string, at *cmpAtt) {
 	chip := ui.ButtonBase(c).Radius(radiusXl).Background(p.Muted.Alpha(0.6)).Border(1, p.Border.Alpha(0.5)).
 		Padding(4.875, 26, 4.875, 6.5).Gap(6.5).AlignItems(ui.Center).MaxWidth(162.5).Label(at.name)

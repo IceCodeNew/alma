@@ -366,6 +366,11 @@
         "loadRetry": "Retry",
         "longMessage": "This message is long; showing the first {{shown}} of {{total}}.",
         "openFullText": "Open full text",
+        "blanks": {
+            "fill": "Fill in {{name}}",
+            "skip": "Skip {{name}}",
+            "hint": "Tab next · ⌫ skip"
+        },
         "reply": {
             "action": "Reply",
             "replyingTo": "Replying to {{name}}",

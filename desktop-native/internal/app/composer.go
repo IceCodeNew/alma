@@ -179,6 +179,7 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 		a.cmpAttachments(c, p, key)
 		// pk_stage.go: staged element picks
 		a.pkChips(c, p, key)
+		skipped := a.cmpBlankBar(c, p, key, text)          // composer_blanks.go: a prompt's {{blanks}} left to fill in
 		w4Grip := !expanded && a.w4ComposerGrip(c, p, key) // w4_grip.go: the h-1.5 resize handle
 		var ta ui.Element
 		cmpSvc := c.Services() // the paste's clipboard (z5)
@@ -188,7 +189,7 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 			taPadR = 9.8
 		}
 		taBox.Children(func() { ta = ui.TextAreaBase(c, &text) })
-		ta.Lines(2, 10).Placeholder(placeholder).Label(cmpFieldName(home)).AutoFocus().TextColor(p.Foreground).
+		ta.Lines(2, 10).Placeholder(placeholder).Label(cmpFieldName(home)).AutoFocus().UndoScope(key).TextColor(p.Foreground).
 			Margin(4.875, 0, 0, 0).Padding(9.75, taPadR, 9.75, 9.8).FontSize(textSm).LineHeight(lhSm). // textarea top = form top + 5.875 with the 1px border (h-1.5 grip); p1: py 9.75 (was 4.9 / 9.7)
 			Background(ui.Transparent).BorderWidth(0).Disabled(noModel).
 			OnPaste(func(s string) bool { return a.cmpPaste(cmpSvc, key, s) }).
@@ -230,6 +231,9 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 					return true
 				}
 				if a.cmpRefKey(key, k) {
+					return true
+				}
+				if a.cmpBlankKey(k) { // Tab to a prompt's next {{blank}} (composer_blanks.go)
 					return true
 				}
 				if a.n3aReplyEsc(key, k) { // n3a_reply.go
@@ -298,6 +302,11 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 				}
 				return false
 			})
+		a.cmpBlankSkip(ta, &text, skipped)
+		// A late attachment update must not take focus from another pane.
+		if a.cmpBarsChanged(form, key) && form.FocusWithin() {
+			ta.Focus()
+		}
 		if a.qwQuickChat() {
 			ta.Lines(1, 3).MinHeight(39).Margin(0) // QuickChat: min-h-[3rem] max-h-[4rem]
 		}
@@ -421,6 +430,16 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 			}
 			a.poAction(c, p, key, cur, &text, busy) // PromptOptimizeAction (prompt_optimize.go)
 			a.spAction(c, p, key, busy)             // SpeechInputAction (speech.go)
+			send := func() {
+				if !submit(text) {
+					return
+				}
+				text = ""
+				// While uploads are pending, stray typing would go to the first split pane.
+				if _, held := a.cmp.held[key]; held {
+					ta.Focus()
+				}
+			}
 			// QuickChat stops like the main window (its one steer-only button
 			// drew the stop square but was dead with an empty composer —
 			// Discord: foam); typed text still steers (cmpFollowUpSteers).
@@ -439,11 +458,7 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 					if qc || a.followUpSteerDefault() { // chat.followUpBehavior (composer_state.go); QuickChat always steers
 						label, tip = i18n.T("chat.steer", "Steer"), i18n.T("chat.steerGeneration", "Send now — steers the current response")
 					}
-					a.cmpSubmitButton(c, p, "ready", false, label, func() {
-						if submit(text) {
-							text = ""
-						}
-					}, keyTip(tip))
+					a.cmpSubmitButton(c, p, "ready", false, label, send, keyTip(tip))
 				}
 			} else {
 				status := "ready"
@@ -461,11 +476,7 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 				} else if expanded {
 					tip = []string{keyTip(label)}
 				}
-				a.cmpSubmitButton(c, p, status, !a.cmpCanSubmit(key, text) || a.ux1Guard(key) || a.ux1PointerGuard(key), label, func() {
-					if submit(text) {
-						text = ""
-					}
-				}, tip...)
+				a.cmpSubmitButton(c, p, status, !a.cmpCanSubmit(key, text) || a.ux1Guard(key) || a.ux1PointerGuard(key), label, send, tip...)
 			}
 		})
 		a.cmpSlashPicker(c, p, key, ta, &text, submit)

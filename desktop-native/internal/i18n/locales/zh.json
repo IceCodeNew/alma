@@ -366,6 +366,11 @@
         "loadRetry": "重试",
         "longMessage": "消息过长，仅显示前 {{shown}}（共 {{total}}）。",
         "openFullText": "打开全文",
+        "blanks": {
+            "fill": "填写 {{name}}",
+            "skip": "跳过 {{name}}",
+            "hint": "Tab 下一个 · ⌫ 跳过"
+        },
         "reply": {
             "action": "回复",
             "replyingTo": "回复 {{name}}",

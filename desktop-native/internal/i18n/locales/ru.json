@@ -366,6 +366,11 @@
         "loadRetry": "Повторить",
         "longMessage": "Сообщение длинное; показаны первые {{shown}} из {{total}}.",
         "openFullText": "Открыть полностью",
+        "blanks": {
+            "fill": "Заполнить {{name}}",
+            "skip": "Пропустить {{name}}",
+            "hint": "Tab — далее · ⌫ — пропустить"
+        },
         "reply": {
             "action": "Ответить",
             "replyingTo": "Ответ для {{name}}",

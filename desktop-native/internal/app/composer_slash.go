@@ -237,7 +237,7 @@ func (b cmpSlashByScore) Swap(i, j int) {
 // with items: move, pick, close.
 func (a *App) cmpSlashKey(key string, k ui.TextKey, submit func(string) bool) bool {
 	s := a.cmp.slash
-	if s == nil || s.key != key || !s.p.open || len(s.items) == 0 {
+	if s == nil || s.key != key || !s.p.open || s.dismissed || len(s.items) == 0 {
 		return false
 	}
 	n := len(s.items)
@@ -257,6 +257,8 @@ func (a *App) cmpSlashKey(key string, k ui.TextKey, submit func(string) bool) bo
 		a.draft[key] = t
 		a.cmp.caret, a.cmp.caretKey = at, key
 		a.cmpPromptSlot(it, t, at)
+		k.Select(a.cmp.caret, max(a.cmp.caret, a.cmp.caretEnd))
+		a.cmp.caret, a.cmp.caretEnd = -1, 0
 	case k.Key == ui.KeyEscape:
 		s.dismissed = true
 	default:

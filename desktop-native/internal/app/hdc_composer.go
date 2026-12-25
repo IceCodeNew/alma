@@ -727,7 +727,7 @@ func (a *App) hdcComposer(c *ui.Context, p *theme.Palette, s *hdcState, ps *hdcP
 			var ta ui.Element
 			taBox := ui.Box(c.Key("ta-box")).FillWidth()
 			taBox.Children(func() { ta = ui.TextAreaBase(c.Key("ta"), &d.text) })
-			ta.Lines(1, 9).MinHeight(44).FillWidth().
+			ta.UndoScope(ps.key).Lines(1, 9).MinHeight(44).FillWidth().
 				Placeholder(ph).Label(ph).
 				PlaceholderColor(p.MutedForeground.Alpha(.6)).TextColor(p.Foreground).FontSize(textBody).LineHeight(1.5). // Alma's message size; Font Size zooms both
 				Padding(9.75, cmpExpandPad, 3.25, 13).Background(ui.Transparent).BorderWidth(0).
