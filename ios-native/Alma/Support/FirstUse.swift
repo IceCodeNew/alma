@@ -37,6 +37,8 @@ enum FirstUse {
             _ = NSAttributedString(AttributedString(ago))
             _ = String(localized: "New Chat")
         }
+        // Her picture, for the home that opens first.
+        Task.detached(priority: .userInitiated) { _ = MascotPicture.image }
     }
 
     static var window: UIWindow? {

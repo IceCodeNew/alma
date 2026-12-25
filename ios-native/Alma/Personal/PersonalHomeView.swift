@@ -188,6 +188,9 @@ struct PersonalHomeView: View {
                 }
             }
         }
+        // Cut: a view type this long is put together by name at the first
+        // look, and the cost grows with its length (postmortem/523).
+        .cut()
         .addMacSheet($addingMac)
         .sheet(isPresented: $showBots) {
             BotsDirectorySheet()
@@ -204,6 +207,7 @@ struct PersonalHomeView: View {
             await runs.load(app.api)
         }
         .background(RailProbe(rail: $rail))
+        .cut()
         // A shortcut or widget wants the personal conversation (to type, listen
         // or send): off Routines / Today and the runs sheet, onto the chat.
         .onAppear { takePersonalIntent(app.composerIntent) }
