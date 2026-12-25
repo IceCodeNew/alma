@@ -4472,17 +4472,6 @@ private struct DuoSidePager<Alma: View, Herdr: View>: View {
     }
 }
 
-/// A clip at the left and right edges only, free above and below, and
-/// `trailing` points past the right edge: the safe area a Duo's rail takes,
-/// where the page's bar stands its buttons.
-private struct SideClip: Shape {
-    var trailing: CGFloat = 0
-
-    func path(in rect: CGRect) -> Path {
-        Path(CGRect(x: rect.minX, y: rect.minY - 10_000, width: rect.width + trailing, height: rect.height + 20_000))
-    }
-}
-
 /// The Alma list and the agents page side by side, slid by the side switch:
 /// the only view that reads the drag's every frame, so a drag moves the two
 /// pages and re-runs neither.
@@ -4496,11 +4485,8 @@ private struct SidePager<Alma: View, Herdr: View>: View {
     var body: some View {
         GeometryReader { geo in
             // Beside a Duo's rail each page's bar stands its buttons down
-            // the rail, right of the page: the clip takes the rail in, and
-            // a page off to the side goes a rail further, so neither its
-            // rows nor its buttons show. Clipped at the page's edge, the
-            // rail stood empty, every button cut away (Discord: yetone,
-            // "右边这个侧边栏所有的功能按钮都看不到了").
+            // the rail, right of the page, so a page off to the side goes a
+            // rail further: neither its rows nor its buttons show.
             let rail = geo.safeAreaInsets.trailing
             let w = max(geo.size.width, 1)
             let step = w + rail
@@ -4520,12 +4506,13 @@ private struct SidePager<Alma: View, Herdr: View>: View {
                         .accessibilityHidden(side != .herdr)
                 }
             }
-            // Side to side only: the page off to one side stays hidden,
-            // while what a list sinks into the home indicator's band (herdr's
-            // search field on a Duo, ListSearch) is drawn whole. A plain
-            // clip ended at the safe area and cut the field's lower third
-            // off (Discord: yetone, "这里被裁切了").
-            .clipShape(SideClip(trailing: rail))
+            // Not clipped here: the column's own view cuts what is off to
+            // the side (DuoHomeController, `listHost.view.clipsToBounds`),
+            // at its edges, so the rail's buttons and what a list sinks
+            // into the home indicator's band are drawn whole. A clip shape
+            // reaching past the top moved both pages down by as much in a
+            // column slid in over the page: an upright Duo's list opened
+            // as an empty grey panel (Discord: qbasic44; postmortem 552).
             .animation(dragging ? nil : Motion.snappy, value: side)
         }
     }
