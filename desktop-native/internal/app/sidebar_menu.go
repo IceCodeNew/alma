@@ -175,7 +175,7 @@ func (a *App) sbThreadMenu(c *ui.Context, p *theme.Palette) bool {
 					// Coyote time: hold the open submenu while the pointer
 					// glides diagonally through the safe triangle toward it.
 					if a.sbSubCoyote.shouldHold(now, px, py, ptrOK) {
-						c.After(subCoyoteGrace)
+						a.sbSubCoyote.again(c)
 					} else {
 						s.subOpen = ""
 						a.sbSubCoyote.reset()
@@ -206,7 +206,7 @@ func (a *App) sbThreadMenu(c *ui.Context, p *theme.Palette) bool {
 						s.subOpen = key
 						a.sbSubCoyote.noteTrigger(key, px, py, ptrOK)
 					} else {
-						c.After(subCoyoteGrace)
+						a.sbSubCoyote.again(c)
 					}
 				}
 				a.ux20SubKeys(b, key, open)
@@ -321,11 +321,7 @@ func (a *App) sbThreadMenu(c *ui.Context, p *theme.Palette) bool {
 				menuSeparator(c, p)
 				// The two-line label squeezes the unshrunk Compass to ~11.25.
 				summ := sbMenuItemSized(c, p, "summ", sbICompass, 11.25, p.Foreground, i18n.T("sidebar.gtd.summarize", "Have Alma read this conversation"), p.Foreground, nil)
-				a.ux20MenuItemFocus(summ, "summ", &first)
-				if summ.Hovered() && s.subOpen != "" {
-					s.subOpen = ""
-				}
-				if summ.Clicked() && open {
+				if itemEl(summ, "summ") {
 					a.sbSummarize([]string{t.ID})
 					close()
 				}
