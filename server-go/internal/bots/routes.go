@@ -45,6 +45,9 @@ type RoutesDeps struct {
 	SearchChats func(ctx context.Context, bot *BotProfile, q string, limit int) []MemoryHit
 	// OnBotDeleted runs after a bot is deleted (its routines go with it).
 	OnBotDeleted func(ctx context.Context, bot *BotProfile)
+
+	// OnBotEdited runs after a person changed a bot's settings.
+	OnBotEdited func(ctx context.Context, before, after *BotProfile)
 }
 
 // AskBotRequest delegates an async background task to a target bot.
@@ -314,9 +317,13 @@ func Register(reg *router.Registry, deps RoutesDeps) {
 			return writeErr(w, r, err)
 		}
 		patch := parseUpdateBot(m)
+		before, _ := bots.GetBot(r.Context(), router.Param(r, "id"))
 		bot, err := bots.UpdateBot(r.Context(), router.Param(r, "id"), patch)
 		if err != nil {
 			return writeErr(w, r, err)
+		}
+		if before != nil && bot != nil && deps.OnBotEdited != nil {
+			deps.OnBotEdited(r.Context(), before, bot)
 		}
 		httpx.JSON(w, r, http.StatusOK, botDetailPayload(bots, r.Context(), bot))
 		return nil
