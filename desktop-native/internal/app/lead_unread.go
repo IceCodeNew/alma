@@ -1,6 +1,9 @@
 package app
 
-import "strings"
+import (
+	"strings"
+	"unsafe"
+)
 
 // Lead child unread policy (Discord: jujuxia): completed Lead child sessions
 // stay nested under their Lead parent and remain expandable/viewable, but by
@@ -21,42 +24,74 @@ func (a *App) showLeadChildrenInUnread() bool {
 // isLeadChildThread reports whether thread id is an Alma child belonging to a
 // Lead session, using persisted metadata.leadParentId and live leadHub links.
 func (a *App) isLeadChildThread(id string) bool {
-	if id == "" {
-		return false
-	}
-	if t := a.threadByID(id); t != nil && sbLeadParentOf(t) != "" {
-		return true
-	}
+	return id != "" && a.threadSets().kids[id]
+}
+
+// leadThreadSets is what the unread marks ask of each thread: whether it is
+// in the list and whether it is a Lead's child. Every frame asks it of every
+// unread thread, and looking each up in the whole list took longer than the
+// rest of the sidebar with hundreds of them unread.
+type leadThreadSets struct {
+	built  bool
+	key    sbForkKey
+	listed map[string]bool // the threads in a.threads
+	kids   map[string]bool // the Leads' children
+}
+
+// threadSets is the sets as of now, made anew after the list or the Leads'
+// links change (the sidebar's own nesting keeps the same key: sbNestParents).
+func (a *App) threadSets() *leadThreadSets {
 	h := a.leadHub()
-	if h == nil {
-		return false
+	s := &h.nest.sets
+	k := sbForkKey{n: len(a.threads), ver: a.sb.ver, leadVer: h.allVer}
+	if len(a.threads) > 0 {
+		k.ptr = unsafe.Pointer(&a.threads[0])
 	}
-	if a.leadNestParents(h)[id] != "" {
-		return true
+	if s.built && s.key == k {
+		return s
+	}
+	if !s.built {
+		s.listed, s.kids = map[string]bool{}, map[string]bool{}
+	}
+	s.built, s.key = true, k
+	clear(s.listed)
+	clear(s.kids)
+	for i := range a.threads {
+		t := &a.threads[i]
+		s.listed[t.ID] = true
+		if sbLeadParentOf(t) != "" {
+			s.kids[t.ID] = true
+		}
+	}
+	for id, lead := range a.leadNestParents(h) {
+		if lead != "" {
+			s.kids[id] = true
+		}
 	}
 	// Also cover Alma children spawned by non-Alma (e.g. Herdr) leads.
-	target := "alma:" + id
-	for ref, s := range h.all {
-		if ref == target || strings.HasPrefix(ref, "alma:") {
-			continue
+	add := func(ref string) {
+		if id, ok := strings.CutPrefix(ref, "alma:"); ok {
+			s.kids[id] = true
 		}
-		for _, cr := range s.Children {
-			if cr == target {
-				return true
+	}
+	for ref, l := range h.all {
+		if !strings.HasPrefix(ref, "alma:") {
+			for _, cr := range l.Children {
+				add(cr)
 			}
 		}
 	}
 	for ref, r := range h.refs {
-		if ref == target || strings.HasPrefix(ref, "alma:") || r.links == nil {
+		if strings.HasPrefix(ref, "alma:") || r.links == nil {
 			continue
 		}
 		for _, ch := range r.links.Children {
-			if !ch.Archived && ch.Ref == target {
-				return true
+			if !ch.Archived {
+				add(ch.Ref)
 			}
 		}
 	}
-	return false
+	return s
 }
 
 // suppressLeadChildUnread reports whether id's unread state should be hidden:
@@ -83,7 +118,7 @@ func (a *App) threadUnread(id string) bool {
 // before the server hid them) is nothing to read, as in hdsAlmaUnread.
 func (a *App) hasAnyUnread() bool {
 	for id, on := range a.unread {
-		if on && (!a.threadsReady || a.threadByID(id) != nil) && !a.suppressLeadChildUnread(id) {
+		if on && (!a.threadsReady || a.threadSets().listed[id]) && !a.suppressLeadChildUnread(id) {
 			return true
 		}
 	}

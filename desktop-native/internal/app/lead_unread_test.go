@@ -179,3 +179,35 @@ func TestLeadChildDesktopNotificationSuppressedByDefault(t *testing.T) {
 		t.Fatal("Lead child reply toast should schedule when muteLeadChildNotifications=false")
 	}
 }
+
+// The sets the unread marks ask follow the list and the Leads' links.
+func TestLeadThreadSetsFollowChanges(t *testing.T) {
+	a := &App{
+		unread:     map[string]bool{"a": true, "b": true, "gone": true},
+		generating: map[string]bool{},
+		threads:    []api.Thread{{ID: "a"}, {ID: "b"}, {ID: "lead"}},
+	}
+	a.threadsReady = true
+	count := func(want int, when string) {
+		t.Helper()
+		if got := a.hdsAlmaUnread(); got != want {
+			t.Errorf("%s: %d unread, want %d", when, got, want)
+		}
+	}
+	count(2, "at first")
+	a.mergeThreadMeta(api.Thread{ID: "a", Metadata: json.RawMessage(`{"leadParentId":"lead"}`)})
+	count(1, "after one became a Lead's child")
+	h := a.leadHub()
+	h.all["herdr:p1"] = api.LeadSummary{Ref: "herdr:p1", Children: []string{"alma:b"}}
+	h.allVer++
+	count(0, "after a herdr Lead's child")
+	delete(h.all, "herdr:p1")
+	h.refs["herdr:p1"] = &leadRef{links: &api.LeadLinks{Ref: "herdr:p1", Children: []api.LeadChild{{Ref: "alma:b"}}}}
+	h.allVer++
+	count(0, "from the open Lead's links")
+	h.refs["herdr:p1"].links = &api.LeadLinks{Ref: "herdr:p1", Children: []api.LeadChild{{Ref: "alma:b", Archived: true}}}
+	h.allVer++
+	count(1, "after the child was archived")
+	a.mergeThreadMeta(api.Thread{ID: "gone"})
+	count(2, "after a thread came back")
+}

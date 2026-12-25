@@ -7,8 +7,10 @@ package app
 // list (chatview_list.go).
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -88,14 +90,42 @@ func (a *App) botIMSenderOf(ts *threadState, m *api.Message) botIMSender {
 	if m.Role() == "user" {
 		return botIMSender{key: "self", self: true}
 	}
-	var ba api.BotAuthorMeta
-	if m.Metadata.Get("botAuthor", &ba) && (ba.Name != "" || ba.BotID != "") {
-		return botIMSenderOfMeta(ba)
+	if raw := m.Metadata.Extra["botAuthor"]; len(raw) > 0 {
+		if s := botIMSenderOfRaw(raw); s.key != "" {
+			return s
+		}
 	}
 	if b := a.botDMFor(ts.id); b != nil {
 		return botIMSenderOfMeta(botAuthorMetaOf(b))
 	}
 	return botIMSender{key: "bot"}
+}
+
+// botIMSenders keeps the sender each botAuthor names, by its JSON: a room's
+// few bots stamp every message, and the stream asks each frame. A botAuthor
+// that names nobody is kept as the zero sender.
+var botIMSenders = struct {
+	sync.Mutex
+	m map[string]botIMSender
+}{m: map[string]botIMSender{}}
+
+// botIMSenderOfRaw is metadata.botAuthor as the stream's sender, the zero
+// one when it names nobody.
+func botIMSenderOfRaw(raw json.RawMessage) botIMSender {
+	botIMSenders.Lock()
+	defer botIMSenders.Unlock()
+	s, ok := botIMSenders.m[string(raw)]
+	if !ok {
+		var ba api.BotAuthorMeta
+		if json.Unmarshal(raw, &ba) == nil && (ba.Name != "" || ba.BotID != "") {
+			s = botIMSenderOfMeta(ba)
+		}
+		if len(botIMSenders.m) >= 256 {
+			clear(botIMSenders.m)
+		}
+		botIMSenders.m[string(raw)] = s
+	}
+	return s
 }
 
 // botIMSenderOfMeta is a BotAuthorMeta as the stream's sender.
