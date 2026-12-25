@@ -79,7 +79,7 @@ func (l *vtLine) text(from, to int) string {
 		if c.W == 0 {
 			continue
 		}
-		if c.R == 0 {
+		if c.R == 0 || c.R == vtPlaceholder {
 			b = append(b, ' ')
 			continue
 		}
@@ -206,6 +206,7 @@ type vtTerm struct {
 	imgOrder              []uint32
 	imgBytes              int
 	kittyIDs              map[int]uint32
+	kittyVirt             map[int]uint32 // virtual placements, by Kitty id
 	kittyPend             *vtKittyCmd
 	six                   *vtSixel
 	itermPart             *vtITermFile
