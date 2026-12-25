@@ -106,6 +106,7 @@ type editor struct {
 	desiredX         float32
 	hasDesired       bool
 	undo, redo       []undoStep
+	undoScope        string // whose text the steps are of (UndoScope)
 	lastEdit         time.Time
 	// now is the time, the engine's (engine.now), for what depends on it.
 	now       func() time.Time

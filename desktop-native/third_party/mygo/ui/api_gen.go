@@ -5339,7 +5339,7 @@ func (_handle Element) PaintAlpha(fn func(p *Painter) float32) Element {
 func (_handle Element) PaintKeyframes(key any, frames []Keyframe, options ...KeyframeOptions) func(p *Painter) float32 {
 	_node := _handle.node()
 	if _node == nil {
-		return func(*Painter) float32 { return 0 }
+		return func(p *Painter) float32 { return 0 }
 	}
 	_ctx := _node.c
 	_ = _ctx
@@ -5357,7 +5357,7 @@ func (_handle Element) PaintKeyframes(key any, frames []Keyframe, options ...Key
 func (_handle Element) PaintLoop(key any, period time.Duration, ease Easing) func(p *Painter) float32 {
 	_node := _handle.node()
 	if _node == nil {
-		return func(*Painter) float32 { return 0 }
+		return func(p *Painter) float32 { return 0 }
 	}
 	_ctx := _node.c
 	_ = _ctx
@@ -5389,7 +5389,7 @@ func (_handle Element) PaintRotate(fn func(p *Painter) float32) Element {
 func (_handle Element) PaintSpin(key any, period time.Duration) func(p *Painter) float32 {
 	_node := _handle.node()
 	if _node == nil {
-		return func(*Painter) float32 { return 0 }
+		return func(p *Painter) float32 { return 0 }
 	}
 	_ctx := _node.c
 	_ = _ctx
@@ -5707,6 +5707,17 @@ func (_handle Element) ReadOnly(on bool) Element {
 	_ctx := _node.c
 	_ = _ctx
 	return wrapElement(_node.ReadOnly(on))
+}
+
+// ReplaceText replaces runes [start, end) with s as its own undo step.
+func (_handle Element) ReplaceText(start int, end int, s string) Element {
+	_node := _handle.node()
+	if _node == nil {
+		return Element{}
+	}
+	_ctx := _node.c
+	_ = _ctx
+	return wrapElement(_node.ReplaceText(start, end, s))
 }
 
 // Reverse lays the children out in the other direction: a Row from right
@@ -6642,6 +6653,17 @@ func (_handle Element) Underline() Element {
 	_ctx := _node.c
 	_ = _ctx
 	return wrapElement(_node.Underline())
+}
+
+// UndoScope isolates undo/redo history by key without losing focus or composition.
+func (_handle Element) UndoScope(key string) Element {
+	_node := _handle.node()
+	if _node == nil {
+		return Element{}
+	}
+	_ctx := _node.c
+	_ = _ctx
+	return wrapElement(_node.UndoScope(key))
 }
 
 // Unselectable excludes a paragraph or container subtree from a surrounding

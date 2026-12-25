@@ -65,6 +65,14 @@ func (ed *editor) setText(s string) {
 	}
 }
 
+// forgetUndo clears undo/redo history, keeping a step for any active composition.
+func (ed *editor) forgetUndo() {
+	ed.undo, ed.redo = nil, nil
+	if ed.compositionActive {
+		ed.record(false)
+	}
+}
+
 // record starts a step of undo before an edit; typing in a row makes one
 // step.
 func (ed *editor) record(typing bool) {
@@ -124,6 +132,24 @@ func (ed *editor) replace(start, end int, s string) {
 	if n := len(ed.undo); n > 0 {
 		ed.undo[n-1].caretAfter, ed.undo[n-1].anchorAfter = ed.caret, ed.anchor
 		ed.undo[n-1].selectionAfter = ed.editorSelection.clone()
+	}
+}
+
+// replaceStep replaces runes [start, end) with s as its own undo step.
+func (ed *editor) replaceStep(start, end int, s string) {
+	start = min(max(start, 0), ed.buf.n)
+	end = min(max(end, start), ed.buf.n)
+	ed.record(false)
+	ed.replace(start, end, s)
+	ed.hasDesired = false
+}
+
+// setSelection clamps and sets the selection and scrolls the caret into view.
+func (ed *editor) setSelection(start, end int) {
+	ed.editorSelection = editorSelection{anchor: min(max(start, 0), ed.buf.n), caret: min(max(end, 0), ed.buf.n)}
+	ed.hasDesired = false
+	if ed.area != nil {
+		ed.area.reveal = true
 	}
 }
 
