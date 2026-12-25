@@ -124,6 +124,10 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 		rt.focusChanged()
 	case platform.SurfaceBlur:
 		rt.windowFocused = false
+		if rt.buttonHeld { // alma patch
+			rt.buttonHeld = false
+			rt.requestFrame()
+		}
 		rt.selection.dragging = false
 		rt.endAutoscroll() // alma patch
 		// Keys let go of elsewhere never come back up here.
@@ -395,7 +399,9 @@ func (rt *engine) pointerDown(x, y float32, button int, mods Modifiers, clicks i
 	} else {
 		rt.downs = append(rt.downs, 0)
 	}
+	rt.pressLost = false
 	if button == 0 {
+		rt.buttonHeld = true
 		rt.keyAt = 0
 		if len(chain) > 0 {
 			rt.keyAt = chain[0]
@@ -523,6 +529,15 @@ func (rt *engine) pointerUp(button, clicks int) {
 	if rt.downing > 0 {
 		rt.ups = append(rt.ups, [2]int{button, clicks})
 		return
+	}
+	if button == 0 {
+		rt.buttonHeld = false
+	}
+	if rt.pressLost && rt.pressed == nil {
+		// alma patch: nothing below asks for the frame that tells
+		// PointerHeld's callers.
+		rt.pressLost = false
+		rt.requestFrame()
 	}
 	if button == 2 && rt.auto.id != 0 {
 		rt.autoscrollRelease() // alma patch

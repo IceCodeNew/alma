@@ -2199,7 +2199,7 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 		})
 	})
 	if sel.Host != nil {
-		a.hdsSplitDragRow(b, p, sel.Host.ID, cv, agent) // hdc_split_drag.go: drag it beside a chat
+		a.hdsSplitDragRow(c, b, p, sel.Host.ID, cv, agent) // hdc_split_drag.go: drag it beside a chat
 	}
 	if b.Clicked() && !actClicked && time.Since(s.dragged) > 300*time.Millisecond && sel.Host != nil {
 		if s.inMerge {

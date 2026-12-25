@@ -46,6 +46,7 @@ func newHdsCullList(t *testing.T, panes int, margin float32) *hdsCullList {
 	l.tt = ui.NewTester(func(c *ui.Context) {
 		l.a.ux3Begin()
 		ui.Column(c).Size(280, 700).Background(p.Sidebar).Children(func() { l.a.hdsNav(c, p, l.sel) })
+		l.a.hdsSplitGhost(c)
 	}, 280, 700)
 	l.tt.SetAccessibility(false) // a tester has a screen reader on
 	// The working dots turn by the clock: two lists never agree on them.

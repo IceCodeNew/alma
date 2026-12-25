@@ -301,6 +301,12 @@ type engine struct {
 	// value, which takes the press as it moves (dragMove), or 0.
 	pressDragger uint64
 	focused      uint64
+
+	// alma patch: buttonHeld is whether the primary button is down since a
+	// press in the window (PointerHeld), and pressLost, whether the frames
+	// since stopped building what it pressed.
+	buttonHeld, pressLost bool
+
 	// texts are selectable paragraphs in build order; selection spans those
 	// of one Selectable container (textselection.go).
 	texts        []*state
@@ -1074,6 +1080,7 @@ func (rt *engine) prune() {
 		if s.seen != rt.frame || s.pass != rt.pass {
 			if rt.pressed == s {
 				rt.pressed = nil
+				rt.pressLost = true
 			}
 			if !rt.keptAlive(s) {
 				if s.textAdapter != nil {
