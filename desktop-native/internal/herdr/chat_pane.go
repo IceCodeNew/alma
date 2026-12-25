@@ -55,14 +55,14 @@ func (p ChatPane) OpensAsChat() bool {
 	return p.HasChat() || p.Disconnected != nil || (p.SessionID == "" && AgentHasChat(p.Agent))
 }
 
-// CanRestart is paneCanRestart. agy has no resume Alma can run; omp's
-// session reopens with `omp --resume <file>`.
+// CanRestart is paneCanRestart. omp's session reopens with
+// `omp --resume <file>`, agy's with `agy --resume <id>`.
 func (p ChatPane) CanRestart() bool {
 	if p.Disconnected != nil && p.Disconnected.SessionID != "" {
 		a := p.Disconnected.Agent
-		return a == "claude" || a == "codex" || a == "pi" || a == "omp"
+		return a == "claude" || a == "codex" || a == "pi" || a == "omp" || a == "agy"
 	}
-	return p.HasChat() && p.Agent != "" && p.Agent != "agy" && p.Agent != "opencode" && p.Agent != "grok"
+	return p.HasChat() && p.Agent != "" && p.Agent != "opencode" && p.Agent != "grok"
 }
 
 // CanSetPermission reports whether the chat supports switching ask/bypass mode.

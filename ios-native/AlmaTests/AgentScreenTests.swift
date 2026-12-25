@@ -848,12 +848,14 @@ final class HerdrPaneChatTests: XCTestCase {
     }
 
     /// An agy pane opens on its chat: the Mac names its conversation from
-    /// the lock agy holds. It has no resume the Mac can restart it with.
+    /// the lock agy holds, and opens it again with `agy --resume`
+    /// (X: @KasakiNeo).
     func testAgyOpensChat() {
         XCTAssertEqual(pane(#","agent":"agy""#)?.opensInChat, true)
         let named = pane(#","agent":"agy","agent_session":{"agent":"agy","kind":"id","value":"7b4b53b1-0bb4-4391-b86e-680cea68e587"}"#)
         XCTAssertEqual(named?.hasChat, true)
-        XCTAssertEqual(named?.canRestart, false)
+        XCTAssertEqual(named?.canRestart, true)
+        XCTAssertEqual(pane(#","agent":"agy""#)?.canRestart, false)
         XCTAssertEqual(named?.agentName, "Antigravity")
     }
 

@@ -74,9 +74,9 @@ fun HerdrPane.commandOpensScreen(message: String): Boolean {
     return true
 }
 
-/** Whether the computer can quit the agent and open its session again (agy
- *  has no resume the computer can run). */
-val HerdrPane.canRestart: Boolean get() = hasChat && agent != null && agent != "agy" && agent != "opencode" && agent != "grok"
+/** Whether the computer can quit the agent and open its session again
+ *  (OpenCode and Grok Build can't yet). */
+val HerdrPane.canRestart: Boolean get() = hasChat && agent != null && agent != "opencode" && agent != "grok"
 
 private val PERMISSION_MODE_AGENTS = setOf(
     "claude", "codex", "agy", "pi", "omp", "opencode", "gemini", "grok", "devin", "amp",

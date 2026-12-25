@@ -394,9 +394,9 @@ struct HerdrPane: Identifiable, Hashable, Sendable {
         return true
     }
 
-    /// Whether the Mac can quit the agent and open its session again (agy
-    /// has no resume the Mac can run).
-    var canRestart: Bool { hasChat && agent != nil && agent != "agy" && agent != "opencode" && agent != "grok" }
+    /// Whether the Mac can quit the agent and open its session again
+    /// (OpenCode and Grok Build can't yet).
+    var canRestart: Bool { hasChat && agent != nil && agent != "opencode" && agent != "grok" }
 
     /// Agents with an interactive per-pane permission tier (ask vs bypass).
     static let permissionModeAgents: Set<String> = [

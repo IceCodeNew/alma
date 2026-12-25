@@ -466,14 +466,14 @@ func AgentHasChat(agent string) bool {
 	return agent == "claude" || agent == "codex" || agent == "pi" || agent == "omp" || agent == "agy" || agent == "opencode" || agent == "grok"
 }
 
-// PaneCanRestart is whether the computer can quit the agent and reopen it
-// (agy has no resume Alma can run).
+// PaneCanRestart is whether the computer can quit the agent and reopen its
+// session (OpenCode and Grok Build can't yet).
 func PaneCanRestart(p Pane) bool {
 	if p.Disconnected != nil && p.Disconnected.SessionID != "" {
 		a := p.Disconnected.Agent
-		return a == "claude" || a == "codex" || a == "pi" || a == "omp"
+		return a == "claude" || a == "codex" || a == "pi" || a == "omp" || a == "agy"
 	}
-	return PaneHasChat(p) && p.Agent != "" && p.Agent != "agy" && p.Agent != "opencode" && p.Agent != "grok"
+	return PaneHasChat(p) && p.Agent != "" && p.Agent != "opencode" && p.Agent != "grok"
 }
 
 // Per-pane permission tiers for interactive coding agents.

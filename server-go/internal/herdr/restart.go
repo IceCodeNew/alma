@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/yetone/alma/server-go/internal/jsonx"
 )
@@ -436,10 +437,7 @@ func (h *hubSession) restartAgentWithOptions(paneID, thenPrompt, fallbackAgent, 
 			}
 			return "", rpcErr("unsupported_agent", name+" does not support per-pane permission modes")
 		}
-	} else if agentPtr == nil || !isResumable(*agentPtr) || *agentPtr == "agy" {
-		// agy's live conversation is read from its lock by AgySessions; normal
-		// restart keeps the existing non-agy guard while permission switching
-		// supports every agent in SupportsPermissionMode.
+	} else if agentPtr == nil || !isResumable(*agentPtr) {
 		name := "this agent"
 		if agentPtr != nil {
 			name = *agentPtr
@@ -449,7 +447,13 @@ func (h *hubSession) restartAgentWithOptions(paneID, thenPrompt, fallbackAgent, 
 	agent := *agentPtr
 	session := ""
 	if agent == "agy" && h.s.Runtime != nil {
-		session = h.s.Runtime.AgySessionOf(paneID)
+		if permissionMode != "" {
+			session = h.s.Runtime.AgySessionOf(paneID)
+		} else {
+			// Only the conversation agy itself holds open: one guessed from
+			// the folder could bring another chat back in this pane.
+			session = h.s.Runtime.heldAgySession(paneID)
+		}
 	}
 	if session == "" && pane.session != nil && *pane.session != "" {
 		session = *pane.session
@@ -557,6 +561,9 @@ func (h *hubSession) restartAgentWithOptions(paneID, thenPrompt, fallbackAgent, 
 	log.Printf("[herdr] restart %s: %s is back", paneID, agent)
 
 	if thenPrompt != "" {
+		if agent == "agy" && h.inputBox(paneID) {
+			return "", rpcErr("agent_asks_first", AgentAsksFirst)
+		}
 		for waited := 0; ; waited += 500 {
 			p := jsonx.NewObject()
 			p.Set("target", name)
@@ -587,6 +594,15 @@ func (h *hubSession) restartAgentWithOptions(paneID, thenPrompt, fallbackAgent, 
 		return *after.session, nil
 	}
 	return session, nil
+}
+
+// inputBox waits for agy's input box in the pane, as a new chat does
+// (waitInputBox); true when a question of agy's stands in its place.
+func (h *hubSession) inputBox(pane string) (asks bool) {
+	return waitInputBox(func() (any, bool) {
+		r, _, err := h.call("pane.read", paneRead(pane), 3000)
+		return r, err == nil
+	}, func(d time.Duration) { h.s.pause(int(d / time.Millisecond)) }, h.s.inputBoxWait())
 }
 
 // quit is Esc, then Ctrl-C twice (how Claude, Codex and pi all quit), and
