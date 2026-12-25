@@ -102,6 +102,9 @@ type App struct {
 
 	memNote memNotice // why memory found nothing (memory_notice.go)
 
+	memExtract *api.MemoryExtraction // why nothing was extracted (memory_notice.go)
+
+
 	backendErr string
 	bkOverdue  atomic.Bool // the backend's deadline passed (bk_wait.go)
 	connected  bool

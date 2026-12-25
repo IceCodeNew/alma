@@ -272,6 +272,7 @@ func (a *App) memFetchStats(st *memState) {
 		a.update(func() {
 			if err == nil {
 				st.stats = s
+				a.memExtract = s.Extraction
 				if s.Activity == 0 && st.from != "" {
 					// The filter goes with the last of them.
 					a.memSetFrom(st, "")
@@ -635,6 +636,7 @@ func (a *App) settingsMemory(c *ui.Context, p *theme.Palette) {
 		sCard(c, p, func() {
 			sgHead(c, p, T("settings.toolModel.memoryToolModel", "Memory Tool Model"), T("settings.toolModel.memoryToolModelDesc", ""))
 			a.modelSelector(c, p, &st.tool, false)
+			a.memExtractPanel(c, p)
 		})
 		// Embedding model.
 		sCard(c, p, func() {
@@ -708,6 +710,29 @@ func memCheckRow(c *ui.Context, p *theme.Palette, s *settingsWindow, path, label
 	})
 }
 
+// memFailPanel is the red panel under a picker; retry nil leaves its button
+// out.
+func memFailPanel(c *ui.Context, p *theme.Palette, title, detail string, retry func()) {
+	memPanel(c, memRed.c500.Alpha(0.1), memRed.c500.Alpha(0.3), func() {
+		ui.Row(c).Gap(sgCardListGap).AlignItems(ui.Start).Children(func() {
+			ui.Icon(c, siMemTriangleAlert).Size(16.25, 16.25).Shrink(0).Margin(sgChipPadY, 0, 0, 0).TextColor(memRed.c500)
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+				ui.Text(c, title).FontSize(textSm).FontWeight(500).LineHeight(lhSm).TextColor(memRed.text600(p))
+				if detail != "" {
+					ui.Text(c, detail).FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground).Margin(sgTextY, 0, 0, 0)
+				}
+				if retry != nil {
+					b := memButton(c.Key("retry"), p, memBtnOutline, memBtnSm, siMemRefreshCw, sgIconX-sgTight, false, i18n.T("settings.memory.retry", "Retry"), false).
+						Margin(sgListItemPad, 0, 0, 0).AlignSelf(ui.Start)
+					if b.Clicked() {
+						retry()
+					}
+				}
+			})
+		})
+	})
+}
+
 // memEmbedPanels are the download / rebuild panels under the picker.
 func (a *App) memEmbedPanels(c *ui.Context, p *theme.Palette, st *memState) {
 	T := i18n.T
@@ -725,24 +750,11 @@ func (a *App) memEmbedPanels(c *ui.Context, p *theme.Palette, st *memState) {
 		})
 	}
 	failPanel := func(title, detail string, retry bool) {
-		memPanel(c, memRed.c500.Alpha(0.1), memRed.c500.Alpha(0.3), func() {
-			ui.Row(c).Gap(sgCardListGap).AlignItems(ui.Start).Children(func() {
-				ui.Icon(c, siMemTriangleAlert).Size(16.25, 16.25).Shrink(0).Margin(sgChipPadY, 0, 0, 0).TextColor(memRed.c500)
-				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-					ui.Text(c, title).FontSize(textSm).FontWeight(500).LineHeight(lhSm).TextColor(memRed.text600(p))
-					if detail != "" {
-						xs(detail, muted).Margin(sgTextY, 0, 0, 0)
-					}
-					if retry {
-						b := memButton(c.Key("retry"), p, memBtnOutline, memBtnSm, siMemRefreshCw, sgIconX-sgTight, false, T("settings.memory.retry", "Retry"), false).
-							Margin(sgListItemPad, 0, 0, 0).AlignSelf(ui.Start)
-						if b.Clicked() {
-							a.memRebuild(st)
-						}
-					}
-				})
-			})
-		})
+		var again func()
+		if retry {
+			again = func() { a.memRebuild(st) }
+		}
+		memFailPanel(c, p, title, detail, again)
 	}
 	rebuildBtn := func(extra func(ui.Element)) {
 		icon, label := siMemRefreshCw, T("settings.memory.rebuildEmbeddings", "Rebuild Embeddings")

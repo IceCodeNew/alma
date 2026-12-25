@@ -92,12 +92,13 @@ var RunPeople = runPeople
 
 // AfterTurn runs the extraction and returns finalizeTurn's metadata patch
 // {memoryExtracted, memoryExtractedAt, createdMemories?, deletedMemories?},
-// written even when the extraction skipped; nil when no model could be asked,
-// which used to mark the message as extracted all the same (Discord: fan).
+// written even when the extraction skipped; nil when no model could be asked
+// or none answered, which used to mark the message as extracted all the same
+// (Discord: fan, Freedom).
 func (s *Service) AfterTurn(ctx context.Context, in TurnMemory) (*jsonx.Object, error) {
 	// The extraction's model calls name the turn's chat as x-session-id.
 	created, deleted, err := s.summarizeAndStore(toolgen.WithSession(ctx, in.ThreadID), in)
-	if errors.Is(err, errNoMemoryModel) {
+	if errors.Is(err, errNoMemoryModel) || errors.Is(err, errNotExtracted) {
 		return nil, nil
 	}
 	if err != nil {
@@ -350,7 +351,28 @@ func (s *Service) summarizeAndStore(ctx context.Context, in TurnMemory) (created
 	}
 	ownerHint += memoryLanguageLine(lang)
 	log.Printf("[ToolModel] Starting memory extraction for thread %s with model: %s", in.ThreadID, model)
-	run.extract(ctx, conversation, ownerHint, recent)
+	err = run.extract(ctx, conversation, ownerHint, recent)
+	if err == nil {
+		s.extractWorked()
+		return run.created, run.deleted, nil
+	}
+	if ctx.Err() != nil {
+		return nil, nil, errNotExtracted // stopped, which says nothing of the model
+	}
+	// The tool model can't: the model the chat itself runs on, once.
+	chosen, failed := chosenToolModel(db), err
+	stoodIn := ""
+	if pid, mid, ok := s.Gen.ChatModel(ctx, in.ThreadID, in.MessageID); ok && pid+":"+mid != model {
+		log.Printf("[Memory] Asking the chat's own model instead: %s:%s", pid, mid)
+		run.pid, run.mid = pid, mid
+		if err = run.extract(ctx, conversation, ownerHint, recent); err == nil {
+			stoodIn = pid + ":" + mid
+		}
+	}
+	s.extractFailed(chosen, model, stoodIn, failed)
+	if err != nil {
+		return nil, nil, errNotExtracted
+	}
 	return run.created, run.deleted, nil
 }
 
@@ -375,15 +397,16 @@ func uiText(parts []any) (string, bool) {
 	return strings.Join(texts, "\n"), true
 }
 
-// extract is summarizeAndStoreMemories from its first model request on.
-func (r *memoryRun) extract(ctx context.Context, conversation, ownerHint string, recent []TurnMessage) {
+// extract is summarizeAndStoreMemories from its first model request on. Its
+// error is that request's: nothing was read.
+func (r *memoryRun) extract(ctx context.Context, conversation, ownerHint string, recent []TurnMessage) error {
 	text, ok, err := r.s.Gen.Text(ctx, r.pid, r.mid, memorySummarizationPrompt+ownerHint, "Extract memories from this conversation:\n\n"+conversation, toolgen.Usage{})
 	if err == nil && !ok {
-		err = errors.New("tool model unavailable")
+		err = errModelGone
 	}
 	if err != nil {
 		log.Printf("[Memory] Error summarizing and storing memories: %v", err)
-		return
+		return err
 	}
 	response := jsonx.TrimJS(text)
 	log.Printf("[Memory] LLM response: %s", response)
@@ -417,6 +440,7 @@ func (r *memoryRun) extract(ctx context.Context, conversation, ownerHint string,
 		}
 	}
 	r.cleanupTemporary(ctx, conversation)
+	return nil
 }
 
 var arraySpan = lazyre.New(`\[[\s\S]*\]`)

@@ -2409,6 +2409,20 @@ func New(cfg Config) *Server {
 		// Each bot's memories are its own (bot first-class).
 		s.memories.ThreadBot = s.memoryThreadBot
 	}
+	// Extraction's model fails, or works again: every client hears it once.
+	s.memories.Failing = func(f *jsonx.Object) {
+		if s.Threads == nil {
+			return
+		}
+		data := jsonx.NewObject()
+		data.Set("failing", f != nil)
+		if f != nil {
+			data.Set("extraction", f)
+		}
+		if err := s.Threads.Broadcast(context.Background(), "memory_extraction", json.RawMessage(jsonx.Marshal(data)), nil); err != nil {
+			log.Printf("[Memory] Telling the clients: %v", err)
+		}
+	}
 	s.memories.Register(r)
 	if s.afterTurn != nil { // G5c-3: a Go turn's memory extraction
 		s.afterTurn.Memory = func(ctx context.Context, threadID string, at *nodebridge.TurnAfterTurn) (*jsonx.Object, error) {
