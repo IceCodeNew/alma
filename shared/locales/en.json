@@ -4471,6 +4471,11 @@
             "unarchive": "Unarchive",
             "shelf": "Archived"
         },
+        "quota": {
+            "title": "Quota left",
+            "pin": "Show in the sidebar",
+            "unpin": "Take out of the sidebar"
+        },
         "background": {
             "shelf": "Background",
             "title": "Background sessions",

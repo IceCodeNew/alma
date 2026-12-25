@@ -176,7 +176,7 @@ func (a *App) hdsSidebar(c *ui.Context, p *theme.Palette, op float32) {
 			a.hdsNav(c, p, sel)
 		}
 		if !collapsed {
-			a.hdsSettingsFooter(c, p, sel.Reg == nil)
+			a.hdsSettingsFooter(c, p, sel)
 		}
 		a.sbResizeHandle(c, p)
 	})
@@ -195,11 +195,12 @@ func (a *App) hdsSidebar(c *ui.Context, p *theme.Palette, op float32) {
 // in its ··· menu, out of reach from here: with Use set to Herdr only it
 // never shows (Discord: edc), and with both on, switching to herdr took
 // the button out from under the pointer (Discord: Ray).
-func (a *App) hdsSettingsFooter(c *ui.Context, p *theme.Palette, spacer bool) {
-	if spacer {
+func (a *App) hdsSettingsFooter(c *ui.Context, p *theme.Palette, sel hdsSel) {
+	if sel.Reg == nil {
 		ui.Box(c).Grow(1)
 	}
-	ui.Row(c.Key("hds-foot")).Shrink(0).Padding(6.5, 9.7, 6.5, 6.5).Gap(3.25).AlignItems(ui.Center).Children(func() {
+	row := ui.Row(c.Key("hds-foot")).Shrink(0).Padding(6.5, 9.7, 6.5, 6.5).Gap(3.25).AlignItems(ui.Center)
+	row.Children(func() {
 		label := i18n.T("settings.title", "Settings")
 		b := ui.ButtonBase(c.Key("hds-settings")).Shrink(0).Size(iconBtn, iconBtn).Radius(8.125).Label(label).Tooltip(label).Justify(ui.Center).AlignItems(ui.Center)
 		if a.settingsOpen {
@@ -216,9 +217,14 @@ func (a *App) hdsSettingsFooter(c *ui.Context, p *theme.Palette, spacer bool) {
 			}
 		}
 		b.Children(func() { ui.Icon(c, siSettings).Size(iconSize, iconSize).TextColor(p.Foreground) })
-		if show, _ := a.cvUpdateBadge(); show {
+		taken := float32(9.7 + iconBtn + 3.25 + 6.5)
+		if show, text := a.cvUpdateBadge(); show {
 			a.cvUpdateBadgeButton(c, p)
+			tw, _ := c.MeasureText(0, ui.Span{Text: text, Size: textXs})
+			taken += 2*6.5 + 12 + 4.875 + tw + 3.25
 		}
+		ui.Spacer(c)
+		a.quotaMarks(c, p, a.quotaOf(sel), row.LayoutBounds().W, taken) // quota_glance.go
 	})
 }
 

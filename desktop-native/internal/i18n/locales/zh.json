@@ -4469,6 +4469,11 @@
             "unarchive": "取消归档",
             "shelf": "已归档"
         },
+        "quota": {
+            "title": "剩余额度",
+            "pin": "在侧边栏显示",
+            "unpin": "不在侧边栏显示"
+        },
         "background": {
             "shelf": "后台任务",
             "title": "后台任务",

@@ -1845,7 +1845,9 @@ func New(cfg Config) *Server {
 		s.ClaudeSub = claudeSvc
 	}
 	claudeSvc.Register(r)
-	(&acproutes.Service{Host: acpsession.DefaultHost()}).Register(r) // G186
+	acpSvc := &acproutes.Service{Host: acpsession.DefaultHost()}
+	acpSvc.Register(r) // G186
+	s.quotas(claudeSvc, acpSvc).Register(r)
 	copilotSvc := &copilot.Service{DataDir: s.cfg.DataDir, DB: s.DB}
 	if r.Enabled(copilot.Group) {
 		s.Copilot = copilotSvc

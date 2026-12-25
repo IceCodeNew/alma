@@ -47,6 +47,15 @@ Alma sends a desktop notification when an agent needs you or finishes. Mute a wo
 
 While an agent works, Alma keeps the computer from going to sleep on its own, so a long run isn't cut short when you step away. The display still turns off, and closing a laptop's lid still puts it to sleep. The switch is **Settings › General › Keep the computer awake while agents work**.
 
+## How much quota is left
+
+The foot of the sidebar shows what each account has left, so you don't have to open them one by one. Each vendor shows its tightest window, and with several accounts at one vendor, the account with the most left. Click it for every account, with what is left in each window and when it resets. Pin the accounts you always want to see.
+
+- **Claude Code**, **Codex** and **Antigravity** need no setup: Alma reads the usage they record on this computer. When an agent hasn't run for a while, its figure says what time it is from.
+- With **Magpie** as a provider, the accounts it manages are listed too, including those with only a balance.
+
+To hide it, turn off **Quota left** under **Settings › General › Features to show**.
+
 ## Workspaces and tabs
 
 Everything herdr has, Alma has too:

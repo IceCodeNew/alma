@@ -22,6 +22,7 @@ type sbState struct {
 	bg     bgRunShelf               // ux_bg_runs.go: tucked metadata.personalRun sessions
 	foot   map[sbFootKey]*sbFootFit // sx_sidebar.go: the footers' pills, icons alone when they do not fit
 	footIn *sbFootFit
+	quota  quotaGlance     // quota_glance.go: what is left on each account, in the foot
 	fresh  map[string]bool // sb_fresh.go: chats made by a project's +, untouched so far
 	inited bool
 

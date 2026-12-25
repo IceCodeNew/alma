@@ -77,6 +77,7 @@ var btnGuardAllow = map[string]bool{
 	"pj_crystal.go:pjDockRow":                         true,
 	"pj_listpicker.go:pjSelect":                       true,
 	"pj_snippet.go:pjBundleDialog":                    true,
+	"quota_glance.go:quotaMarks":                      true,
 	"qw_pa_editor.go:qwPaPlaceholderEditor":           true,
 	"qw_pa_history.go:qwPaHistCard":                   true,
 	"qw_pa_runner.go:tileChrome":                      true,
