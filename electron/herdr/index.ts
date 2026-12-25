@@ -40,6 +40,7 @@ import { grokHistoryCopy, grokSessionTitle, grokSessionsFor } from './grok-histo
 import { AgySessions, agyConversations, agyDataDirs, agyIndexEntry, agySessionTitle, findAgyTranscript } from './agy-session';
 import { listFolders, makeFolder, paneFilePath, withTypedFolder, wslFolderHere, wslGuestFolder } from './files';
 import { HerdrWorkspaceDirs, normalizeWorkspaceDirs, withAddDirs } from './workspace-dirs';
+import type { GitPrefs } from '../gitPrefs';
 import { GitRepoCache, HerdrWorktreeSettings, makeWorktree, normalizeBase, WorktreeError } from './worktree';
 import { macDisplayName } from '../mobile-identity';
 import { sysInfo } from '../legion/sysinfo';
@@ -456,6 +457,7 @@ export interface HerdrOptions {
     newWorkspacesOnTui?: () => boolean;
     /** Settings → Projects → "Worktree folder" on this computer (worktrees-dir.ts worktreesDirOverride); '' or none: the script's ~/alma/worktrees. */
     worktreesDir?: () => string;
+    gitPrefs?: () => GitPrefs;
     /** Writes the replies a finished turn suggests (the tool model; replies.ts); without it clients fall back to their own. */
     writeReplies?: RepliesWriter;
     /** Settings → Chat → Auto suggestions (chat.autoSuggestions.enabled, repliesOn); off, no replies are suggested. */
@@ -1508,6 +1510,7 @@ export class HerdrService {
                 cwd,
                 base,
                 machine,
+                git: this.options.gitPrefs?.(),
                 worktreesDir: machine ? null : (this.options.worktreesDir?.() ?? null),
                 exec: this.core?.machineExec ?? null,
                 onStep: progress ? s => say(s.step, s.detail) : undefined,

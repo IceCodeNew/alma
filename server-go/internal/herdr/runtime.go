@@ -33,6 +33,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yetone/alma/server-go/internal/gitprefs"
 	"github.com/yetone/alma/server-go/internal/herdrtranscript"
 	"github.com/yetone/alma/server-go/internal/jsonx"
 )
@@ -100,6 +101,9 @@ type RuntimeOptions struct {
 	// WorktreesDir is options.worktreesDir, Settings → Projects → "Worktree
 	// folder" on this computer ("" or nil: the script's ~/alma/worktrees).
 	WorktreesDir func() string
+	// GitPrefs is options.gitPrefs, the Git workflow settings a new worktree
+	// is made with (nil: none).
+	GitPrefs func() gitprefs.Prefs
 	// WriteReplies is options.writeReplies, the tool model writing the
 	// replies a finished turn suggests (replies.go; nil: none, and clients
 	// fall back to their own).
@@ -372,6 +376,7 @@ func NewRuntime(o RuntimeOptions) *Runtime {
 	r.Router.RawSnapshot = r.Hub.RawSnapshot
 	r.Router.Notify = r.Hub.Notify
 	r.Router.WorktreesDir = r.o.WorktreesDir
+	r.Router.GitPrefs = r.o.GitPrefs
 	r.Router.TuiFirst = r.o.NewWorkspacesOnTui
 
 	r.Use = &PaneUse{Now: r.o.Now}

@@ -952,6 +952,7 @@ import { StepPeakSpeedTracker, toolBusyMs, turnPeakTokensPerSecond, turnTokensPe
 import { buildAnalysisInputText } from './analysis-input';
 import { repairUIMessageChunks } from './uiMessageChunkRepair';
 import { bunUnsupportedReason, resolveBunPath } from './bunPath';
+import { gitPrefs, gitSettingsError } from './gitPrefs';
 import * as gitService from './gitService';
 import * as worktrunkService from './worktrunkService';
 import * as githubService from './githubService';
@@ -4360,6 +4361,14 @@ async function ctFinishHold(turn: { messages: unknown[]; turnId?: unknown }): Pr
 }
 // User turns between two checks of whether a thread's title still fits (followThreadTitle).
 const THREAD_TITLE_FOLLOW_TURNS = 4;
+
+function storedGitPrefs(row?: { settingsData: string }) {
+    try {
+        return gitPrefs(parseStoredSettings(row ?? databaseService.getSettings()));
+    } catch {
+        return gitPrefs(null);
+    }
+}
 
 export class APIServer {
     private app: express.Application;
@@ -9715,6 +9724,7 @@ export class APIServer {
             autoResumeOn: () => autoResumeUsageLimitOn(parseStoredSettings(databaseService.getSettings())),
             recapsOn: () => herdrRecapsOn(parseStoredSettings(databaseService.getSettings())),
             newWorkspacesOnTui: () => herdrNewWorkspacesOnTui(parseStoredSettings(databaseService.getSettings())),
+            gitPrefs: storedGitPrefs,
             worktreesDir: () => {
                 let setting = '';
                 try {
@@ -9786,6 +9796,7 @@ Write it in the same language as the user's message (or the agent's reply if the
         // G158: with ALMA_GO_SWARMS=1 the Go server keeps them (server-go/internal/swarm).
         if (process.env.ALMA_GO_SWARMS !== '1') {
             const swarms = new SwarmService({
+                branch: (cwd, name) => gitService.generatedBranch(cwd, name, storedGitPrefs().branchPrefix),
                 dir: path.join(app?.getPath ? app.getPath('userData') : process.cwd(), 'swarms'),
                 herdr: boardHerdrHost,
                 changed: swarmId => this.broadcastThreadSync('swarm_changed', { swarmId }),
@@ -21893,6 +21904,9 @@ Write it in the same language as the user's message (or the agent's reply if the
                 return res.status(400).json({ error: 'Invalid settings data' });
             }
 
+            const gitError = gitSettingsError(settingsData);
+            if (gitError) return res.status(400).json({ error: gitError });
+
             // Validate defaultModel — reject image-only models
             const modelPaths = [
                 { key: 'chat.defaultModel', val: settingsData?.chat?.defaultModel },
@@ -28648,12 +28662,14 @@ ${memoryList}`;
                         fs.mkdirSync(path.dirname(targetPath), { recursive: true });
 
                         // Fetch latest from remote and get the ref to base the new branch on
-                        const startPoint = await gitService.fetchAndGetLatestRef(workspace.path, workspace.autoWorktreeBaseBranch);
+                        const prefs = storedGitPrefs();
+                        const startPoint = await gitService.fetchAndGetLatestRef(workspace.path, workspace.autoWorktreeBaseBranch, prefs);
+                        const branch = await gitService.generatedBranch(workspace.path, worktreeName, prefs.branchPrefix);
 
                         console.log(`[AutoWorktree] Creating worktree at: ${targetPath}${startPoint ? ` (based on ${startPoint})` : ''}`);
 
                         // Create worktree using native git with custom path, based on latest upstream
-                        const worktreeResult = await gitService.createWorktree(workspace.path, worktreeName, targetPath, true, startPoint || undefined);
+                        const worktreeResult = await gitService.createWorktree(workspace.path, branch, targetPath, true, startPoint || undefined);
 
                         // Run dependency setup in background (copies node_modules, .env, etc.)
                         worktrunkService.runDependencySetup(worktreeResult.path).catch(err => {
@@ -28662,7 +28678,7 @@ ${memoryList}`;
 
                         // Create a linked workspace entry for this worktree
                         const now = new Date().toISOString();
-                        const displayName = `${workspace.name} (${worktreeName})`;
+                        const displayName = `${workspace.name} (${branch})`;
                         const newWorkspace = databaseService.createWorkspace({
                             path: worktreeResult.path,
                             name: displayName,
@@ -28670,7 +28686,7 @@ ${memoryList}`;
                             showInList: true,
                             isWorktree: true,
                             parentWorkspaceId: workspace.id,
-                            worktreeBranch: worktreeName,
+                            worktreeBranch: branch,
                             createdAt: now,
                             updatedAt: now,
                         });
@@ -28689,7 +28705,7 @@ ${memoryList}`;
                             this.broadcastThreadSync('thread_updated', updatedThread);
                         }
 
-                        console.log(`[AutoWorktree] Created worktree for thread ${threadId}: ${worktreeResult.path} (branch: ${worktreeName})`);
+                        console.log(`[AutoWorktree] Created worktree for thread ${threadId}: ${worktreeResult.path} (branch: ${branch})`);
 
                         // Auto-rename worktree branch based on user's request message (in background)
                         if (userMessage) {
@@ -28701,10 +28717,11 @@ ${memoryList}`;
                             const userText = this.extractTextFromUIMessage(uiMsg);
                             if (userText) {
                                 const capturedWorkspacePath = worktreeResult.path;
-                                const capturedWorktreeName = worktreeName;
+                                const capturedWorktreeName = branch;
                                 const capturedNewWorkspaceId = newWorkspace.id;
                                 const capturedParentWorkspaceName = workspace.name;
                                 this.generateBranchNameFromUserMessage(userText)
+                                    .then(name => name && gitService.generatedBranch(capturedWorkspacePath, name, storedGitPrefs().branchPrefix))
                                     .then(newBranchName => {
                                         if (newBranchName && newBranchName !== capturedWorktreeName) {
                                             console.log(`[AutoWorktree] Renaming branch: ${capturedWorktreeName} -> ${newBranchName}`);
@@ -40694,7 +40711,7 @@ ${memoryList}`;
                 }
             }
 
-            const status = await gitService.getStatus(workspace.path);
+            const status = await gitService.getStatus(workspace.path, storedGitPrefs().defaultRemote);
             console.log('[Server] getGitStatus: returning status, ahead=', status.ahead, 'behind=', status.behind);
             res.json(status);
         } catch (error) {
@@ -40892,7 +40909,7 @@ ${memoryList}`;
                 return res.status(404).json({ error: 'Workspace not found' });
             }
 
-            const commit = await gitService.commit(workspace.path, message);
+            const commit = await gitService.commit(workspace.path, message, storedGitPrefs(), req.body.usePushAfterCommitSetting);
             res.json(commit);
         } catch (error: any) {
             console.error('Error creating git commit:', error);
@@ -41050,11 +41067,11 @@ ${memoryList}`;
                 return res.status(404).json({ error: 'Workspace not found' });
             }
 
-            await gitService.push(workspace.path, remote, branch, setUpstream);
+            await gitService.push(workspace.path, remote, branch, setUpstream, storedGitPrefs());
             res.json({ success: true });
         } catch (error: any) {
             console.error('Error pushing:', error);
-            res.status(500).json({ error: error.message || 'Failed to push' });
+            res.status(500).json({ error: gitService.withoutCredentials(error.message || 'Failed to push') });
         }
     }
 
@@ -41318,10 +41335,11 @@ ${memoryList}`;
             const maxDiffLength = 8000;
             const truncatedDiff = diff.length > maxDiffLength ? diff.substring(0, maxDiffLength) + '\n\n... (diff truncated)' : diff;
 
-            const settingsJson = databaseService.getSettings()?.settingsData;
+            const row = databaseService.getSettings();
+            const settingsJson = row?.settingsData;
             const result = await generateText({
                 model: aiModel,
-                instructions: buildCommitMessageInstructions(commitMessageLanguageFromSettingsJson(settingsJson)),
+                instructions: buildCommitMessageInstructions(commitMessageLanguageFromSettingsJson(settingsJson), storedGitPrefs(row).commitInstructions),
                 messages: [
                     {
                         role: 'user',
@@ -41771,10 +41789,11 @@ ${memoryList}`;
             }
 
             // Check if there are unpushed commits
-            const hasUnpushed = await githubService.hasUnpushedCommits(workspace.path, workspace.worktreeBranch);
+            const remote = (await gitService.preferredRemote(workspace.path, storedGitPrefs().defaultRemote)) ?? 'origin';
+            const hasUnpushed = await githubService.hasUnpushedCommits(workspace.path, workspace.worktreeBranch, remote);
             if (hasUnpushed) {
                 // Push the branch first
-                const pushResult = await githubService.pushBranch(workspace.path, workspace.worktreeBranch);
+                const pushResult = await githubService.pushBranch(workspace.path, workspace.worktreeBranch, false, remote);
                 if (!pushResult.success) {
                     return res.status(400).json({ error: `Failed to push branch: ${pushResult.error}` });
                 }
@@ -41799,7 +41818,7 @@ ${memoryList}`;
             res.json(prInfo);
         } catch (error: any) {
             console.error('Error creating workspace PR:', error);
-            res.status(500).json({ error: error.message || 'Failed to create PR' });
+            res.status(500).json({ error: gitService.withoutCredentials(error.message || 'Failed to create PR') });
         }
     }
 
@@ -41979,13 +41998,19 @@ ${result.logs}
             // Default to rebasing onto origin/main or origin/master
             let rebaseOnto = onto;
             if (!rebaseOnto) {
-                const remote = await gitService.getDefaultRemote(workspace.path);
+                const prefs = storedGitPrefs();
+                const remote = await gitService.getDefaultRemote(workspace.path, prefs.defaultRemote);
                 const defaultBranch = remote ? await gitService.getRemoteDefaultBranch(workspace.path, remote) : null;
                 rebaseOnto = remote && defaultBranch ? `${remote}/${defaultBranch}` : 'origin/main';
 
                 // Fetch first to get latest
                 if (remote) {
                     await gitService.fetch(workspace.path, remote);
+                }
+                if (prefs.defaultBaseBranch) {
+                    const parent = workspace.parentWorkspaceId && databaseService.getWorkspaceById(workspace.parentWorkspaceId);
+                    const base = (parent || workspace).autoWorktreeBaseBranch?.trim() || prefs.defaultBaseBranch;
+                    rebaseOnto = (await gitService.baseRef(workspace.path, remote, base)) ?? rebaseOnto;
                 }
             }
 

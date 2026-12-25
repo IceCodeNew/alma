@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yetone/alma/server-go/internal/gitprefs"
 	"github.com/yetone/alma/server-go/internal/httpx"
 	"github.com/yetone/alma/server-go/internal/jsonx"
 	"github.com/yetone/alma/server-go/internal/nodebridge"
@@ -150,6 +151,10 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, body []byte, over 
 		return err
 	}
 	if msg := imageOnlyViolation(incoming); msg != "" {
+		httpx.Error(w, r, 400, msg)
+		return nil
+	}
+	if msg := gitprefs.Violation(incoming); msg != "" {
 		httpx.Error(w, r, 400, msg)
 		return nil
 	}

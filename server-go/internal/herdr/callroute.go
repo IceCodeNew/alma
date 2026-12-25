@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/yetone/alma/server-go/internal/gitprefs"
 	"github.com/yetone/alma/server-go/internal/jsonx"
 	"github.com/yetone/alma/server-go/internal/lazyre"
 )
@@ -59,6 +60,8 @@ type CallRouter struct {
 	// WorktreesDir is where this computer's worktrees go ("": the
 	// script's default), options.worktreesDir.
 	WorktreesDir func() string
+	// GitPrefs is the Git workflow settings, options.gitPrefs (nil: none).
+	GitPrefs func() gitprefs.Prefs
 }
 
 // NewCallRouter makes the router's state in dataDir, as the service's
@@ -645,6 +648,9 @@ func (r *CallRouter) withWorktree(method string, params *jsonx.Object, ask any, 
 	mo := MakeWorktreeOptions{Cwd: cwd, Base: base, Machine: machine, Exec: r.machineExec()}
 	if machine == "" && r.WorktreesDir != nil {
 		mo.WorktreesDir = r.WorktreesDir()
+	}
+	if r.GitPrefs != nil {
+		mo.Git = r.GitPrefs()
 	}
 	if progress != "" {
 		mo.OnStep = func(s WorktreeStep) { say(s.Step, s.Detail) }

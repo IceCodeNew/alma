@@ -20,15 +20,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yetone/alma/server-go/internal/gitprefs"
 	"github.com/yetone/alma/server-go/internal/jsonx"
 	"github.com/yetone/alma/server-go/internal/lazyre"
 	"github.com/yetone/alma/server-go/internal/workspaces"
 )
 
-// WorktreeSetting is what a workspace remembers: whether new chats in it
-// get a worktree, and the branch they start from (nil: the remote's
-// default branch, else this computer's HEAD; "HEAD": the branch checked
-// out).
+// WorktreeSetting controls worktrees for new chats. A nil base uses the
+// global preference and repository defaults; "HEAD" uses the current checkout.
 type WorktreeSetting struct {
 	On   bool
 	Base *string
@@ -286,7 +285,10 @@ func (e *WorktreeError) Error() string { return e.Message }
 // WorktreeScript is WORKTREE_SCRIPT: what makes the worktree, run with sh on
 // the computer the folder is on: `sh -c SCRIPT sh <cwd> <base> <names…>`.
 // The start point is found as fetchAndGetLatestRef (gitService.ts) finds
-// it; the first name free as both a folder and a branch is taken. It
+// it; the first name free as both a folder and a branch is taken, the branch
+// after the prefix setting. ALMA_GIT_REMOTE, ALMA_GIT_BASE and
+// ALMA_GIT_BRANCH_PREFIX are the Git workflow settings (gitprefs); a base
+// given as an argument comes before the setting. It
 // prints `OK\t<path>\t<branch>\t<prefix>`, prefix being where cwd is in the
 // repo, or `ERR\t<code>\t<detail>`; before that, `STEP\t<step>\t<detail>`
 // as it goes (WorktreeStep), for the page that waits on it.
@@ -301,7 +303,11 @@ case "$common" in */.git) repo=$(basename "$(dirname "$common")") ;; *) repo=$(b
 printf 'STEP\trepo\t%s\n' "$repo"
 base=$2
 shift 2
-remote=$(git remote 2>/dev/null | grep -x origin || git remote 2>/dev/null | head -n 1)
+remote=$({ [ -n "$ALMA_GIT_REMOTE" ] && git remote 2>/dev/null | grep -Fx -e "$ALMA_GIT_REMOTE"; } || git remote 2>/dev/null | grep -x origin || git remote 2>/dev/null | head -n 1)
+want=
+if [ -z "$base" ]; then
+  if [ "$ALMA_GIT_BASE" = HEAD ]; then base=HEAD; else want=$ALMA_GIT_BASE; fi
+fi
 start=HEAD
 if [ "$base" = HEAD ] || [ "$base" = head ]; then
   start=HEAD
@@ -315,6 +321,8 @@ elif [ -n "$remote" ]; then
     if git rev-parse --verify --quiet "refs/remotes/$remote/$base" >/dev/null; then start="$remote/$base"
     elif git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then start=$base
     else printf 'ERR\tbad_base\t%s\n' "$base"; exit 0; fi
+  elif [ -n "$want" ] && git rev-parse --verify --quiet "refs/remotes/$remote/$want" >/dev/null; then start="$remote/$want"
+  elif [ -n "$want" ] && git rev-parse --verify --quiet "$want^{commit}" >/dev/null; then start=$want
   else
     def=$(git symbolic-ref --quiet --short "refs/remotes/$remote/HEAD" 2>/dev/null)
     if [ -z "$def" ]; then
@@ -331,19 +339,27 @@ elif [ -n "$remote" ]; then
 elif [ -n "$base" ]; then
   git rev-parse --verify --quiet "$base^{commit}" >/dev/null || { printf 'ERR\tbad_base\t%s\n' "$base"; exit 0; }
   start=$base
+elif [ -n "$want" ] && git rev-parse --verify --quiet "$want^{commit}" >/dev/null; then start=$want
 fi
 printf 'STEP\tbase\t%s\n' "$start"
 dir="${ALMA_WORKTREES_DIR:-$HOME/alma/worktrees}/$repo"
+pre=$ALMA_GIT_BRANCH_PREFIX
+up=$pre
+while [ "$up" != "${up%/*}" ]; do
+  up=${up%/*}
+  git show-ref --verify --quiet "refs/heads/$up" && pre=
+done
 for name in "$@"; do
   [ -e "$dir/$name" ] && continue
-  git show-ref --verify --quiet "refs/heads/$name" && continue
+  case "$name" in "$pre"*) branch=$name ;; *) branch=$pre$name ;; esac
+  git show-ref --verify --quiet "refs/heads/$branch" && continue
   show="$dir/$name"
   if [ -n "$HOME" ]; then case "$show" in "$HOME"/*) show="~${show#"$HOME"}" ;; esac; fi
   printf 'STEP\tdir\t%s\n' "$show"
   mkdir -p "$dir" || { printf 'ERR\tgit_failed\tcannot make %s\n' "$dir"; exit 0; }
-  printf 'STEP\tbranch\t%s\n' "$name"
-  if out=$(git worktree add --quiet -b "$name" "$dir/$name" "$start" 2>&1 </dev/null); then
-    printf 'OK\t%s\t%s\t%s\n' "$dir/$name" "$name" "$prefix"
+  printf 'STEP\tbranch\t%s\n' "$branch"
+  if out=$(git worktree add --quiet -b "$branch" "$dir/$name" "$start" 2>&1 </dev/null); then
+    printf 'OK\t%s\t%s\t%s\n' "$dir/$name" "$branch" "$prefix"
   else
     printf 'ERR\tgit_failed\t%s\n' "$(printf '%s' "$out" | tr '\n\t' '  ')"
   fi
@@ -484,6 +500,9 @@ type MakeWorktreeOptions struct {
 	// machine or a WSL distro, whose folders this computer's path doesn't
 	// name.
 	WorktreesDir string
+	// Git is the Git workflow settings, for a folder on any computer: they
+	// go before the script (worktreeGitVars).
+	Git gitprefs.Prefs
 }
 
 // worktreeTimeout is makeWorktree's timeoutMs.
@@ -520,7 +539,7 @@ func MakeWorktree(opts MakeWorktreeOptions) (MadeWorktree, error) {
 			return MadeWorktree{}, err
 		}
 		run = func(args []string, timeout time.Duration) (string, error) {
-			return sh.Run(WorktreeScript, args, timeout)
+			return sh.Run(worktreeGitVars(opts.Git)+WorktreeScript, args, timeout)
 		}
 	}
 	base := ""
@@ -535,7 +554,7 @@ func MakeWorktree(opts MakeWorktreeOptions) (MadeWorktree, error) {
 	dir, branch, prefix, err := parseWorktreeOutput(out, opts.Base)
 	if no, ok := err.(*WorktreeError); ok && no.Code == "not_git" && sh.Run != nil {
 		// In no repository: a folder that holds a few gets one of each.
-		if out, err = sh.Run(FolderWorktreeScript, args, worktreeTimeout); err != nil {
+		if out, err = sh.Run(worktreeGitVars(opts.Git)+FolderWorktreeScript, args, worktreeTimeout); err != nil {
 			return MadeWorktree{}, err
 		}
 		dir, branch, prefix, err = parseWorktreeOutput(out, opts.Base)
@@ -545,6 +564,16 @@ func MakeWorktree(opts MakeWorktreeOptions) (MadeWorktree, error) {
 	}
 	p := sh.ToHost(dir)
 	return MadeWorktree{Path: p, Branch: branch, Cwd: joinPrefix(p, prefix)}, nil
+}
+
+// worktreeGitVars is the Git workflow settings as the scripts read them,
+// set in the script's own text: an environment doesn't reach another machine
+// or a WSL distro. "" with none set.
+func worktreeGitVars(p gitprefs.Prefs) string {
+	if p.Remote == "" && p.BaseBranch == "" && p.BranchPrefix == "" {
+		return ""
+	}
+	return "ALMA_GIT_REMOTE=" + machineShq(p.Remote) + " ALMA_GIT_BASE=" + machineShq(p.BaseBranch) + " ALMA_GIT_BRANCH_PREFIX=" + machineShq(p.BranchPrefix)
 }
 
 // worktreeMaxBuffer is execFile's maxBuffer: 1 MiB of stdout at most.

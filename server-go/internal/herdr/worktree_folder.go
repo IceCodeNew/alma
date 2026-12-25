@@ -162,6 +162,10 @@ here=$(pwd -P)
 base=$2
 shift 2
 names="$*"
+want=
+if [ -z "$base" ]; then
+  if [ "$ALMA_GIT_BASE" = HEAD ]; then base=HEAD; else want=$ALMA_GIT_BASE; fi
+fi
 home=$(cd 2>/dev/null && pwd -P)
 case "$home/" in "${here%/}"/*) fail not_git "$here" ;; esac
 # One of each repository: a worktree beside its own repository is no other.
@@ -193,7 +197,7 @@ for d in "$@"; do all="$all, $d"; done
 printf 'STEP\trepo\t%s\n' "$folder (${all#, })"
 tmp=$(mktemp -d 2>/dev/null) || fail git_failed 'cannot make a temporary folder'
 trap 'rm -rf "$tmp"' EXIT
-remote_of() { git -C "$1" remote 2>/dev/null | grep -x origin || git -C "$1" remote 2>/dev/null | head -n 1; }
+remote_of() { { [ -n "$ALMA_GIT_REMOTE" ] && git -C "$1" remote 2>/dev/null | grep -Fx -e "$ALMA_GIT_REMOTE"; } || git -C "$1" remote 2>/dev/null | grep -x origin || git -C "$1" remote 2>/dev/null | head -n 1; }
 case "$base" in HEAD | head) ;; *)
   said=
   for d in "$@"; do
@@ -216,6 +220,9 @@ start_of() (
     if [ -n "$r" ] && git rev-parse --verify --quiet "refs/remotes/$r/$base" >/dev/null; then echo "$r/$base"; exit 0; fi
     if git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then echo "$base"; exit 0; fi
     none=1
+  elif [ -n "$want" ]; then
+    if [ -n "$r" ] && git rev-parse --verify --quiet "refs/remotes/$r/$want" >/dev/null; then echo "$r/$want"; exit 0; fi
+    if git rev-parse --verify --quiet "$want^{commit}" >/dev/null; then echo "$want"; exit 0; fi
   fi
   start=HEAD
   if [ -n "$r" ]; then
@@ -247,22 +254,29 @@ done
 [ -n "$mixed" ] && first=${all#, }
 printf 'STEP\tbase\t%s\n' "$first"
 dir="${ALMA_WORKTREES_DIR:-$HOME/alma/worktrees}/$folder"
+pre=$ALMA_GIT_BRANCH_PREFIX
+up=$pre
+while [ "$up" != "${up%/*}" ]; do
+  up=${up%/*}
+  for d in "$@"; do git -C "$d" show-ref --verify --quiet "refs/heads/$up" && pre=; done
+done
 for name in $names; do
   [ -e "$dir/$name" ] && continue
+  case "$name" in "$pre"*) branch=$name ;; *) branch=$pre$name ;; esac
   taken=
-  for d in "$@"; do git -C "$d" show-ref --verify --quiet "refs/heads/$name" && taken=1; done
+  for d in "$@"; do git -C "$d" show-ref --verify --quiet "refs/heads/$branch" && taken=1; done
   [ -z "$taken" ] || continue
   made="$dir/$name"
   show=$made
   if [ -n "$HOME" ]; then case "$show" in "$HOME"/*) show="~${show#"$HOME"}" ;; esac; fi
   printf 'STEP\tdir\t%s\n' "$show"
   mkdir -p "$dir" 2>/dev/null && mkdir "$made" 2>/dev/null || fail git_failed "cannot make $made"
-  printf 'STEP\tbranch\t%s\n' "$name"
+  printf 'STEP\tbranch\t%s\n' "$branch"
   i=0
   for d in "$@"; do
     i=$((i+1))
     (
-      if out=$(git -C "$d" worktree add --quiet -b "$name" "$made/$d" "$(cat "$tmp/$i")" 2>&1 </dev/null); then : >"$tmp/$i.ok"
+      if out=$(git -C "$d" worktree add --quiet -b "$branch" "$made/$d" "$(cat "$tmp/$i")" 2>&1 </dev/null); then : >"$tmp/$i.ok"
       else printf '%s: %s ' "$d" "$out" >"$tmp/$i.err"; fi
     ) >/dev/null 2>&1 &
   done
@@ -276,14 +290,15 @@ for name in $names; do
     i=0
     for d in "$@"; do
       i=$((i+1))
-      if [ -e "$tmp/$i.ok" ]; then git -C "$d" worktree remove --force "$made/$d"; fi
-      git -C "$d" branch -D "$name"
+      if [ -e "$tmp/$i.ok" ]; then
+        git -C "$d" worktree remove --force "$made/$d" && git -C "$d" branch -D "$branch"
+      fi
     done >/dev/null 2>&1
     rmdir "$made" 2>/dev/null
     fail git_failed "$err"
   fi
   {
-    printf 'folder\t%s\nbranch\t%s\n' "$main" "$name"
+    printf 'folder\t%s\nbranch\t%s\n' "$main" "$branch"
     for d in "$@"; do printf 'repo\t%s\n' "$d"; done
     for f in * .[!.]*; do
       case "$f" in "$mark" | .DS_Store | .env | .env.* | .git) continue ;; esac
@@ -300,7 +315,7 @@ for name in $names; do
       printf 'copy\t%s\t%s\n' "$(sum_of "$made/$f")" "$f"
     done
   } >"$made/$mark"
-  printf 'OK\t%s\t%s\t\n' "$made" "$name"
+  printf 'OK\t%s\t%s\t\n' "$made" "$branch"
   exit 0
 done
 fail git_failed 'no free name'
