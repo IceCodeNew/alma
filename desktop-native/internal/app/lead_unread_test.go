@@ -140,10 +140,14 @@ func TestLeadChildDesktopNotificationSuppressedByDefault(t *testing.T) {
 		},
 		threadsReady: true,
 	}
-	// Clean held timers before/after.
+	// Clean held timers before/after. An App another test left behind may
+	// still own the notifications (qwNtClaim).
+	owner := qwNt.owner
+	qwNt.owner = nil
 	qwNtDropHeld("lead-main")
 	qwNtDropHeld("lead-kid")
 	defer func() {
+		qwNt.owner = owner
 		qwNtDropHeld("lead-main")
 		qwNtDropHeld("lead-kid")
 	}()
