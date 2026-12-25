@@ -219,6 +219,7 @@ struct BrowserLiveView: View {
                         Button(role: .destructive) { BrowserHistory.shared.forget(v.url) } label: {
                             Label("Remove", systemImage: "trash")
                         }
+                        .tint(Theme.Swipe.destructive)
                     }
                 }
             }

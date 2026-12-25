@@ -2893,6 +2893,7 @@ extension ThreadsView {
             if let chat {
                 let t = chat.thread
                 Button(role: .destructive) { page.it.delete(t) } label: { Label("Delete", systemImage: "trash") }
+                    .tint(Theme.Swipe.destructive)
                 if !chat.later {
                     Button {
                         Haptics.selection()
@@ -2924,7 +2925,6 @@ extension ThreadsView {
                 .tint(Theme.Swipe.pin)
             }
         }
-        // In an iPad's sidebar the system draws the picked row's highlight.
         // `picked` from the key: reading `path` here made every row depend on it.
         .listRowBackground(rowBackground(id: line.id, inCard: line.inCard, highlightCardWhenPicked: false, picked: chat?.picked ?? false))
     }
@@ -3294,15 +3294,18 @@ extension ThreadsView {
 
 
     private func rowBackground(id: String, inCard: Bool, highlightCardWhenPicked: Bool, picked: Bool? = nil) -> ThreadListRowBackground? {
-        if !inCard && !duoSidebar(inCard) && split {
+        let picked = picked ?? (path.first == id)
+        // An iPad's sidebar draws its rows itself, but not the picked one:
+        // the system fills that with the accent colour, almost black in
+        // light and almost white in dark, and the title on it is the same.
+        if !inCard && !duoSidebar(inCard) && split && !picked {
             return nil
         }
-        let picked = picked ?? (path.first == id)
         return ThreadListRowBackground(
             inCard: inCard,
             cardPicked: highlightCardWhenPicked && picked,
-            duoSidebar: duoSidebar(inCard),
-            duoPicked: picked
+            sidebar: split && !inCard,
+            sidebarPicked: picked
         )
     }
 
@@ -3404,14 +3407,14 @@ private struct ThreadListCell<Content: View>: View, Equatable {
 private struct ThreadListRowBackground: View {
     let inCard: Bool
     let cardPicked: Bool
-    let duoSidebar: Bool
-    let duoPicked: Bool
+    let sidebar: Bool
+    let sidebarPicked: Bool
 
     var body: some View {
         if inCard {
             cardPicked ? Theme.Palette.pillHover : Theme.Surface.card
-        } else if duoSidebar {
-            if duoPicked {
+        } else if sidebar {
+            if sidebarPicked {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.Surface.composer)
             } else {
                 Color.clear

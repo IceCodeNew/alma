@@ -921,6 +921,7 @@ struct BotsDirectoryView: View {
                     .swipeActions {
                         if !bot.isDefault {
                             Button("Delete", role: .destructive) { pendingDelete = bot }
+                                .tint(Theme.Swipe.destructive)
                         }
                     }
                     .contextMenu {
@@ -984,6 +985,7 @@ struct BotsDirectoryView: View {
                         }
                         .swipeActions {
                             Button("Delete", role: .destructive) { deleteRoom(room.threadId) }
+                                .tint(Theme.Swipe.destructive)
                         }
                     }
                 }

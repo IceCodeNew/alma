@@ -436,6 +436,7 @@ private struct AgentDockGit: View {
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if !f.staged {
                             Button("Discard", systemImage: "arrow.uturn.backward", role: .destructive) { discarding = f }
+                                .tint(Theme.Swipe.destructive)
                         }
                     }
                     .contextMenu {

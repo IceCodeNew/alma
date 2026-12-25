@@ -216,6 +216,7 @@ struct ProvidersSettings: View {
                         .swipeActions(edge: .trailing) {
                             if !p.isPlugin {
                                 Button(role: .destructive) { deleting = p } label: { Label("Delete", systemImage: "trash") }
+                                    .tint(Theme.Swipe.destructive)
                             }
                         }
                         .accessibilityIdentifier("provider.\(p.id)")
@@ -389,6 +390,7 @@ private struct ProviderDetail: View {
                 .swipeActions(edge: .trailing) {
                     if m.manual {
                         Button(role: .destructive) { removeModel(m.id) } label: { Label("Delete", systemImage: "trash") }
+                            .tint(Theme.Swipe.destructive)
                     }
                 }
             }

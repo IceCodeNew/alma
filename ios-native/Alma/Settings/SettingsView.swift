@@ -156,6 +156,7 @@ struct SettingsView: View {
                         .accessibilityAddTraits(p.id == app.pairing?.id ? .isSelected : [])
                         .swipeActions {
                             Button("Forget", role: .destructive) { forgetting = p }
+                                .tint(Theme.Swipe.destructive)
                         }
                     }
                     Button {

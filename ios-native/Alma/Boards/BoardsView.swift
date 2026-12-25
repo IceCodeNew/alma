@@ -121,6 +121,7 @@ struct BoardsView: View {
                     .swipeActions(edge: .leading, allowsFullSwipe: true) { forwardSwipe(card) }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button("Delete", systemImage: "trash", role: .destructive) { deleting = card }
+                            .tint(Theme.Swipe.destructive)
                         Button("Move", systemImage: "arrow.right.square") { moving = card }
                             .tint(Theme.Swipe.neutral)
                     }

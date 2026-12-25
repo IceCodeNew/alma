@@ -235,6 +235,7 @@ struct MemoryListView: View {
                         Haptics.impact(.medium)
                         Task { await model.delete(m, api: app.api) }
                     } label: { Label("Forget", systemImage: "trash") }
+                    .tint(Theme.Swipe.destructive)
                 }
             }
             if model.items.count < model.total && query.isEmpty {

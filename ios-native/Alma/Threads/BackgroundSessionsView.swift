@@ -47,6 +47,7 @@ struct BackgroundSessionsView: View {
                                 Haptics.impact(.medium)
                                 Task { await app.deleteThread(t.id) }
                             } label: { Label("Delete", systemImage: "trash") }
+                            .tint(Theme.Swipe.destructive)
                         }
                         .swipeActions(edge: .leading) {
                             Button {
