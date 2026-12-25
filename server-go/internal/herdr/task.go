@@ -380,10 +380,14 @@ func canonicalDir(p string) string {
 // worktreeMainRoot walks upward from cwd looking for a linked git worktree's
 // .git file. When cwd is inside a linked worktree, isWorktree is true and
 // mainRoot is the main repository checkout path ("" if bare or unmapped).
-// Stops walking if it hits a .git directory.
+// Stops walking if it hits a .git directory. In a folder of worktrees
+// (worktree_folder.go) it is the folder they were made for.
 func worktreeMainRoot(cwd string) (mainRoot string, isWorktree bool) {
 	if cwd == "" {
 		return "", false
+	}
+	if main := folderMainUp(cwd); main != "" {
+		return main, true
 	}
 	d := trimSlash(cwd)
 	for i := 0; i < 64; i++ {

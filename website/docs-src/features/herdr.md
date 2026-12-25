@@ -64,6 +64,7 @@ Everything herdr has, Alma has too:
 - **New workspace** picks a folder (recent ones are listed) and what to start in it.
 - Rename, reorder, mute and close workspaces and tabs from their menus. Closing a tab quits its agent; the session stays on the computer.
 - Sort the sidebar as in herdr, by status, or by name.
+- **Worktree…** in a workspace's menu gives every new chat its own copy of the code, on a branch of its own. If the folder isn't a repository but holds a few side by side, such as `api` and `web`, a chat gets a worktree of each, all on the same new branch, with files like `AGENTS.md` copied along.
 
 ## Other computers
 
