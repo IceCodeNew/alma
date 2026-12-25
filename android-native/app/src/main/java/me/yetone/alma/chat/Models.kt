@@ -593,6 +593,8 @@ data class ModelInfo(
     /** It has a Fast mode: a priority service tier, or an ACP agent's own
      *  Fast switch (the desktop composer's cmpSupportsFast). */
     val fast: Boolean = false,
+    /** Codex offers Ultrafast above Fast (Discord: jimmy). */
+    val ultrafast: Boolean = false,
     /** Fast is on when the chat never chose (defaultServiceTier priority). */
     val fastByDefault: Boolean = false,
     /** An ACP agent: it answers chats, but can't be a background model. */
@@ -615,6 +617,7 @@ data class ModelInfo(
                 reasoningLevels = caps?.get("reasoningLevels")?.array?.mapNotNull { it.string } ?: emptyList(),
                 fast = caps?.get("serviceTiers")?.array?.any { it.string == "priority" } == true ||
                     (json["providerType"]?.string == "acp" && caps?.get("acpFastMode")?.bool == true),
+                ultrafast = json["providerType"]?.string == "acp" && caps?.get("acpFastMode")?.bool == true && caps?.get("acpUltrafast")?.bool == true,
                 fastByDefault = caps?.get("defaultServiceTier")?.string == "priority",
                 agent = json["providerType"]?.string == "acp",
             )

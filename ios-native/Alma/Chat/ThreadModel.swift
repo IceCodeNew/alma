@@ -330,7 +330,7 @@ final class ThreadModel {
         t.raw = .object(o)
         thread = t
     }
-    func applyFast(_ on: Bool) { thread?.fastMode = on }
+    func applySpeed(_ speed: ComposerSpeed) { thread?.speed = speed }
 
     /// How full the model's context window is (the composer's ring): asked
     /// for when the chat opens, the model changes or a reply ends, and kept

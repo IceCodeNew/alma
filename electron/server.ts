@@ -374,6 +374,7 @@ import {
     syncAcpSessionFast,
     usesModelConfigOption,
     acpSupportsFast,
+    acpSupportsUltrafast,
     getAcpCurrentModel,
     getAcpEffortValues,
     acpEffortCapabilities,
@@ -13376,6 +13377,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             const currentAcpEffortCaps = {
                                 ...acpEffortCapabilities(getAcpEffortValues(sessionAny as AcpSessionResponseLike)),
                                 ...(acpSupportsFast(sessionAny as AcpSessionResponseLike) ? { acpFastMode: true } : {}),
+                                ...(acpSupportsUltrafast(sessionAny as AcpSessionResponseLike) ? { acpUltrafast: true } : {}),
                             };
                             // Flatten both flat options ({value, name}) and grouped SessionConfigSelectGroup
                             // entries ({group, name, options}) used by DeepSeek Harness (`dsh --profile acp`) (X: @CNSA0422).
@@ -13460,6 +13462,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                                     ? {
                                           ...acpEffortCapabilities(probed.effortValues),
                                           ...(probed.fast ? { acpFastMode: true } : {}),
+                                          ...(probed.ultrafast ? { acpUltrafast: true } : {}),
                                       }
                                     : modelId === currentAcpModel
                                       ? currentAcpEffortCaps
@@ -13577,6 +13580,9 @@ Write it in the same language as the user's message (or the agent's reply if the
                                 };
                             }
                             if (existing?.capabilities?.acpFastMode && !caps?.acpFastMode) caps = { ...caps, acpFastMode: true };
+                            if (existing?.capabilities?.acpUltrafast !== undefined && caps?.acpUltrafast === undefined) {
+                                caps = { ...caps, acpUltrafast: existing.capabilities.acpUltrafast };
+                            }
                             return caps;
                         })(),
                         apiFormat: m.apiFormat,
@@ -14004,7 +14010,7 @@ Write it in the same language as the user's message (or the agent's reply if the
      * gives the composer the agent's levels (and only then shows the Reasoning picker for it).
      * Writes and broadcasts only when they changed.
      */
-    recordAcpEffortLevels(providerId: string, modelId: string, values: string[], fast?: boolean): void {
+    recordAcpEffortLevels(providerId: string, modelId: string, values: string[], fast?: boolean, ultrafast = false): void {
         try {
             const provider = databaseService.getProviderByIdFromDatabaseOnly(providerId);
             const models = (provider?.availableModels || []) as StoredProviderModel[];
@@ -14013,7 +14019,9 @@ Write it in the same language as the user's message (or the agent's reply if the
             const stored = models[index];
             const next = acpEffortCapabilities(values);
             // fast undefined: the reporter did not look (an older Go server), keep what is stored.
-            const fastSame = fast === undefined || !!stored.capabilities?.acpFastMode === fast;
+            const fastSame =
+                fast === undefined ||
+                (!!stored.capabilities?.acpFastMode === fast && !!stored.capabilities?.acpUltrafast === ultrafast);
             const hasNext = (next.acpEffortLevels?.length ?? 0) > 0;
             const effortSame =
                 sameAcpEffortLevels(stored.capabilities?.acpEffortLevels, next.acpEffortLevels ?? []) &&
@@ -14027,6 +14035,8 @@ Write it in the same language as the user's message (or the agent's reply if the
             }
             if (fast === true) capabilities.acpFastMode = true;
             else if (fast === false) delete capabilities.acpFastMode;
+            // A no is kept, so the catalog's word doesn't bring it back.
+            if (fast !== undefined && (ultrafast || capabilities.acpUltrafast !== undefined)) capabilities.acpUltrafast = ultrafast;
             const updated = models.map((m, i) => (i === index ? { ...m, capabilities } : m));
             const updatedProvider = databaseService.updateProviderAvailableModels(providerId, updated);
             if (updatedProvider) this.broadcastProviderSync('provider_updated', updatedProvider);
@@ -14084,6 +14094,7 @@ Write it in the same language as the user's message (or the agent's reply if the
             reasoningEffort?: string;
             /** The chat's Fast choice for an agent that advertises a Fast switch (undefined: leave the agent's own). */
             fastMode?: boolean;
+            ultrafast?: boolean;
         }
     ): Promise<LanguageModel> {
         let model: any;
@@ -14598,7 +14609,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         console.warn(`[ACP] Could not set session effort "${options.reasoningEffort}":`, effortError);
                     }
                     try {
-                        const applied = await syncAcpSessionFast(rawModel, options?.fastMode);
+                        const applied = await syncAcpSessionFast(rawModel, options?.fastMode, options?.ultrafast);
                         if (applied === 'config_option') console.log(`[ACP] Session Fast: applied ${options?.fastMode}`);
                     } catch (fastError) {
                         console.warn(`[ACP] Could not set session Fast ${options?.fastMode}:`, fastError);
@@ -14608,7 +14619,8 @@ Write it in the same language as the user's message (or the agent's reply if the
                             provider.id,
                             modelId,
                             getAcpEffortValues(rawModel.sessionResponse),
-                            acpSupportsFast(rawModel.sessionResponse)
+                            acpSupportsFast(rawModel.sessionResponse),
+                            acpSupportsUltrafast(rawModel.sessionResponse)
                         );
                     }
                 }
@@ -19655,7 +19667,8 @@ Write it in the same language as the user's message (or the agent's reply if the
                         b.providerId,
                         b.modelId,
                         b.levels.filter((v: unknown): v is string => typeof v === 'string'),
-                        typeof b.fast === 'boolean' ? b.fast : undefined
+                        typeof b.fast === 'boolean' ? b.fast : undefined,
+                        b.ultrafast === true
                     );
                 }
                 return true;
@@ -30850,6 +30863,10 @@ ${memoryList}`;
             const chosen = turn.opts?.fastMode ?? databaseService.getThreadById(threadId)?.fastMode;
             acpFastMode = typeof chosen === 'boolean' ? chosen : undefined;
         }
+        // Raised to Ultrafast by the chat's metadata (a client that doesn't know it still shows Fast).
+        const acpUltrafast =
+            acpFastMode === true &&
+            (databaseService.getThreadById(threadId)?.metadata as { ultrafast?: unknown } | null | undefined)?.ultrafast === true;
         if (!isPluginProvider && provider?.type === 'acp' && GO_ACP_URL && attempt.goDriven) {
             const config = await this.buildAcpSessionConfig(provider, modelId, turn.workspacePath || undefined, threadId);
             acpSessionManager.recordLinkedProviderModels(config);
@@ -30870,6 +30887,7 @@ ${memoryList}`;
                 source: turn.opts?.source,
                 reasoningEffort: acpReasoningEffort,
                 ...(acpFastMode !== undefined ? { fastMode: acpFastMode } : {}),
+                ...(acpUltrafast ? { ultrafast: true } : {}),
             };
             aiModel = undefined as unknown as LanguageModel;
         } else if (isPluginProvider) {
@@ -30903,6 +30921,7 @@ ${memoryList}`;
                     workspacePath: turn.workspacePath || undefined,
                     reasoningEffort: acpReasoningEffort,
                     fastMode: acpFastMode,
+                    ultrafast: acpUltrafast,
                 });
             // go-bridge(turnaimodel): a Go-driven attempt on a provider type Go
             // streams leaves the model to Go (the runner builds its own anyway).

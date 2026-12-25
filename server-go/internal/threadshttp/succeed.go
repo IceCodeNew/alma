@@ -50,6 +50,11 @@ func (s *Service) Succeed(ctx context.Context, oldID, newID, bareTitle string) e
 				set.Set(k, v)
 			}
 		}
+		if ultrafastOf(old.Val("metadata")) {
+			m := jsonx.NewObject()
+			m.Set(UltrafastKey, true)
+			set.Set("metadata", m)
+		}
 		if len(set.Keys()) > 0 {
 			if newRow, err = updateRow(tx, newID, set, true); err != nil {
 				return err

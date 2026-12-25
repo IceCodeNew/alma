@@ -515,6 +515,8 @@ struct ModelInfo: Identifiable, Sendable, Hashable {
     /// It has a Fast mode: a priority service tier, or an ACP agent's own
     /// Fast switch (the desktop composer's cmpSupportsFast).
     let fast: Bool
+    /// Codex offers Ultrafast above Fast (Discord: jimmy).
+    let ultrafast: Bool
     /// Fast is on when the chat never chose (defaultServiceTier priority).
     let fastByDefault: Bool
     /// An ACP agent rather than a provider's model.
@@ -534,6 +536,7 @@ struct ModelInfo: Identifiable, Sendable, Hashable {
         let tiers = caps?["serviceTiers"]?.array?.compactMap(\.string) ?? []
         agent = json["providerType"]?.string == "acp"
         fast = tiers.contains("priority") || (agent && caps?["acpFastMode"]?.bool == true)
+        ultrafast = agent && caps?["acpFastMode"]?.bool == true && caps?["acpUltrafast"]?.bool == true
         fastByDefault = caps?["defaultServiceTier"]?.string == "priority"
     }
 

@@ -270,6 +270,10 @@ final class AppModel {
     var fastMode: Bool? {
         didSet { saveMacPref(fastMode.map { $0 ? "on" : "off" }, "composer.fast") }
     }
+    /// That Fast was Ultrafast (Codex offers it for some models).
+    var ultrafast = false {
+        didSet { saveMacPref(ultrafast ? "on" : nil, "composer.ultrafast") }
+    }
 
     private func saveMacPref(_ value: String?, _ base: String) {
         // Nothing paired: nothing to keep it for.
@@ -285,6 +289,7 @@ final class AppModel {
             selectedModel = nil
             reasoningEffort = nil
             fastMode = nil
+            ultrafast = false
             return
         }
         MacScope.adoptLegacy(into: id)
@@ -295,6 +300,7 @@ final class AppModel {
         selectedModel = UserDefaults.standard.string(forKey: MacScope.key("composer.model", id))
         reasoningEffort = UserDefaults.standard.string(forKey: MacScope.key("composer.effort", id))
         fastMode = UserDefaults.standard.string(forKey: MacScope.key("composer.fast", id)).map { $0 == "on" }
+        ultrafast = UserDefaults.standard.string(forKey: MacScope.key("composer.ultrafast", id)) == "on"
     }
 
     /// Open per-thread models, kept alive while their views are on the stack.
@@ -1675,6 +1681,11 @@ final class AppModel {
            (try? await api.updateThread(t.id, fields: ["workspaceId": .null, "skipUpdatedAt": .bool(true)])) != nil {
             t.workspaceId = nil
         }
+        // The send says Fast; Ultrafast is the chat's own mark.
+        if fastMode == true, ultrafast, models.first(where: { $0.id == selectedModel })?.ultrafast == true,
+           (try? await api.updateThread(t.id, fields: .object(ComposerSpeed.ultrafast.fields))) != nil {
+            t.speed = .ultrafast
+        }
         upsert(t)
         return t
     }
@@ -1941,15 +1952,17 @@ final class AppModel {
     }
 
     /// Switch an existing chat's Fast mode, kept on the chat like its
-    /// thinking level so the Mac shows the same (Discord: Blues).
-    func setThreadFast(_ id: String, to on: Bool) async {
+    /// thinking level so the Mac shows the same (Discord: Blues). Ultrafast
+    /// goes in the same request: the server takes `fastMode` alone as plain
+    /// Fast.
+    func setThreadSpeed(_ id: String, to speed: ComposerSpeed) async {
         guard let api else { return }
-        if let i = threads.firstIndex(where: { $0.id == id }) { threads[i].fastMode = on }
-        threadModels[id]?.applyFast(on)
+        if let i = threads.firstIndex(where: { $0.id == id }) { threads[i].speed = speed }
+        threadModels[id]?.applySpeed(speed)
         do {
-            try await api.updateThread(id, fields: ["fastMode": .bool(on), "skipUpdatedAt": .bool(true)])
+            try await api.updateThread(id, fields: .object(speed.fields))
         } catch {
-            Log.app.error("setThreadFast failed: \(error.localizedDescription)")
+            Log.app.error("setThreadSpeed failed: \(error.localizedDescription)")
         }
     }
 

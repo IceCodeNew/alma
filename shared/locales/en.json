@@ -1023,6 +1023,10 @@
         "description": "Adjust the reasoning effort for models that support extended thinking.",
         "fast": "Fast",
         "fastDesc": "About 1.5× faster, uses plan limits faster. Subagents follow it.",
+        "speed": "Speed",
+        "standard": "Standard",
+        "ultrafast": "Ultrafast",
+        "ultrafastDesc": "The fastest there is, for work that can't wait.",
         "effortDesc": {
             "off": "Disable extended thinking",
             "low": "Quick responses with minimal reasoning",

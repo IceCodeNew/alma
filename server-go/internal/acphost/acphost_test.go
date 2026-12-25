@@ -365,7 +365,7 @@ func TestModelAppliesTheAgentsEffortAfterTheModel(t *testing.T) {
 			reports = append(reports, c.body)
 		}
 	}
-	if len(reports) != 1 || reports[0] != `{"fast":false,"levels":["default","low","medium","high","xhigh","max"],"modelId":"opus","providerId":"claude"}` {
+	if len(reports) != 1 || reports[0] != `{"fast":false,"levels":["default","low","medium","high","xhigh","max"],"modelId":"opus","providerId":"claude","ultrafast":false}` {
 		t.Fatalf("reports %v", reports)
 	}
 }
@@ -405,7 +405,7 @@ func TestModelAppliesCodexFastAfterTheEffort(t *testing.T) {
 			reports = append(reports, c.body)
 		}
 	}
-	if len(reports) != 1 || reports[0] != `{"fast":true,"levels":["none","low","medium","high","xhigh"],"modelId":"opus","providerId":"codex"}` {
+	if len(reports) != 1 || reports[0] != `{"fast":true,"levels":["none","low","medium","high","xhigh"],"modelId":"opus","providerId":"codex","ultrafast":false}` {
 		t.Fatalf("reports %v", reports)
 	}
 }
@@ -490,7 +490,7 @@ func TestModelSyncsAndReportsEffortForAgyAcp(t *testing.T) {
 			reports = append(reports, c.body)
 		}
 	}
-	if len(reports) != 1 || reports[0] != `{"fast":false,"levels":["low","medium","high","xhigh"],"modelId":"opus","providerId":"agy"}` {
+	if len(reports) != 1 || reports[0] != `{"fast":false,"levels":["low","medium","high","xhigh"],"modelId":"opus","providerId":"agy","ultrafast":false}` {
 		t.Fatalf("agy-acp reports %v", reports)
 	}
 }

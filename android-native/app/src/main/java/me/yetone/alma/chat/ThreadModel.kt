@@ -381,7 +381,7 @@ class ThreadModel private constructor(
     fun applyTitle(title: String) { thread = thread?.copy(title = title) }
     fun applyModel(id: String) { thread = thread?.copy(model = id) }
     fun applyEffort(effort: String) { thread = thread?.copy(reasoningEffort = effort) }
-    fun applyFast(on: Boolean) { thread = thread?.copy(fastMode = on) }
+    fun applySpeed(speed: ComposerSpeed) { thread = thread?.withSpeed(speed) }
     fun applyProject(id: String?) {
         draftWorkspaceId = id
         draftNoProject = id == null

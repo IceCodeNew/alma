@@ -248,15 +248,23 @@ export function acpSupportsFast(sessionResponse: AcpSessionResponseLike | null |
     return findFastConfigOption(sessionResponse) !== undefined;
 }
 
+/** Whether it offers Ultrafast above Fast (codex-acp 2.16 and newer, for some models and plans). */
+export function acpSupportsUltrafast(sessionResponse: AcpSessionResponseLike | null | undefined): boolean {
+    const option = findFastConfigOption(sessionResponse);
+    return !!option && optionValues(option).includes('ultrafast');
+}
+
 /**
- * Turn the agent's Fast switch on or off for the live session. Nothing is sent when the
- * agent advertises no such option or the session already runs that value. Throws when
+ * Turn the agent's Fast switch on or off for the live session; `ultra` raises Fast to
+ * Ultrafast where the agent offers it, and is Fast where it doesn't. Nothing is sent when
+ * the agent advertises no such option or the session already runs that value. Throws when
  * the agent rejects it.
  */
-export async function applyAcpSessionFast(model: AcpLanguageModelLike, fast: boolean): Promise<AcpEffortApplyResult> {
+export async function applyAcpSessionFast(model: AcpLanguageModelLike, fast: boolean, ultra = false): Promise<AcpEffortApplyResult> {
     const option = findFastConfigOption(model.sessionResponse);
     if (!option) return 'unsupported';
-    const value = fast ? (fastOnValue(option) as string) : 'off';
+    const on = ultra && optionValues(option).includes('ultrafast') ? 'ultrafast' : (fastOnValue(option) as string);
+    const value = fast ? on : 'off';
     if (option.currentValue === value) return 'unchanged';
     const connection = model.connection;
     const sessionId = model.sessionId;
@@ -281,6 +289,7 @@ interface PinState {
     modelId?: string;
     effort?: string;
     fast?: boolean;
+    ultra?: boolean;
     appliedSessionId?: string | null;
 }
 
@@ -320,7 +329,7 @@ function pinFor(model: AcpLanguageModelLike): PinState {
             }
             if (typeof pin.fast === 'boolean') {
                 try {
-                    await applyAcpSessionFast(model, pin.fast);
+                    await applyAcpSessionFast(model, pin.fast, pin.ultra);
                 } catch (error) {
                     console.warn(`[ACP] Could not re-apply Fast ${pin.fast} to new session ${model.sessionId}:`, error);
                 }
@@ -366,11 +375,12 @@ export async function syncAcpSessionEffort(model: AcpLanguageModelLike, effort: 
  * and apply it now. Call after `syncAcpSessionEffort`; a session the provider opens later gets
  * it through the same `startSession()` hook.
  */
-export async function syncAcpSessionFast(model: AcpLanguageModelLike, fast: boolean | undefined): Promise<AcpEffortApplyResult> {
+export async function syncAcpSessionFast(model: AcpLanguageModelLike, fast: boolean | undefined, ultra = false): Promise<AcpEffortApplyResult> {
     const state = pinFor(model);
     state.fast = fast;
+    state.ultra = ultra;
     if (typeof fast !== 'boolean' || !model.sessionId) return 'unsupported';
-    return applyAcpSessionFast(model, fast);
+    return applyAcpSessionFast(model, fast, ultra);
 }
 
 /** Capabilities to store on an ACP model whose agent advertises these effort values ({} when none map to Alma levels). */
@@ -389,6 +399,7 @@ export function sameAcpEffortLevels(stored: readonly string[] | null | undefined
 export interface ProbedAcpModelCaps {
     effortValues: string[];
     fast: boolean;
+    ultrafast: boolean;
 }
 
 /**
@@ -411,6 +422,7 @@ export async function probeAcpModelCapabilities(
         result.set(modelId, {
             effortValues: getAcpEffortValues(resp),
             fast: acpSupportsFast(resp),
+            ultrafast: acpSupportsUltrafast(resp),
         });
     };
 

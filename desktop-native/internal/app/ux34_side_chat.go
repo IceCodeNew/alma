@@ -583,6 +583,7 @@ func (a *App) ux34SubmitBlank(parentID, draftKey, text string) bool {
 		}
 	}
 	var fastVal *bool
+	ultra := a.cmpUltra(draftKey, a.cmpModel(model))
 	if f := a.cmp.fast[draftKey]; f != nil {
 		v := *f
 		fastVal = &v
@@ -681,6 +682,9 @@ func (a *App) ux34SubmitBlank(parentID, draftKey, text string) bool {
 				patch["fastMode"] = *fastVal
 				v := *fastVal
 				tw.FastMode = &v
+				if ultra {
+					cmpUltraPatch(patch)
+				}
 			}
 			if len(patch) > 0 {
 				if u, perr := cl.UpdateThread(ctx, tw.ID, patch); perr == nil && u != nil {
@@ -712,6 +716,7 @@ func (a *App) ux34SubmitBlank(parentID, draftKey, text string) bool {
 			if fastVal != nil {
 				v := *fastVal
 				a.cmp.fast[tw.ID] = &v
+				a.cmp.ultra[tw.ID] = ultra
 			}
 			if toolsSel != nil {
 				a.cmp.tools[tw.ID] = toolsSel

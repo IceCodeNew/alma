@@ -1013,6 +1013,10 @@
         "description": "拡張思考をサポートするモデルの推論強度を調整します。",
         "fast": "Fast",
         "fastDesc": "約 1.5 倍速く、利用枠の消費も速くなります。サブエージェントにも適用。",
+        "speed": "速度",
+        "standard": "標準",
+        "ultrafast": "Ultrafast",
+        "ultrafastDesc": "最速。急ぎの作業向けです。",
         "effortDesc": {
             "off": "拡張思考を無効にする",
             "low": "最小限の推論で高速応答",

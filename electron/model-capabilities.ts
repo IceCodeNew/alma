@@ -54,6 +54,8 @@ export interface ModelCapabilities {
     acpEffortLevels?: string[];
     /** ACP: the agent offers a Fast switch for the model (codex-acp "fast-mode"); the chat's Fast goes to it */
     acpFastMode?: boolean;
+    /** ACP: it offers Ultrafast above Fast; false: a session had none, whatever Codex's catalog says */
+    acpUltrafast?: boolean;
     /** Service tiers offered beyond the default; 'priority' = Fast mode */
     serviceTiers?: string[];
     /** The tier used when a chat makes no choice (e.g. the plugin's own Fast setting). */

@@ -73,6 +73,7 @@ type cmpState struct {
 
 	effort      map[string]string // explicit choices; "" key = home
 	fast        map[string]*bool
+	ultra       map[string]bool // Fast raised to Ultrafast; counts beside a choice in fast
 	tools       map[string]*cmpSel
 	skills      map[string]*cmpSel
 	mcp         map[string][]string
@@ -80,6 +81,7 @@ type cmpState struct {
 
 	lastEffort string
 	lastFast   *bool
+	lastUltra  bool
 	prefsRead  bool
 
 	mcpServers   []api.MCServer
@@ -212,6 +214,7 @@ func (a *App) cmpInit() {
 	s.atts = map[string][]*cmpAtt{}
 	s.effort = map[string]string{}
 	s.fast = map[string]*bool{}
+	s.ultra = map[string]bool{}
 	s.tools = map[string]*cmpSel{}
 	s.skills = map[string]*cmpSel{}
 	s.mcp = map[string][]string{}
@@ -239,6 +242,7 @@ func cmpPrefsPath() string {
 type cmpPrefs struct {
 	LastReasoningEffort string `json:"lastReasoningEffort,omitempty"`
 	LastFastMode        *bool  `json:"lastFastMode,omitempty"`
+	LastUltrafast       bool   `json:"lastUltrafast,omitempty"`
 }
 
 func (a *App) cmpReadPrefs() {
@@ -264,6 +268,7 @@ func (a *App) cmpReadPrefs() {
 		}
 	}
 	s.lastFast = pr.LastFastMode
+	s.lastUltra = pr.LastUltrafast
 }
 
 // cmpReadPrefs ends here for this computer; a remote chat then starts at
@@ -286,7 +291,7 @@ func (a *App) cmpWritePrefs() {
 		}
 		eff = r.cmp.lastEffort
 	}
-	pr := cmpPrefs{LastReasoningEffort: eff, LastFastMode: a.cmp.lastFast}
+	pr := cmpPrefs{LastReasoningEffort: eff, LastFastMode: a.cmp.lastFast, LastUltrafast: a.cmp.lastUltra}
 	w := &cmpPrefsW
 	w.Lock()
 	w.seq++
@@ -780,24 +785,7 @@ func (a *App) cmpFast(key string, m *api.CmpModel) bool {
 	return m != nil && m.Capabilities.DefaultServiceTier == "priority"
 }
 
-func (a *App) cmpSetFast(key string, v bool) {
-	a.cmp.fast[key] = &v
-	a.cmp.lastFast = &v
-	if key != "" {
-		if ts := a.states[key]; ts != nil && ts.data != nil {
-			next := *ts.data
-			b := v
-			next.FastMode = &b
-			ts.data = &next
-		}
-		if t := a.threadByID(key); t != nil {
-			b := v
-			t.FastMode = &b
-		}
-	}
-	a.cmpWritePrefs()
-	a.cmpPatchThread(key, map[string]any{"fastMode": v})
-}
+func (a *App) cmpSetFast(key string, v bool) { a.cmpSetSpeed(key, v, false) }
 
 // ---- incognito ----
 
@@ -1252,7 +1240,8 @@ func (a *App) cmpCreateAndSend(text string, atts []*cmpAtt) {
 	if v := a.cmpFastSet(""); v != nil {
 		patch["fastMode"] = *v
 	}
-	home := cmpHome{tools: a.cmpTools(""), skills: a.cmpSkills(""), mcp: a.cmp.mcp[""], effort: a.cmp.effort[""], fast: a.cmp.fast[""], cv: a.cmp.compactView[""]}
+	ultra := a.cmpUltra("", m)
+	home := cmpHome{tools: a.cmpTools(""), skills: a.cmpSkills(""), mcp: a.cmp.mcp[""], effort: a.cmp.effort[""], fast: a.cmp.fast[""], ultra: a.cmp.ultra[""], cv: a.cmp.compactView[""]}
 	if !a.qwQuickChat() { // QuickChat leaves the default alone
 		a.rememberNewChatModel(model)
 	}
@@ -1261,6 +1250,9 @@ func (a *App) cmpCreateAndSend(text string, atts []*cmpAtt) {
 		body["model"] = model
 	}
 	a.cmpWsCreateFields(body, patch)
+	if ultra {
+		cmpUltraPatch(patch)
+	}
 	a.cmp.submitting = true
 	// A goal/loop set before this chat existed is consumed here and
 	// attached before the first message, so the first turn is governed
@@ -1334,6 +1326,7 @@ func (a *App) cmpCreateAndSend(text string, atts []*cmpAtt) {
 			}
 			if home.fast != nil {
 				a.cmp.fast[t.ID] = home.fast
+				a.cmp.ultra[t.ID] = home.ultra
 			}
 			if home.cv != nil {
 				a.cmp.compactView[t.ID] = home.cv
@@ -1355,6 +1348,7 @@ type cmpHome struct {
 	mcp           []string
 	effort        string
 	fast          *bool
+	ultra         bool
 	cv            *bool
 }
 

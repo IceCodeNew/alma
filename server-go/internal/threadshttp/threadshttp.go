@@ -895,6 +895,9 @@ func updateRowArt(tx dbtx, id string, updates *jsonx.Object, skipUpdatedAt bool,
 	if err != nil {
 		return nil, err
 	}
+	if existing != nil {
+		plainFast(existing, updates)
+	}
 	if m, has := updates.Get("metadata"); has && existing != nil {
 		ok, err := rawMetadataOK(tx, id)
 		if err != nil || !ok {

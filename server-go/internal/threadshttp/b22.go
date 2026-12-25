@@ -1383,6 +1383,9 @@ func (s *Service) branch(w http.ResponseWriter, r *http.Request, body []byte, ov
 			if own, ok := jsonx.AsObject(srcMeta.Val("contextWindows")); ok && own != nil {
 				meta.Set("contextWindows", own.Clone())
 			}
+			if srcMeta.Val(UltrafastKey) == true {
+				meta.Set(UltrafastKey, true)
+			}
 		}
 		if firstUser == 0 {
 			meta.Set("chronology", chron)

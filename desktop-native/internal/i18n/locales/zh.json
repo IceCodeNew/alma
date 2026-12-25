@@ -1021,6 +1021,10 @@
         "description": "调整支持扩展思考的模型的推理强度。",
         "fast": "Fast",
         "fastDesc": "约快 1.5 倍，额度消耗也更快。子 Agent 跟随。",
+        "speed": "速度",
+        "standard": "标准",
+        "ultrafast": "Ultrafast",
+        "ultrafastDesc": "最快的一档，适合等不得的活。",
         "effortDesc": {
             "off": "禁用扩展思考",
             "low": "快速响应，最少推理",

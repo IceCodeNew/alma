@@ -1553,7 +1553,7 @@ fun ChatView(
         }
 
         if (showModelPicker) {
-            ModelPickerView(model.thread?.id, model.thread?.model, model.thread?.reasoningEffort, model.thread?.fastMode) { showModelPicker = false }
+            ModelPickerView(model.thread?.id, model.thread?.model, model.thread?.reasoningEffort, model.thread?.speed) { showModelPicker = false }
         }
         RenameThreadSheet(app, rename) { rename = it }
         if (handOff && leadRef != null && leadBackend != null) {
