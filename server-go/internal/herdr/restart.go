@@ -25,10 +25,10 @@ var restartFlags = map[string]flagTable{
 		dropValue: []string{"--session-id"},
 	},
 	"codex": {
-		value:     []string{"-m", "--model", "-c", "--config", "-p", "--profile", "-s", "--sandbox", "-a", "--ask-for-approval", "-C", "--cd", "--local-provider"},
-		variadic:  []string{"--add-dir", "-i", "--image", "--enable", "--disable"},
-		boolean:   []string{"--yolo", "--dangerously-bypass-approvals-and-sandbox", "--full-auto", "--search", "--oss", "--no-alt-screen"},
-		dropBool:  []string{"--last", "--all"},
+		value:     []string{"-m", "--model", "-c", "--config", "-p", "--profile", "-s", "--sandbox", "-a", "--ask-for-approval", "-C", "--cd", "--local-provider", "--add-dir", "--enable", "--disable", "--env", "--remote", "--remote-auth-token-env"},
+		variadic:  []string{"-i", "--image"},
+		boolean:   []string{"--yolo", "--dangerously-bypass-approvals-and-sandbox", "--full-auto", "--search", "--oss", "--no-alt-screen", "--no-daemon", "--approve-for-me", "--dangerously-bypass-hook-trust", "--strict-config", "--cloud"},
+		dropBool:  []string{"--last", "--all", "--include-non-interactive", "--worktree"}, // resume refuses --worktree
 		dropValue: []string{},
 		dropSub:   []string{"resume", "fork"},
 	},
@@ -134,6 +134,13 @@ func keptFlags(agent string, argv []string) []string {
 	}
 	out := []string{}
 	isFlag := func(w string) bool { return strings.HasPrefix(w, "-") && w != "-" }
+	// A word that can be a flag's value though the flag isn't known to take
+	// one (or how many): never the subcommand that opens a session. `codex
+	// --no-daemon resume <id>` kept "resume" as --no-daemon's value, and the
+	// next start ran `codex --no-daemon resume resume <id>` (X: @Xiao_mig).
+	value := func(i int) bool {
+		return i < len(words) && !isFlag(words[i]) && !slices.Contains(t.dropSub, words[i])
+	}
 	for i := 0; i < len(words); i++ {
 		w := words[i]
 		if w == "--" {
@@ -171,11 +178,11 @@ func keptFlags(agent string, argv []string) []string {
 			continue
 		}
 		if slices.Contains(t.variadic, name) {
-			for i+1 < len(words) && !isFlag(words[i+1]) {
+			for value(i + 1) {
 				i++
 				out = append(out, words[i])
 			}
-		} else if slices.Contains(t.value, name) || (i+1 < len(words) && !isFlag(words[i+1])) {
+		} else if slices.Contains(t.value, name) || value(i+1) {
 			if i+1 < len(words) {
 				i++
 				out = append(out, words[i])
@@ -185,8 +192,14 @@ func keptFlags(agent string, argv []string) []string {
 	return out
 }
 
+// resumeArgs is the arguments that open session again. The flags may have
+// been kept by an earlier Alma, with a "resume" in them (keptFlags), in the
+// record of an agent put to sleep or archived: they are read once more.
 func resumeArgs(agent string, flags []string, session string) []string {
 	out := append([]string{}, flags...)
+	if agent == "codex" {
+		out = keptFlags(agent, append([]string{agent}, flags...))
+	}
 	switch agent {
 	case "codex":
 		return append(out, "resume", session)
