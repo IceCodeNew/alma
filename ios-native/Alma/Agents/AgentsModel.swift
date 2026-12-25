@@ -110,6 +110,9 @@ final class AgentsModel {
     /// User- or agent-defined tab groups kept by the host (/api/herdr/groups);
     /// nil when the host is an older Alma without groups.
     private(set) var groups: [String: ThreadGroup]?
+    /// Chats put off until later kept by the host (/api/herdr/later);
+    /// nil when the host is an older Alma without synced Later.
+    private(set) var later: [String: Date]?
     /// The agents a new tab can start on the computer (its
     /// /api/herdr/agents); nil when it can't tell, or is an older Alma,
     /// and the menus list every kind.
@@ -173,6 +176,7 @@ final class AgentsModel {
     @ObservationIgnored private var agentsSeq = 0
     @ObservationIgnored private var pinsSeq = 0
     @ObservationIgnored private var groupsSeq = 0
+    @ObservationIgnored private var laterSeq = 0
     @ObservationIgnored private var archiveSeq = 0
 
     func chatModel(for paneID: String) -> AgentChatModel {
@@ -431,6 +435,7 @@ final class AgentsModel {
         await loadMutes()
         await loadPins()
         await loadGroups()
+        await loadLater()
         await loadAgents()
         var delay: Double = 1
         // A socket that just closed redials once straight away before the
@@ -539,6 +544,8 @@ final class AgentsModel {
             takePins(j)
         case "groups":
             takeGroups(j)
+        case "later":
+            takeLater(j)
         case "migrate":
             let m = HerdrMigration(j)
             if m != migration { migration = m }
@@ -1952,15 +1959,20 @@ final class AgentsModel {
             }
         }
         let movedGroup: ThreadGroup? = (!m.toTab.isEmpty && m.fromTab != m.toTab) ? groups?[m.fromTab] : nil
+        let movedLater: Date? = (!m.toTab.isEmpty && m.fromTab != m.toTab) ? later?[m.fromTab] : nil
         let muteTab = !m.toTab.isEmpty && mutedTabs?.contains(m.fromTab) == true && mutedTabs?.contains(m.toTab) != true
         let muteSpace = !m.toWorkspace.isEmpty && muted?.contains(m.fromWorkspace) == true && muted?.contains(m.toWorkspace) != true
-        guard repin || repinWs || movedGroup != nil || muteTab || muteSpace else { return }
+        guard repin || repinWs || movedGroup != nil || movedLater != nil || muteTab || muteSpace else { return }
         Task {
             if repin { try? await setPins(pins) }
             if repinWs { try? await setWorkspacePins(wsPins) }
             if let movedGroup {
                 try? await setTabGroup(m.toTab, movedGroup)
                 try? await setTabGroup(m.fromTab, nil)
+            }
+            if let movedLater {
+                try? await setLater(m.toTab, until: movedLater)
+                try? await setLater(m.fromTab, until: nil)
             }
             if muteTab, let r = try? await backend.put("/api/herdr/mutes", json: ["tab": .string(m.toTab), "muted": .bool(true)]), r.isOK { takeMutes(r.json) }
             if muteSpace, let r = try? await backend.put("/api/herdr/mutes", json: ["workspace": .string(m.toWorkspace), "muted": .bool(true)]), r.isOK { takeMutes(r.json) }
@@ -2066,6 +2078,75 @@ final class AgentsModel {
         } catch {
             groups = prev
             await loadGroups()
+            throw error
+        }
+    }
+
+    private func loadLater() async {
+        laterSeq += 1
+        let seq = laterSeq
+        guard let r = try? await backend.get("/api/herdr/later"), r.isOK else { return }
+        guard seq == laterSeq else { return }
+        takeLater(r.json)
+    }
+
+    @discardableResult
+    private func takeLater(_ json: JSONValue?) -> Bool {
+        guard let raw = json?["tabs"]?.object else { return false }
+        var next: [String: Date] = [:]
+        for (tabID, val) in raw {
+            let tid = tabID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tid.isEmpty, let ms = val.double, ms.isFinite, ms > 0 else { continue }
+            next[tid] = Date(timeIntervalSince1970: ms / 1000)
+        }
+        later = next
+        return true
+    }
+
+    /// Sets a tab's Later expiry on the computer, or cancels it when `until == nil`.
+    /// Optimistically updates local state and rolls back on failure.
+    func setLater(_ tabID: String, until: Date?) async throws {
+        let prev = later
+        var next = later ?? [:]
+        let body: JSONValue
+        if let until {
+            let ms = (until.timeIntervalSince1970 * 1000).rounded()
+            next[tabID] = Date(timeIntervalSince1970: ms / 1000)
+            body = ["tab": .string(tabID), "until": .number(ms)]
+        } else {
+            next.removeValue(forKey: tabID)
+            body = ["tab": .string(tabID), "until": .null]
+        }
+        laterSeq += 1
+        later = next
+        try await putLater(body, rollback: prev)
+    }
+
+    /// Replaces the entire Later map (used once when migrating legacy local entries).
+    func setAllLater(_ map: [String: Date]) async throws {
+        let prev = later
+        var obj: [String: JSONValue] = [:]
+        var next: [String: Date] = [:]
+        for (tabID, date) in map {
+            let tid = tabID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tid.isEmpty else { continue }
+            let ms = (date.timeIntervalSince1970 * 1000).rounded()
+            guard ms.isFinite, ms > 0 else { continue }
+            obj[tid] = .number(ms)
+            next[tid] = Date(timeIntervalSince1970: ms / 1000)
+        }
+        laterSeq += 1
+        later = next
+        try await putLater(["tabs": .object(obj)], rollback: prev)
+    }
+
+    private func putLater(_ body: JSONValue, rollback prev: [String: Date]?) async throws {
+        do {
+            let r = try await backend.put("/api/herdr/later", json: body)
+            guard r.isOK, takeLater(r.json) else { throw AgentError(message: String(localized: "The computer answered with HTTP \(r.status).")) }
+        } catch {
+            later = prev
+            await loadLater()
             throw error
         }
     }

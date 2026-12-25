@@ -43,6 +43,7 @@ func (a *App) hdsPrefs() {
 	s.workingFolded = flag("alma.herdr.workingFolded")
 	s.settledFolded = flag("alma.herdr.settledFolded")
 	s.snoozedFolded = flag("alma.herdr.snoozedFolded")
+	s.laterFolded = flag("alma.herdr.laterFolded")
 	s.byWorkspace = flag("alma.herdr.groupByWorkspace")
 	artPrefGet(hdsWsStylePref, &s.wsStyle)
 	if !hdsWsStyleOK(s.wsStyle) {

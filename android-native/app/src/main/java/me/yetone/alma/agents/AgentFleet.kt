@@ -208,6 +208,22 @@ class AgentFleet(
             return keeping.flatMap { m -> m.model.pinned.orEmpty().map { HerdrScope.scoped(it, m.scope) } }
         }
 
+    /** null when no computer listed keeps synced Later (older Alma everywhere). */
+    val later: Map<String, java.time.Instant>?
+        get() {
+            val keeping = members.filter { it.model.later != null }
+            if (keeping.isEmpty()) return null
+            return buildMap {
+                for (m in keeping) {
+                    for ((tabId, until) in m.model.later.orEmpty()) {
+                        put(HerdrScope.scoped(tabId, m.scope), until)
+                    }
+                }
+            }
+        }
+
+    fun keepsLater(tabID: String): Boolean = member(tabID)?.model?.later != null
+
     val swarmUnder: Map<String, String>
         get() = buildMap {
             for (m in members) for ((k, v) in AgentSwarmTeam.under(snapshotOf(m), m.model.swarms)) put(HerdrScope.scoped(k, m.scope), HerdrScope.scoped(v, m.scope))
@@ -379,6 +395,10 @@ class AgentFleet(
     fun setPinned(tab: HerdrTab, on: Boolean) { member(tab.id)?.model?.setPinned(tab.local, on) }
 
     fun setWorkspacePinned(ws: HerdrWorkspace, on: Boolean) { member(ws.id)?.model?.setWorkspacePinned(ws.local, on) }
+
+    fun setLater(tab: HerdrTab, until: java.time.Instant?) {
+        member(tab.id)?.model?.setLater(HerdrScope.local(tab.id), until)
+    }
 
     /** Whether the computer of this id is answering with its own snapshot:
      *  what the phone keeps about its tabs can be tidied. */

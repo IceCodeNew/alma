@@ -79,6 +79,7 @@ func (a *App) hdsArchivePane(sel hdsSel, paneID string) {
 		a.update(func() {
 			if sel.Host != nil {
 				a.hdsUnpinArchived(sel.Host.ID, snap, paneID)
+				a.hdsUnlaterArchived(sel.Host.ID, snap, paneID)
 			}
 			if shown == paneID && a.hds.shownPane == paneID {
 				a.navigate("/agents")

@@ -136,9 +136,27 @@ func (s *Service) archiveChat(w http.ResponseWriter, r *http.Request, body []byt
 		return nil
 	}
 	tab := routeField(s.Runtime.PaneSession(pane), "tab_id")
+	hasOtherInTab := false
+	if tid := jsonx.ToString(tab); tid != "" {
+		if snap := s.Runtime.Hub.CurrentSnapshot(); snap != nil {
+			if panes, ok := snap.Val("panes").([]any); ok {
+				for _, x := range panes {
+					if o, ok := jsonx.AsObject(x); ok && jsonx.ToString(o.Val("tab_id")) == tid && jsonx.ToString(o.Val("pane_id")) != pane {
+						hasOtherInTab = true
+						break
+					}
+				}
+			}
+		}
+	}
 	chat, err := s.Runtime.ArchivePane(pane)
 	if err != nil {
 		return runtimeFailed(w, r, err)
+	}
+	if s.LaterChanged != nil && !hasOtherInTab {
+		if tid := jsonx.ToString(tab); tid != "" {
+			s.unlater(tid)
+		}
 	}
 	if s.Crew != nil {
 		if crew := s.Crew(pane); len(crew) > 0 {
@@ -167,13 +185,16 @@ func (s *Service) deleteChat(w http.ResponseWriter, r *http.Request, body []byte
 		return nil
 	}
 	var unpin func(string)
-	if s.PinsChanged != nil || s.GroupsChanged != nil {
+	if s.PinsChanged != nil || s.GroupsChanged != nil || s.LaterChanged != nil {
 		unpin = func(tab string) {
 			if s.PinsChanged != nil {
 				s.unpin(tab)
 			}
 			if s.GroupsChanged != nil {
 				s.ungroupTab(tab)
+			}
+			if s.LaterChanged != nil {
+				s.unlater(tab)
 			}
 		}
 	}

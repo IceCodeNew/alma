@@ -316,7 +316,10 @@ type State struct {
 	PinnedWorkspaces []string
 	// Groups maps tab ID → ThreadGroup on this host; nil when the host is
 	// an older Alma that doesn't keep groups (the app falls back to local prefs).
-	Groups   map[string]ThreadGroup
+	Groups map[string]ThreadGroup
+	// Later maps tab ID → unix ms expiry on this host; nil when the host is
+	// an older Alma that doesn't keep Later (the app falls back to local prefs).
+	Later    map[string]int64
 	Restarts map[string]Restart
 	// Archived is how many chats the host's Alma archived (archive.go);
 	// CanArchive is false against an older one, which can't.
@@ -514,6 +517,7 @@ func (s *Store) run(ctx context.Context) {
 	go s.loadMutes(ctx)
 	go s.loadPins(ctx)
 	go s.loadGroups(ctx)
+	go s.loadLater(ctx)
 	go s.loadAgents(ctx)
 	delay := time.Second
 	// A socket that just closed redials once straight away before the page
@@ -661,6 +665,8 @@ func (s *Store) apply(j map[string]any) {
 		s.takePins(j)
 	case "groups":
 		s.takeGroups(j)
+	case "later":
+		s.takeLater(j)
 	case "archived":
 		n, _ := jnum(j, "count")
 		s.update(func(st *State) { st.CanArchive, st.Archived = true, n })

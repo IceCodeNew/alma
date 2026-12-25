@@ -6883,6 +6883,7 @@
             "wsLess": "收起",
             "wsAll": "全部工作区",
             "pinned": "已置顶",
+            "later": "稍后",
             "queuePill": "{{blocked}} 个等你处理，{{done}} 个已完成",
             "mutedMark": "已静音",
             "asleep": "已休眠"
@@ -7542,6 +7543,12 @@
             "resumeFailed": "无法继续：{{error}}",
             "cancelFailed": "无法取消暂缓：{{error}}",
             "snoozeFailed": "无法暂缓：{{error}}"
+        },
+        "later": {
+            "menu": "稍后",
+            "backToList": "移回列表",
+            "moved": "已移到稍后 · {{when}}",
+            "changeFailed": "无法更新稍后状态：{{error}}"
         },
         "widget": {
             "thisComputer": "这台电脑",

@@ -52,6 +52,7 @@ import { HerdrLiveActivity, type HerdrActivityPush } from './live-activity';
 import { HerdrMutes, type HerdrMuteList } from './mutes';
 import { HerdrPins } from './pins';
 import { cleanThreadGroup, HerdrGroups } from './groups';
+import { HerdrLater } from './later';
 import { deleteSessionRecord, hasSessionRecord } from './delete-chat';
 import { HerdrArchive, resumableAgentOf, type ArchivedChat, type ArchivePane, type ArchiveSettings } from './archive';
 import { HerdrPRs } from './prs';
@@ -619,6 +620,7 @@ export class HerdrService {
     private readonly gitRepos: GitRepoCache;
     readonly pins: HerdrPins;
     readonly groups: HerdrGroups;
+    readonly later: HerdrLater;
     /** Chats the user archived, kept to open again (archive.ts). */
     readonly archive: HerdrArchive;
     /** When each pane's chat was last used in this run: a turn, a look, a keystroke. */
@@ -859,6 +861,9 @@ export class HerdrService {
         });
         this.pins = new HerdrPins(path.join(options.dataDir, 'pinned-tabs.json'));
         this.groups = new HerdrGroups(path.join(options.dataDir, 'thread-groups.json'));
+        this.later = new HerdrLater(path.join(options.dataDir, 'later-tabs.json'), () => Date.now(), tabs => {
+            this.hub.notify({ type: 'later', tabs });
+        });
         this.archive = new HerdrArchive(path.join(options.dataDir, 'archived-tabs.json'));
         // Chats the old idle sweep archived come back, asleep (restoreAutoArchived).
         if (!session) setInterval(() => void this.restoreAutoArchived(), 60_000).unref();
@@ -3824,6 +3829,10 @@ export class HerdrService {
             const list = this.groups.set(p.tab_id, null);
             this.hub.notify({ type: 'groups', groups: list });
         }
+        if (!others.length && p.tab_id in this.later.list()) {
+            const tabs = this.later.set(p.tab_id, null);
+            this.hub.notify({ type: 'later', tabs });
+        }
         if (agent && session) {
             for (const c of this.archive.list()) if (c.agent === agent && c.session === session) this.archive.remove(c.id);
             this.archive.hide(agent, session);
@@ -5207,6 +5216,17 @@ export function herdrGroupsForGo(groups: unknown): boolean {
     return true;
 }
 
+/**
+ * go-bridge: the later tabs map the Go server wrote, sent on to every client
+ * on /ws/herdr.
+ */
+export function herdrLaterForGo(tabs: unknown): boolean {
+    if (!service) return false;
+    service.later.replace(tabs);
+    service.hub.notify({ type: 'later', tabs: service.later.list() });
+    return true;
+}
+
 /** open-url's page in this computer's Chrome (B100): null when the Chrome
  *  Relay is not connected. chrome-live keeps the tab for a viewer of
  *  /ws/chrome; herdr on Go asks here too (go-bridge(herdr-chrome-open)). */
@@ -5918,6 +5938,35 @@ export function registerHerdrRoutes(app: Application, options: HerdrOptions): vo
         const next = svc.groups.setMany(targetTabs, g);
         svc.hub.notify({ type: 'groups', groups: next });
         return res.json({ groups: next });
+    });
+
+    // Chats put off until later on this computer, shared across desktop, iOS,
+    // and Android; each change (and expiry) goes out on /ws/herdr.
+    app.get('/api/herdr/later', (_req: Request, res: Response) => {
+        res.json({ tabs: svc.later.list() });
+    });
+
+    app.put('/api/herdr/later', (req: Request, res: Response) => {
+        const b = (req.body ?? {}) as Record<string, unknown>;
+        if ('tabs' in b) {
+            if (!b.tabs || typeof b.tabs !== 'object' || Array.isArray(b.tabs)) {
+                return res.status(400).json({ error: { code: 'bad_request', message: 'tabs must be an object' } });
+            }
+            const tabs = svc.later.setAll(b.tabs);
+            svc.hub.notify({ type: 'later', tabs });
+            return res.json({ tabs });
+        }
+        const tab = typeof b.tab === 'string' ? b.tab.trim() : '';
+        if (!tab) {
+            return res.status(400).json({ error: { code: 'bad_request', message: 'tab or tabs is required' } });
+        }
+        const until = b.until;
+        if (until !== undefined && until !== null && until !== false && (typeof until !== 'number' || !Number.isFinite(until))) {
+            return res.status(400).json({ error: { code: 'bad_request', message: 'until must be a unix ms number or null' } });
+        }
+        const tabs = svc.later.set(tab, until as number | null | false | undefined);
+        svc.hub.notify({ type: 'later', tabs });
+        res.json({ tabs });
     });
 
     // The phone's Live Activity: its push token, while the activity lasts.
@@ -7051,6 +7100,7 @@ function serveEvents(svc: HerdrService, ws: WebSocket, phone: boolean, deltas: b
     initial.forEach(send);
     send({ type: 'pins', tabs: svc.pins.list(), workspaces: svc.pins.listWorkspaces() });
     send({ type: 'groups', groups: svc.groups.list() });
+    send({ type: 'later', tabs: svc.later.list() });
     send({ type: 'archived', count: svc.archivedCount() });
     send(svc.migrateMessage());
     svc.hub.kick();

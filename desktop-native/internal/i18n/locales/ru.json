@@ -6939,6 +6939,7 @@
             "wsLess": "Свернуть",
             "wsAll": "Все воркспейсы",
             "pinned": "Закреплено",
+            "later": "Позже",
             "queuePill": "ждут вас: {{blocked}}, завершено: {{done}}",
             "mutedMark": "Без звука",
             "asleep": "Спит",
@@ -7632,6 +7633,12 @@
             "resumeFailed": "Не удалось продолжить: {{error}}",
             "cancelFailed": "Не удалось отменить: {{error}}",
             "snoozeFailed": "Не удалось отложить: {{error}}"
+        },
+        "later": {
+            "menu": "Позже",
+            "backToList": "Вернуть в список",
+            "moved": "Перенесено на позже · {{when}}",
+            "changeFailed": "Не удалось обновить «Позже»: {{error}}"
         },
         "widget": {
             "thisComputer": "этом компьютере",

@@ -146,6 +146,10 @@ func hdsMergeOrder(list []herdr.Conversation) []hdsUnit {
 }
 
 func hdsMergeOrderWithLeads(list []herdr.Conversation, activeLeads map[string]bool) []hdsUnit {
+	return hdsMergeOrderWithLater(list, activeLeads, nil)
+}
+
+func hdsMergeOrderWithLater(list []herdr.Conversation, activeLeads map[string]bool, later map[string]int64) []hdsUnit {
 	var agents []herdr.Conversation
 	for _, cv := range list {
 		if cv.Pane.Agent != "" || cv.Pane.SessionAgent != "" {
@@ -156,6 +160,9 @@ func hdsMergeOrderWithLeads(list []herdr.Conversation, activeLeads map[string]bo
 	units := hdsUnits(agents)
 	rank := func(u hdsUnit) int {
 		if _, sr := hdsUnitSnooze(u, nowMs); sr != nil {
+			return 4
+		}
+		if later[u.Lead.Tab.ID] > nowMs {
 			return 4
 		}
 		r := 3
@@ -244,7 +251,7 @@ func (a *App) hdsMergeUnits() (hdsSel, []hdsUnit, bool) {
 		return hdsSel{}, nil, false
 	}
 	act := sel.Activity.State()
-	units := hdsMergeOrderWithLeads(a.hdsConversations(sel, &act, ""), a.hdsActiveHerdrLeads(sel.Host.ID))
+	units := hdsMergeOrderWithLater(a.hdsConversations(sel, &act, ""), a.hdsActiveHerdrLeads(sel.Host.ID), a.hdsLaterTabs(sel.Host.ID))
 	return sel, units, len(units) > 0
 }
 

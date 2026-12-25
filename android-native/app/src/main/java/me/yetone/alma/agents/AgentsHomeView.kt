@@ -282,14 +282,12 @@ fun AgentsHomeView(
     var handOff by remember { mutableStateOf<Pair<AgentFleet.Member, String>?>(null) }
     var archiveError by remember { mutableStateOf<String?>(null) }
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
-    val laterUntil = remember(laterRaw) { laterParse(laterRaw) }
-    fun setLaterUntil(map: Map<String, java.time.Instant>) {
+    val localLaterUntil = remember(laterRaw) { laterParse(laterRaw) }
+    fun setLocalLaterUntil(map: Map<String, java.time.Instant>) {
         laterRaw = laterFormat(map)
         me.yetone.alma.support.PairingScoped.set(LATER_KEY, app.pairing?.id, laterRaw.ifEmpty { null })
     }
-    /** The chats put off until later, and until when; the ones whose time
-     *  has come are back in the list. */
-    val later = laterUntil.filter { it.value > clock }
+    var laterMoved by remember(app.pairing?.id) { mutableStateOf(false) }
 
     fun select(id: String) {
         selected = id
@@ -333,6 +331,39 @@ fun AgentsHomeView(
         }
     } else {
         frozen.snapshot
+    }
+    val laterUntil = run {
+        val synced = agents?.later
+        when {
+            agents == null || synced == null -> localLaterUntil
+            localLaterUntil.isEmpty() -> synced
+            else -> buildMap(synced.size + localLaterUntil.size) {
+                for ((k, v) in localLaterUntil) if (!agents.keepsLater(k)) put(k, v)
+                putAll(synced)
+            }
+        }
+    }
+    /** The chats put off until later, and until when; the ones whose time
+     *  has come are back in the list. */
+    val later = laterUntil.filter { it.value > clock }
+    // One-time migration of legacy local Later entries up to a host that syncs them.
+    val hostLater = agents?.here?.model?.later
+    LaunchedEffect(isActive, hostLater) {
+        if (!isActive || hostLater == null || laterRaw.isEmpty() || laterMoved) return@LaunchedEffect
+        val here = agents?.here?.model ?: return@LaunchedEffect
+        if (hostLater.isNotEmpty()) {
+            setLocalLaterUntil(emptyMap())
+            return@LaunchedEffect
+        }
+        val now = java.time.Instant.now()
+        val old = localLaterUntil.filter { it.value > now }
+        if (old.isEmpty()) {
+            setLocalLaterUntil(emptyMap())
+            return@LaunchedEffect
+        }
+        laterMoved = true
+        here.setAllLater(old)
+        setLocalLaterUntil(emptyMap())
     }
     // Whether the computer shown has boards, for the Boards row and the
     // menu's: the computer listed, or among several the one on screen.
@@ -398,14 +429,13 @@ fun AgentsHomeView(
         seedTick++
     }
 
-    // A chat closed on the computer, or whose time has come, leaves Later.
-    LaunchedEffect(isActive, snapshot) {
-        if (!isActive || agents == null || laterRaw.isEmpty()) return@LaunchedEffect
+    // Local fallback only (older Mac without /api/herdr/later):
+    // prune expired entries; never drop synced tabs on Core restart.
+    LaunchedEffect(isActive, snapshot, agents?.later == null) {
+        if (!isActive || agents == null || agents.later != null || laterRaw.isEmpty()) return@LaunchedEffect
         val now = java.time.Instant.now()
-        // A chat goes only by its own computer's word: one not answering,
-        // or not listed, keeps its chats put off.
-        val kept = laterUntil.filter { it.value > now && (snapshot.tab(it.key) != null || !agents.isLive(it.key)) }
-        if (kept != laterUntil) setLaterUntil(kept)
+        val kept = localLaterUntil.filter { it.value > now && (snapshot.tab(it.key) != null || !agents.isLive(it.key)) }
+        if (kept != localLaterUntil) setLocalLaterUntil(kept)
     }
     LaunchedEffect(isActive) {
         if (!isActive) return@LaunchedEffect
@@ -413,6 +443,14 @@ fun AgentsHomeView(
             kotlinx.coroutines.delay(30_000)
             clock = java.time.Instant.now()
         }
+    }
+    // Wake the list promptly at the soonest Later expiry.
+    val nextLaterExpiry = later.values.minOrNull()
+    LaunchedEffect(isActive, nextLaterExpiry) {
+        if (!isActive || nextLaterExpiry == null) return@LaunchedEffect
+        val delayMs = java.time.Duration.between(java.time.Instant.now(), nextLaterExpiry).toMillis()
+        if (delayMs > 0) kotlinx.coroutines.delay(delayMs + 50L)
+        clock = java.time.Instant.now()
     }
     LaunchedEffect(toast?.id) {
         if (toast == null) return@LaunchedEffect
@@ -423,17 +461,27 @@ fun AgentsHomeView(
     /** Puts a chat off until `date`, or back in the list for null. */
     fun setLater(tab: HerdrTab, date: java.time.Instant?) {
         Haptics.selection()
-        val before = laterUntil[tab.id]
-        clock = java.time.Instant.now()
-        fun put(d: java.time.Instant?) {
+        val now = java.time.Instant.now()
+        val before = laterUntil[tab.id]?.takeIf { it > now }
+        clock = now
+        val model = agents
+        if (model != null && model.keepsLater(tab.id)) {
+            model.setLater(tab, date)
+            if (date != null) {
+                val text = L10n.tr("Moved to Later · ${LaterChoice.`when`(date)}")
+                toast = UndoNote(text) { model.setLater(tab, before) }
+            }
+            return
+        }
+        fun putLocal(d: java.time.Instant?) {
             val m = laterParse(laterRaw).toMutableMap()
             if (d == null) m.remove(tab.id) else m[tab.id] = d
-            setLaterUntil(m)
+            setLocalLaterUntil(m)
         }
-        put(date)
+        putLocal(date)
         if (date != null) {
             val text = L10n.tr("Moved to Later · ${LaterChoice.`when`(date)}")
-            toast = UndoNote(text) { put(before) }
+            toast = UndoNote(text) { putLocal(before) }
         }
     }
 
@@ -455,7 +503,10 @@ fun AgentsHomeView(
                 // Its tab is gone for good: its pin goes with it, unless other
                 // panes keep the tab open (desktop's hdsUnpinArchived).
                 val tab = snapshot.tab(pane.tabID)
-                if (tab != null && snapshot.panes(tab).size <= 1 && model.isPinned(tab)) model.setPinned(tab, false)
+                if (tab != null && snapshot.panes(tab).size <= 1) {
+                    if (model.isPinned(tab)) model.setPinned(tab, false)
+                    if (later[tab.id] != null) setLater(tab, null)
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -1258,6 +1309,14 @@ fun AgentsHomeView(
                 close = { closing = tab },
                 mute = muteItem(agents, tab, scope),
                 pin = pinItem(agents, tab),
+                laterItems = if (snoozedByTab[tab.id] != null) {
+                    emptyList()
+                } else {
+                    listOfNotNull(
+                        if (later[tab.id] != null) MenuItem("Back to List", "arrow.uturn.backward") { setLater(tab, null) } else null,
+                        MenuItem("Later", "clock") { snoozing = tab },
+                    )
+                },
                 permissionItem = snapshot.leadPane(tab)?.takeIf { it.canSetPermission }?.let { lead ->
                     permissionSubmenuItem(lead, agents?.isRestarting(lead.id) == true) { mode ->
                         Haptics.impact(Haptics.Impact.Light)
@@ -1778,6 +1837,7 @@ internal fun TabListRow(
     close: () -> Unit,
     mute: MenuItem?,
     pin: MenuItem?,
+    laterItems: List<MenuItem> = emptyList(),
     permissionItem: MenuItem? = null,
     /** Archives the chat; null where it can't be. */
     archive: (() -> Unit)? = null,
@@ -1847,6 +1907,7 @@ internal fun TabListRow(
                     )
                 },
                 pin,
+            ) + laterItems + listOfNotNull(
                 MenuItem("Rename", "pencil", action = rename),
                 mute,
                 permissionItem,
@@ -1998,6 +2059,40 @@ internal fun RowScope.TabRow(
     }
     // Greyed: its state is the last the computer sent.
     val grey by androidx.compose.animation.core.animateFloatAsState(if (offline) 1f else 0f, Motion.snappy(), label = "offline")
+    val hasDraft = panes.any { AgentComposerDrafts.hasDraft(it.id, activePairingId = null) }
+    val markedGoalLoop = goalLoop?.takeIf { it.marksRow() }
+    val landedMark = landed?.takeIf { it.shown(withPR = pr != null) }
+    val hasBadges = muted || hasDraft || lead?.sleeping == true || lead?.effectivePermissionMode != null || markedGoalLoop != null || landedMark != null || pr != null
+    val wideNote = note != null || status == AgentStatus.Blocked
+    // On narrow screens, dense icons + a wide trailing note (e.g. Later time + loop/PR/mute/branch)
+    // move badges to a compact meta line so the title and subtitle keep full readable width.
+    val badgesBelow = hasBadges && wideNote && (markedGoalLoop != null || pr != null || (muted && landedMark != null))
+    @Composable
+    fun badgesStrip() {
+        if (muted) Sym("bell.slash", IosFont.caption2, Theme.Text.secondary, contentDescription = "Muted")
+        if (hasDraft) {
+            Sym("pencil", IosFont.caption2, Theme.Text.tertiary, contentDescription = L10n.tr("Unsent draft"))
+        }
+        AnimatedVisibility(lead?.sleeping == true, enter = fadeIn(Motion.snappy()) + scaleIn(Motion.snappy(), initialScale = 0.9f), exit = fadeOut(Motion.snappy())) {
+            SleepLeaf()
+        }
+        lead?.effectivePermissionMode?.let { PermissionMark(it) }
+        AnimatedVisibility(markedGoalLoop != null, enter = fadeIn(Motion.snappy()), exit = fadeOut(Motion.snappy())) {
+            var last by remember { mutableStateOf(markedGoalLoop) }
+            if (markedGoalLoop != null) last = markedGoalLoop
+            last?.let { GoalLoopRowMark(it, goalLoopSkew) }
+        }
+        AnimatedVisibility(landedMark != null, enter = fadeIn(Motion.snappy()), exit = fadeOut(Motion.snappy())) {
+            var last by remember { mutableStateOf(landedMark) }
+            if (landedMark != null) last = landedMark
+            last?.let { LandedMark(it) }
+        }
+        AnimatedVisibility(pr != null, enter = fadeIn(Motion.snappy()), exit = fadeOut(Motion.snappy())) {
+            var last by remember { mutableStateOf(pr) }
+            if (pr != null) last = pr
+            last?.let { PRBadge(it) }
+        }
+    }
     Row(
         Modifier.weight(1f).graphicsLayer { alpha = 1f - 0.3f * grey }.then(if (offline) Modifier.offlineGrey() else Modifier),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2005,9 +2100,7 @@ internal fun RowScope.TabRow(
         // Lines pitched at SF's height (1.193em), not trimmed to the font's: a trimmed
         // line takes a fallback font's height, so Chinese made rows taller than Latin.
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            // The title and its badges take what the time leaves; the time
-            // sits at the right edge, one column down the list.
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     // A title from the chat is the chat's words, not the app's.
                     androidx.compose.material3.Text(
@@ -2015,34 +2108,13 @@ internal fun RowScope.TabRow(
                         Modifier.weight(1f, fill = false), color = Theme.Text.primary, style = IosFont.body.pitch((17 * 1.193f).sp),
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    if (muted) Sym("bell.slash", IosFont.caption2, Theme.Text.secondary, contentDescription = "Muted")
-                    if (panes.any { AgentComposerDrafts.hasDraft(it.id, activePairingId = null) }) {
-                        Sym("pencil", IosFont.caption2, Theme.Text.tertiary, contentDescription = L10n.tr("Unsent draft"))
-                    }
-                    AnimatedVisibility(lead?.sleeping == true, enter = fadeIn(Motion.snappy()) + scaleIn(Motion.snappy(), initialScale = 0.9f), exit = fadeOut(Motion.snappy())) {
-                        SleepLeaf()
-                    }
-                    lead?.effectivePermissionMode?.let { PermissionMark(it) }
-                    // A goal's ◎, a held one's amber ⏸, a loop's ↻ and its next run.
-                    val marked = goalLoop?.takeIf { it.marksRow() }
-                    AnimatedVisibility(marked != null, enter = fadeIn(Motion.snappy()), exit = fadeOut(Motion.snappy())) {
-                        var last by remember { mutableStateOf(marked) }
-                        if (marked != null) last = marked
-                        last?.let { GoalLoopRowMark(it, goalLoopSkew) }
-                    }
-                    val mark = landed?.takeIf { it.shown(withPR = pr != null) }
-                    AnimatedVisibility(mark != null, enter = fadeIn(Motion.snappy()), exit = fadeOut(Motion.snappy())) {
-                        var last by remember { mutableStateOf(mark) }
-                        if (mark != null) last = mark
-                        last?.let { LandedMark(it) }
-                    }
-                    AnimatedVisibility(pr != null, enter = fadeIn(Motion.snappy()), exit = fadeOut(Motion.snappy())) {
-                        var last by remember { mutableStateOf(pr) }
-                        if (pr != null) last = pr
-                        last?.let { PRBadge(it) }
-                    }
+                    if (!badgesBelow) badgesStrip()
                 }
-                if (time != null) T(time, IosFont.footnote.copy(fontFeatureSettings = "tnum"), Theme.Text.secondary, maxLines = 1)
+                if (wideNote) {
+                    StatusTransition(status, note)
+                } else if (time != null) {
+                    T(time, IosFont.footnote.copy(fontFeatureSettings = "tnum"), Theme.Text.secondary, maxLines = 1)
+                }
             }
             if (snippet != null) {
                 androidx.compose.material3.Text(
@@ -2058,8 +2130,15 @@ internal fun RowScope.TabRow(
                 }
                 T(tabSubtitle(tab, lead, panes.size, title), IosFont.footnote.pitch((13 * 1.193f).sp), Sys.secondaryLabel, maxLines = 1)
             }
+            if (badgesBelow) {
+                Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    badgesStrip()
+                }
+            }
         }
-        StatusTransition(if (lead?.agent != null || note != null) status else null, note)
+        if (!wideNote) {
+            StatusTransition(if (lead?.agent != null) status else null, null)
+        }
     }
 }
 
@@ -2612,7 +2691,7 @@ fun StatusAccessory(status: AgentStatus, note: RowNote? = null) {
             }
             is RowNote.Later -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Sym("clock", IosFont.caption.semibold, Theme.Text.secondary)
-                T(LaterChoice.`when`(note.until), IosFont.subheadline, Theme.Text.secondary, maxLines = 1)
+                T(LaterChoice.`when`(note.until), IosFont.footnote.copy(fontFeatureSettings = "tnum"), Theme.Text.secondary, maxLines = 1)
             }
             RowNote.Exited -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Box(Modifier.size(7.dp).background(Theme.Status.failed, CircleShape))

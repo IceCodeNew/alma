@@ -189,12 +189,7 @@ struct DevHerdrSurface: View {
                 }
             }
             let laterKey = MacScope.active("agents.later")
-            if let tab = env["ALMA_DEV_HERDR_LATER"], let day = Calendar.current.date(byAdding: .day, value: 1, to: .now),
-               let morning = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: day) {
-                UserDefaults.standard.set("\(tab)\t\(Int(morning.timeIntervalSince1970))", forKey: laterKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: laterKey)
-            }
+            UserDefaults.standard.removeObject(forKey: laterKey)
         }
     }
 }
@@ -1121,6 +1116,13 @@ final class FakeHerdrBackend: Backend, @unchecked Sendable {
     /// The Mac's pinned chats and workspaces.
     private var pins: [String] = []
     private var workspacePins: [String] = []
+    /// The Mac's synced Later map (tabId -> unix ms).
+    private var laterTabs: [String: Double] = {
+        guard let tab = ProcessInfo.processInfo.environment["ALMA_DEV_HERDR_LATER"], !tab.isEmpty,
+              let day = Calendar.current.date(byAdding: .day, value: 1, to: .now),
+              let morning = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: day) else { return [:] }
+        return [tab: (morning.timeIntervalSince1970 * 1000).rounded()]
+    }()
     /// The Mac's archived chats, newest first.
     private var archived: [JSONValue] = ProcessInfo.processInfo.environment["ALMA_DEV_HERDR_ARCHIVED"] == "0" ? [] : DevHerdrFixture.archived
     /// The archive's settings: when idle chats sleep (Settings → Advanced).
@@ -1423,6 +1425,29 @@ final class FakeHerdrBackend: Backend, @unchecked Sendable {
             }
             json = ["tabs": .array(tabs), "workspaces": .array(workspaces)]
             if Self.coreRestart, let tab = put?["tab"]?.string, put?["pinned"]?.bool != false { restartCore(away: tab) }
+        } else if path.hasPrefix("/api/herdr/later") {
+            let put = method == "PUT" ? body.flatMap { JSONValue.parse($0) } : nil
+            let nowMs = Date.now.timeIntervalSince1970 * 1000
+            let tabsObj: [String: JSONValue] = lock.withLock {
+                laterTabs = laterTabs.filter { $0.value > nowMs }
+                if let map = put?["tabs"]?.object {
+                    var next: [String: Double] = [:]
+                    for (k, v) in map {
+                        if let ms = v.double, ms.isFinite, ms > nowMs { next[k] = ms.rounded() }
+                    }
+                    laterTabs = next
+                } else if let tab = put?["tab"]?.string, !tab.isEmpty {
+                    if let ms = put?["until"]?.double, ms.isFinite, ms > nowMs {
+                        laterTabs[tab] = ms.rounded()
+                    } else {
+                        laterTabs.removeValue(forKey: tab)
+                    }
+                }
+                var out: [String: JSONValue] = [:]
+                for (k, v) in laterTabs { out[k] = .number(v) }
+                return out
+            }
+            json = ["tabs": .object(tabsObj)]
         } else if path.hasPrefix("/api/herdr/archive") {
             json = archiveRoute(method, path, body: body.flatMap { JSONValue.parse($0) })
         } else if path.hasPrefix("/api/fs/mkdir") {

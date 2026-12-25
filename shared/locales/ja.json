@@ -6834,6 +6834,7 @@
             "wsLess": "折りたたむ",
             "wsAll": "すべてのワークスペース",
             "pinned": "ピン留め",
+            "later": "あとで",
             "queuePill": "{{blocked}} 件が対応待ち、{{done}} 件が完了",
             "mutedMark": "ミュート中",
             "asleep": "スリープ中"
@@ -7493,6 +7494,12 @@
             "resumeFailed": "再開できませんでした: {{error}}",
             "cancelFailed": "スヌーズを解除できませんでした: {{error}}",
             "snoozeFailed": "スヌーズできませんでした: {{error}}"
+        },
+        "later": {
+            "menu": "あとで",
+            "backToList": "リストに戻す",
+            "moved": "あとでに移動 · {{when}}",
+            "changeFailed": "あとでを更新できませんでした: {{error}}"
         },
         "widget": {
             "thisComputer": "このコンピュータ",

@@ -139,6 +139,7 @@ func (s *Store) takeMoved(m Moved) {
 	var pins, wsPins []string
 	repin, repinWs := false, false
 	var movedGroup *ThreadGroup
+	var movedLater int64
 	muteTab, muteWs := false, false
 	s.update(func(st *State) {
 		next := make(map[string]string, len(st.Moves)+1)
@@ -182,10 +183,17 @@ func (s *Store) takeMoved(m Moved) {
 			ng[m.ToTab] = g
 			st.Groups = ng
 		}
+		if u, ok := st.Later[m.FromTab]; ok && u > 0 && m.FromTab != m.ToTab {
+			movedLater = u
+			nl := cloneLaterMap(st.Later)
+			delete(nl, m.FromTab)
+			nl[m.ToTab] = u
+			st.Later = nl
+		}
 		muteTab = st.MutedTabs[m.FromTab] && !st.MutedTabs[m.ToTab]
 		muteWs = m.ToWorkspace != "" && st.Muted[m.FromWorkspace] && !st.Muted[m.ToWorkspace]
 	})
-	if !repin && !repinWs && movedGroup == nil && !muteTab && !muteWs {
+	if !repin && !repinWs && movedGroup == nil && movedLater == 0 && !muteTab && !muteWs {
 		return
 	}
 	go func() {
@@ -200,6 +208,10 @@ func (s *Store) takeMoved(m Moved) {
 		if movedGroup != nil {
 			_ = s.SetTabGroup(ctx, m.ToTab, movedGroup)
 			_ = s.SetTabGroup(ctx, m.FromTab, nil)
+		}
+		if movedLater > 0 {
+			_ = s.SetLater(ctx, m.ToTab, movedLater)
+			_ = s.SetLater(ctx, m.FromTab, 0)
 		}
 		if muteTab {
 			_ = s.setMuted(ctx, map[string]any{"tab": m.ToTab, "muted": true})

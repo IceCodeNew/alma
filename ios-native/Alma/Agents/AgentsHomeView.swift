@@ -372,8 +372,12 @@ struct AgentsHomeView: View {
     /// The phone's own pins are on their way to the Mac.
     @State private var pinsMoving = false
     @State private var wsPinsMoving = false
+    /// The phone's own Later entries are on their way to the Mac.
+    @State private var laterMoving = false
     /// Chats put off until later, per computer: tab id and when it comes
-    /// back (seconds since 1970), one per line.
+    /// back (seconds since 1970), one per line: kept here only for a Mac
+    /// whose Alma doesn't keep them (AgentsModel.later); a newer one takes
+    /// them once.
     @AppStorage(MacScope.active("agents.later")) private var laterRaw = ""
     @AppStorage("agents.laterFolded") private var laterFolded = false
     @AppStorage("agents.snoozedFolded") private var snoozedFolded = false
@@ -541,6 +545,16 @@ struct AgentsHomeView: View {
                     clock = .now
                 }
             }
+            // Wake the list promptly at the soonest Later expiry instead of
+            // waiting up to 30 seconds for the periodic tick.
+            .task(id: nextLaterWakeKey) {
+                guard isActive, !covered, let until = nextLaterExpiry else { return }
+                let delay = until.timeIntervalSinceNow
+                if delay > 0 {
+                    guard (try? await Task.sleep(for: .seconds(delay + 0.05))) != nil else { return }
+                }
+                clock = .now
+            }
     }
 
     /// What the list is drawn from besides the models it reads (observation
@@ -641,12 +655,23 @@ struct AgentsHomeView: View {
             let old = pinnedWorkspacesRaw.split(separator: "\n").map(String.init)
             Task { if (try? await here.setWorkspacePins(old)) != nil { pinnedWorkspacesRaw = "" } }
         }
+        // The Later entries the phone kept itself go up to a Mac that keeps
+        // them, once, unless it has some already.
+        .onChange(of: agents?.here?.model.later, initial: true) { _, synced in
+            guard active, let here = agents?.here?.model, let synced, !laterRaw.isEmpty, !laterMoving else { return }
+            guard synced.isEmpty else { laterRaw = ""; return }
+            let now = Date()
+            let old = localLaterUntil.filter { $0.value > now }
+            guard !old.isEmpty else { laterRaw = ""; return }
+            laterMoving = true
+            Task { if (try? await here.setAllLater(old)) != nil { laterRaw = "" } }
+        }
         .onChange(of: snapshot, initial: true) { _, snap in
-            guard active, let agents, !laterRaw.isEmpty else { return }
-            // A chat goes only by its own computer's word: one not
-            // answering, or not listed, keeps its chats put off.
-            let kept = laterUntil.filter { $0.value > .now && (snap.tab($0.key) != nil || !agents.isLive($0.key)) }
-            if kept != laterUntil { laterUntil = kept }
+            guard active, let agents, agents.later == nil, !laterRaw.isEmpty else { return }
+            // Local fallback only (older Mac without /api/herdr/later):
+            // prune expired entries; never drop synced tabs on Core restart.
+            let kept = localLaterUntil.filter { $0.value > .now && (snap.tab($0.key) != nil || !agents.isLive($0.key)) }
+            if kept != localLaterUntil { localLaterUntil = kept }
         }
         .sensoryFeedback(trigger: active ? (agents?.needsYou ?? []).map(\.id) : []) { old, new in
             guard active else { return nil }
@@ -1145,9 +1170,31 @@ struct AgentsHomeView: View {
 
     /// The chats put off until later, and until when; the ones whose time
     /// has come are back in the list.
-    private var later: [String: Date] { laterUntil.filter { $0.value > clock } }
+    private var later: [String: Date] { laterAll.filter { $0.value > clock } }
 
-    private var laterUntil: [String: Date] {
+    /// Synced Later map from hosts that support it, merged with local fallback
+    /// entries for any older host that does not yet expose /api/herdr/later.
+    private var laterAll: [String: Date] {
+        guard let agents = fleet, let synced = agents.later else { return localLaterUntil }
+        let local = localLaterUntil
+        guard !local.isEmpty else { return synced }
+        var merged = synced
+        for (k, v) in local where !agents.keepsLater(k) {
+            merged[k] = v
+        }
+        return merged
+    }
+
+    private var nextLaterExpiry: Date? {
+        later.values.min()
+    }
+
+    private var nextLaterWakeKey: String {
+        guard isActive, !covered, let until = nextLaterExpiry else { return "" }
+        return "\(Int(until.timeIntervalSince1970 * 1000))"
+    }
+
+    private var localLaterUntil: [String: Date] {
         get {
             var out: [String: Date] = [:]
             for line in laterRaw.split(separator: "\n") {
@@ -1164,13 +1211,29 @@ struct AgentsHomeView: View {
     /// Puts a chat off until `date`, or back in the list for nil.
     private func setLater(_ tab: HerdrTab, _ date: Date?) {
         Haptics.selection()
-        let before = laterUntil[tab.id]
-        clock = .now
+        let now = Date()
+        let before = laterAll[tab.id].flatMap { $0 > now ? $0 : nil }
+        clock = now
+        if let agents = fleet, agents.keepsLater(tab.id) {
+            Task {
+                do { try await agents.setLater(tab.id, until: date) } catch { Haptics.notify(.error) }
+            }
+            if let date {
+                withAnimation(Motion.snappy) {
+                    toast = UndoNote(text: String(localized: "Moved to Later · \(LaterChoice.when(date))")) {
+                        Task {
+                            do { try await agents.setLater(tab.id, until: before) } catch { Haptics.notify(.error) }
+                        }
+                    }
+                }
+            }
+            return
+        }
         withAnimation(Motion.snappy) {
-            laterUntil[tab.id] = date
+            localLaterUntil[tab.id] = date
             if let date {
                 toast = UndoNote(text: String(localized: "Moved to Later · \(LaterChoice.when(date))")) {
-                    laterUntil[tab.id] = before
+                    localLaterUntil[tab.id] = before
                 }
             }
         }
@@ -1328,9 +1391,10 @@ struct AgentsHomeView: View {
                 Task {
                     do {
                         try await agents.archiveChat(lead)
-                        // Its tab is gone for good: its pin goes with it, unless
-                        // other panes keep the tab open.
+                        // Its tab is gone for good: its pin and Later go with it,
+                        // unless other panes keep the tab open.
                         if panes.count <= 1, pinnedIDs.contains(tab.id) { setPinned(tab, false) }
+                        if panes.count <= 1, later[tab.id] != nil { setLater(tab, nil) }
                     } catch {
                         Haptics.notify(.error)
                         archiveError = error.localizedDescription
@@ -1895,6 +1959,12 @@ struct AgentsHomeView: View {
                     }
                 }
                 pinButton(tab)
+                if snoozedPanes(in: snapshot)[tab.id] == nil {
+                    if later[tab.id] != nil {
+                        Button("Back to List", systemImage: "arrow.uturn.backward") { setLater(tab, nil) }
+                    }
+                    Button("Later", systemImage: "clock") { snoozing = tab }
+                }
                 Button("Rename", systemImage: "pencil") { renaming = tab }
                 muteButton(tab)
                 if let lead = snapshot.leadPane(in: tab), lead.canSetPermission {
@@ -2984,71 +3054,80 @@ private struct TabRow: View {
     var body: some View {
         let panes = snapshot.panes(in: tab)
         let lead = snapshot.leadPane(in: tab)
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(title)
-                        .foregroundStyle(Theme.Text.primary)
+        let hasDraft = panes.contains(where: { AgentComposerDrafts.hasDraft(forScopedPane: $0.id) })
+        let showLanded = landed.map { $0.shown(withPR: pr != nil) } == true
+        let hasStatusAccessory = lead?.agent != nil || note != nil
+        let loopInTrailing = note == nil && ongoing?.loop != nil && (!hasStatusAccessory || status == .idle || status == .unknown)
+        let showTimeInTrailing = note == nil && ongoing?.loop == nil && time != nil
+        let alignTrailingToFirstLine = note != nil || status == .blocked || loopInTrailing || showTimeInTrailing
+        TabRowLayout(alignTrailingToFirstLine: alignTrailingToFirstLine) {
+            Text(title)
+                .foregroundStyle(Theme.Text.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            TabRowMetaFlow(spacing: 5, rowSpacing: 3) {
+                if muted {
+                    Image(systemName: "bell.slash")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.Text.secondary)
+                        .accessibilityLabel("Muted")
+                }
+                if lead?.sleeping == true { SleepLeaf().transition(.scale(scale: 0.9).combined(with: .opacity)) }
+                if let mode = lead?.effectivePermissionMode { PermissionMark(mode: mode).transition(.scale(scale: 0.9).combined(with: .opacity)) }
+                if let goal = ongoing?.rowGoal { GoalRowGlyph(goal: goal).transition(.opacity) }
+                if hasDraft {
+                    Image(systemName: "pencil")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.Text.tertiary)
+                        .accessibilityLabel(String(localized: "Unsent draft"))
+                }
+                if showLanded, let landed { LandedMark(landed: landed).transition(.opacity) }
+                if let pr { PRBadge(pr: pr).transition(.opacity) }
+                if !loopInTrailing, let loop = ongoing?.loop { LoopRowTime(loop: loop).transition(.opacity) }
+            }
+            .animation(Motion.snappy, value: pr)
+            .animation(Motion.snappy, value: landed?.state)
+            .animation(Motion.snappy, value: ongoing)
+            .animation(Motion.snappy, value: lead?.sleeping)
+            .animation(Motion.snappy, value: lead?.permissionMode)
+
+            HStack(spacing: 8) {
+                if loopInTrailing, let loop = ongoing?.loop {
+                    LoopRowTime(loop: loop)
+                } else if showTimeInTrailing, let time {
+                    Text(time)
+                        .font(.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.Text.secondary)
                         .lineLimit(1)
-                    if muted {
-                        Image(systemName: "bell.slash")
-                            .font(.caption2)
-                            .foregroundStyle(Theme.Text.secondary)
-                            .accessibilityLabel("Muted")
-                    }
-                    if lead?.sleeping == true { SleepLeaf().transition(.scale(scale: 0.9).combined(with: .opacity)) }
-                    if let mode = lead?.effectivePermissionMode { PermissionMark(mode: mode).transition(.scale(scale: 0.9).combined(with: .opacity)) }
-                    if let goal = ongoing?.rowGoal { GoalRowGlyph(goal: goal).transition(.opacity) }
-                    if panes.contains(where: { AgentComposerDrafts.hasDraft(forScopedPane: $0.id) }) {
-                        Image(systemName: "pencil")
-                            .font(.caption2)
-                            .foregroundStyle(Theme.Text.tertiary)
-                            .accessibilityLabel(String(localized: "Unsent draft"))
-                    }
-                    if let landed, landed.shown(withPR: pr != nil) { LandedMark(landed: landed).transition(.opacity) }
-                    if let pr { PRBadge(pr: pr).transition(.opacity) }
-                    if let loop = ongoing?.loop {
-                        Spacer(minLength: 6)
-                        LoopRowTime(loop: loop).layoutPriority(1)
-                    } else if let time {
-                        Spacer(minLength: 6)
-                        Text(time)
-                            .font(.footnote)
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.Text.secondary)
-                            .layoutPriority(1)
-                    }
+                        .fixedSize()
                 }
-                .animation(Motion.snappy, value: pr)
-                .animation(Motion.snappy, value: landed?.state)
-                .animation(Motion.snappy, value: ongoing)
-                .animation(Motion.snappy, value: lead?.sleeping)
-                .animation(Motion.snappy, value: lead?.permissionMode)
-                HStack(spacing: 4) {
-                    AgentGlyph(agent: lead?.agent)
-                    if let computer {
-                        // A quiet tag: whose agent it is, before what it does.
-                        Text(offline ? String(localized: "\(computer) · offline") : computer)
-                            .fontWeight(.medium)
-                            .lineLimit(1)
-                            .layoutPriority(1)
-                        Text("·")
-                    }
-                    if let snippet {
-                        Text(AgentSearch.marked(snippet, query: query ?? "")).lineLimit(2)
-                    } else {
-                        Text(subtitle(lead, count: panes.count)).lineLimit(1)
-                    }
+                if hasStatusAccessory {
+                    StatusAccessory(status: status, note: note)
+                        .id(note.map { "\($0)" } ?? status.rawValue)
+                        .transition(.blurReplace)
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 0)
-            if lead?.agent != nil || note != nil {
-                StatusAccessory(status: status, note: note)
-                    .id(note.map { "\($0)" } ?? status.rawValue)
-                    .transition(.blurReplace)
+
+            HStack(spacing: 4) {
+                AgentGlyph(agent: lead?.agent)
+                if let computer {
+                    // A quiet tag: whose agent it is, before what it does.
+                    Text(offline ? String(localized: "\(computer) · offline") : computer)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    Text("·")
+                }
+                if let snippet {
+                    Text(AgentSearch.marked(snippet, query: query ?? "")).lineLimit(2)
+                } else {
+                    Text(subtitle(lead, count: panes.count)).lineLimit(1)
+                }
             }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
         }
         // Greyed: its state is the last the computer sent.
         .grayscale(offline ? 1 : 0)
@@ -3431,24 +3510,28 @@ struct StatusAccessory: View {
         case .usageLimit:
             HStack(spacing: 5) {
                 AgentStatusDot(status: .blocked)
-                Text("Usage limit").font(.subheadline).foregroundStyle(Theme.Text.secondary)
+                Text("Usage limit").font(.subheadline).lineLimit(1).foregroundStyle(Theme.Text.secondary)
             }
+            .fixedSize(horizontal: true, vertical: false)
         case .later(let until):
             HStack(spacing: 4) {
                 Image(systemName: "clock").font(.caption.weight(.semibold))
-                Text(LaterChoice.when(until)).font(.subheadline)
+                Text(LaterChoice.when(until)).font(.footnote).monospacedDigit().lineLimit(1)
             }
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(Theme.Text.secondary)
         case .exited:
             HStack(spacing: 5) {
                 Circle().fill(Theme.Status.failed).frame(width: 7, height: 7)
-                Text("Exited").font(.subheadline).foregroundStyle(Theme.Text.secondary)
+                Text("Exited").font(.subheadline).lineLimit(1).foregroundStyle(Theme.Text.secondary)
             }
+            .fixedSize(horizontal: true, vertical: false)
         case .approval, .answer:
             HStack(spacing: 5) {
                 AgentStatusDot(status: .blocked)
-                Text(note == .approval ? "Wants approval" : "Asked you").font(.subheadline).foregroundStyle(Theme.Text.secondary)
+                Text(note == .approval ? "Wants approval" : "Asked you").font(.subheadline).lineLimit(1).foregroundStyle(Theme.Text.secondary)
             }
+            .fixedSize(horizontal: true, vertical: false)
         }
     }
 
@@ -3458,8 +3541,9 @@ struct StatusAccessory: View {
             case .blocked:
                 HStack(spacing: 5) {
                     AgentStatusDot(status: status)
-                    Text("Needs input").font(.subheadline).foregroundStyle(Theme.Text.secondary)
+                    Text("Needs input").font(.subheadline).lineLimit(1).foregroundStyle(Theme.Text.secondary)
                 }
+                .fixedSize(horizontal: true, vertical: false)
             case .working:
                 AgentWorkingIndicator()
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
@@ -3979,6 +4063,208 @@ private struct CoreSetupRow: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
+    }
+}
+
+/// Horizontal flow of row metadata marks (muted, asleep, permission, goal,
+/// draft, landed, PR, loop): lays out on one line when there is room, and
+/// wraps cleanly onto a second line if badges alone exceed row width.
+struct TabRowMetaFlow: Layout {
+    var spacing: CGFloat = 5
+    var rowSpacing: CGFloat = 3
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, usedW: CGFloat = 0
+        for s in subviews {
+            let sz = s.sizeThatFits(.unspecified)
+            guard sz.width > 0 || sz.height > 0 else { continue }
+            if x > 0, x + spacing + sz.width > maxW {
+                y += rowH + rowSpacing
+                x = 0
+                rowH = 0
+            }
+            if x > 0 { x += spacing }
+            x += sz.width
+            rowH = max(rowH, sz.height)
+            usedW = max(usedW, x)
+        }
+        return CGSize(width: usedW, height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxW = bounds.width
+        var rows: [[(LayoutSubview, CGSize)]] = []
+        var cur: [(LayoutSubview, CGSize)] = []
+        var x: CGFloat = 0
+        for s in subviews {
+            let sz = s.sizeThatFits(.unspecified)
+            guard sz.width > 0 || sz.height > 0 else { continue }
+            if !cur.isEmpty, x + spacing + sz.width > maxW {
+                rows.append(cur)
+                cur = []
+                x = 0
+            }
+            if !cur.isEmpty { x += spacing }
+            cur.append((s, sz))
+            x += sz.width
+        }
+        if !cur.isEmpty { rows.append(cur) }
+        var y = bounds.minY
+        for row in rows {
+            let rowH = row.map(\.1.height).max() ?? 0
+            var rx = bounds.minX
+            for (s, sz) in row {
+                s.place(at: CGPoint(x: rx, y: y + (rowH - sz.height) / 2), proposal: ProposedViewSize(sz))
+                rx += sz.width + spacing
+            }
+            y += rowH + rowSpacing
+        }
+    }
+}
+
+/// Geometry result for `TabRowLayout`, factored out for unit testing across
+/// narrow screen widths and dense icon combinations.
+struct TabRowLayoutMetrics: Equatable {
+    let titleWidth: CGFloat
+    let trailingWidth: CGFloat
+    let subtitleWidth: CGFloat
+    let badgesWrapped: Bool
+
+    /// Minimum title width reserved before metadata badges wrap off Line 1:
+    /// guarantees titles never collapse into "..." under dense icons + Later.
+    static func compute(
+        totalWidth: CGFloat,
+        titleIdealWidth: CGFloat,
+        badgesIdealWidth: CGFloat,
+        trailingIdealWidth: CGFloat,
+        alignTrailingToFirstLine: Bool
+    ) -> TabRowLayoutMetrics {
+        let w = max(0, totalWidth)
+        let trailingCap = trailingIdealWidth > 0 ? min(trailingIdealWidth, w * 0.50) : 0
+        let trailingGap: CGFloat = trailingCap > 0 ? 8 : 0
+        let maxTitle = max(0, w - trailingCap - trailingGap)
+        let floor = min(titleIdealWidth, max(140, w * 0.50))
+        let minTitle = min(floor, maxTitle)
+        let badgeGap: CGFloat = badgesIdealWidth > 0 ? 5 : 0
+        let availInline = maxTitle - badgesIdealWidth - badgeGap
+        let wrap = badgesIdealWidth > 0 && availInline < minTitle
+        let titleW = wrap ? maxTitle : max(0, availInline)
+        let subtitleW = alignTrailingToFirstLine ? w : maxTitle
+        return TabRowLayoutMetrics(
+            titleWidth: titleW,
+            trailingWidth: trailingCap,
+            subtitleWidth: subtitleW,
+            badgesWrapped: wrap
+        )
+    }
+}
+
+/// 4-slot layout for `TabRow` (`[title, badges, trailing, subtitle]`):
+/// keeps sparse rows on two lines and wraps dense metadata badges onto a
+/// compact third row whenever keeping them inline would squeeze the title.
+struct TabRowLayout: Layout {
+    var alignTrailingToFirstLine: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 4 else { return .zero }
+        let w = proposal.width ?? 320
+        let titleIdeal = subviews[0].sizeThatFits(.unspecified)
+        let badgesIdeal = subviews[1].sizeThatFits(.unspecified)
+        let trailingIdeal = subviews[2].sizeThatFits(.unspecified)
+        let m = TabRowLayoutMetrics.compute(
+            totalWidth: w,
+            titleIdealWidth: titleIdeal.width,
+            badgesIdealWidth: badgesIdeal.width,
+            trailingIdealWidth: trailingIdeal.width,
+            alignTrailingToFirstLine: alignTrailingToFirstLine
+        )
+        let titleSz = subviews[0].sizeThatFits(ProposedViewSize(width: m.titleWidth, height: nil))
+        let trailingSz = m.trailingWidth > 0
+            ? subviews[2].sizeThatFits(ProposedViewSize(width: m.trailingWidth, height: nil))
+            : .zero
+        let line1H = max(
+            titleSz.height,
+            m.badgesWrapped ? 0 : badgesIdeal.height,
+            alignTrailingToFirstLine ? trailingSz.height : 0
+        )
+        let subSz = subviews[3].sizeThatFits(ProposedViewSize(width: m.subtitleWidth, height: nil))
+        var totalH = line1H + 2 + subSz.height
+        if m.badgesWrapped {
+            let wrapBadgesSz = subviews[1].sizeThatFits(ProposedViewSize(width: w, height: nil))
+            if wrapBadgesSz.height > 0 {
+                totalH += 3 + wrapBadgesSz.height
+            }
+        }
+        if !alignTrailingToFirstLine {
+            totalH = max(totalH, trailingSz.height)
+        }
+        return CGSize(width: w, height: totalH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 4 else { return }
+        let w = bounds.width
+        let titleIdeal = subviews[0].sizeThatFits(.unspecified)
+        let badgesIdeal = subviews[1].sizeThatFits(.unspecified)
+        let trailingIdeal = subviews[2].sizeThatFits(.unspecified)
+        let m = TabRowLayoutMetrics.compute(
+            totalWidth: w,
+            titleIdealWidth: titleIdeal.width,
+            badgesIdealWidth: badgesIdeal.width,
+            trailingIdealWidth: trailingIdeal.width,
+            alignTrailingToFirstLine: alignTrailingToFirstLine
+        )
+        let titleSz = subviews[0].sizeThatFits(ProposedViewSize(width: m.titleWidth, height: nil))
+        let trailingSz = m.trailingWidth > 0
+            ? subviews[2].sizeThatFits(ProposedViewSize(width: m.trailingWidth, height: nil))
+            : .zero
+        let line1H = max(
+            titleSz.height,
+            m.badgesWrapped ? 0 : badgesIdeal.height,
+            alignTrailingToFirstLine ? trailingSz.height : 0
+        )
+        let subSz = subviews[3].sizeThatFits(ProposedViewSize(width: m.subtitleWidth, height: nil))
+
+        let placedTitleW = min(titleSz.width, m.titleWidth)
+        subviews[0].place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY + (line1H - titleSz.height) / 2),
+            proposal: ProposedViewSize(width: placedTitleW, height: titleSz.height)
+        )
+        if !m.badgesWrapped, badgesIdeal.width > 0 {
+            let badgeX = bounds.minX + placedTitleW + 5
+            subviews[1].place(
+                at: CGPoint(x: badgeX, y: bounds.minY + (line1H - badgesIdeal.height) / 2),
+                proposal: ProposedViewSize(badgesIdeal)
+            )
+        }
+        if m.trailingWidth > 0 {
+            let placedTrailW = min(trailingSz.width, m.trailingWidth)
+            let ty = alignTrailingToFirstLine
+                ? bounds.minY + (line1H - trailingSz.height) / 2
+                : bounds.minY + (bounds.height - trailingSz.height) / 2
+            subviews[2].place(
+                at: CGPoint(x: bounds.maxX - placedTrailW, y: ty),
+                proposal: ProposedViewSize(width: placedTrailW, height: trailingSz.height)
+            )
+        } else {
+            subviews[2].place(at: bounds.origin, proposal: ProposedViewSize(width: 0, height: 0))
+        }
+        let subY = bounds.minY + line1H + 2
+        let placedSubW = min(subSz.width, m.subtitleWidth)
+        subviews[3].place(
+            at: CGPoint(x: bounds.minX, y: subY),
+            proposal: ProposedViewSize(width: placedSubW, height: subSz.height)
+        )
+        if m.badgesWrapped {
+            let wrapBadgesSz = subviews[1].sizeThatFits(ProposedViewSize(width: w, height: nil))
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX, y: subY + subSz.height + 3),
+                proposal: ProposedViewSize(width: min(wrapBadgesSz.width, w), height: wrapBadgesSz.height)
+            )
+        } else if badgesIdeal.width == 0 {
+            subviews[1].place(at: bounds.origin, proposal: ProposedViewSize(width: 0, height: 0))
+        }
     }
 }
 

@@ -259,6 +259,22 @@ struct AgentFleet {
     /// Whether the computer of this workspace keeps its workspace pins.
     func keepsWorkspacePins(_ wsID: String) -> Bool { member(for: wsID)?.model.pinnedWorkspaces != nil }
 
+    /// nil when no computer listed keeps synced Later (older Alma everywhere).
+    var later: [String: Date]? {
+        let keeping = members.filter { $0.model.later != nil }
+        guard !keeping.isEmpty else { return nil }
+        var out: [String: Date] = [:]
+        for m in keeping {
+            for (tabID, date) in m.model.later ?? [:] {
+                out[HerdrScope.scoped(tabID, m.scope)] = date
+            }
+        }
+        return out
+    }
+
+    /// Whether the computer of this tab keeps synced Later.
+    func keepsLater(_ tabID: String) -> Bool { member(for: tabID)?.model.later != nil }
+
     /// With the computer on screen alone, worked out from the snapshot the
     /// list shows (PM-382); several computers' come from their own.
     func swarmUnder(in snapshot: HerdrSnapshot) -> [String: String] {
@@ -400,6 +416,10 @@ struct AgentFleet {
 
     func setWorkspacePinned(_ ws: HerdrWorkspace, _ on: Bool) async throws {
         try await member(for: ws.id)?.model.setWorkspacePinned(ws.local, on)
+    }
+
+    func setLater(_ tabID: String, until: Date?) async throws {
+        try await member(for: tabID)?.model.setLater(HerdrScope.local(tabID), until: until)
     }
 
     /// Whether the computer of this id is answering with its own snapshot:

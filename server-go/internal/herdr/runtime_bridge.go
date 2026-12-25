@@ -164,3 +164,12 @@ func (r *Runtime) RuntimeGroups() GroupsChanged {
 		return nil
 	}
 }
+
+// RuntimeLater is LaterChanged on the runtime: the clients on /ws/herdr hear
+// the updated tab→untilMs map.
+func (r *Runtime) RuntimeLater() LaterChanged {
+	return func(_ context.Context, tabs map[string]int64) error {
+		r.Hub.Notify(obj("type", "later", "tabs", laterToJSON(tabs)))
+		return nil
+	}
+}

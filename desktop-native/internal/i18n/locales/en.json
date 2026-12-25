@@ -6898,6 +6898,7 @@
             "wsLess": "Show less",
             "wsAll": "All workspaces",
             "pinned": "Pinned",
+            "later": "Later",
             "queuePill": "{{blocked}} waiting on you, {{done}} finished",
             "mutedMark": "Muted",
             "asleep": "Asleep"
@@ -7566,6 +7567,12 @@
             "resumeFailed": "Couldn't resume: {{error}}",
             "cancelFailed": "Couldn't cancel snooze: {{error}}",
             "snoozeFailed": "Couldn't snooze: {{error}}"
+        },
+        "later": {
+            "menu": "Later",
+            "backToList": "Back to list",
+            "moved": "Moved to Later · {{when}}",
+            "changeFailed": "Couldn't update Later: {{error}}"
         },
         "widget": {
             "thisComputer": "this computer",

@@ -1486,6 +1486,12 @@ func New(cfg Config) *Server {
 			o.Set(k, goObj)
 		}
 		return s.Bridge.HerdrGroups(ctx, o)
+	}, LaterChanged: func(ctx context.Context, tabs map[string]int64) error {
+		o := jsonx.NewObject()
+		for k, v := range tabs {
+			o.Set(k, float64(v))
+		}
+		return s.Bridge.HerdrLater(ctx, o)
 	}, Transcript: s.Bridge.HerdrTranscript, Hub: s.Bridge.HerdrB88, DB: s.DB, Idle: s.herdrIdle, SysInfo: s.herdrSysInfo(), StepSummaries: s.toolGroupSummaries} // G22: Idle; G120: SysInfo
 	s.herdrSvc.RemoteTree = s.herdrRemoteTree // G312
 	// G136: the runtime first, so Register adds the routes it answers
