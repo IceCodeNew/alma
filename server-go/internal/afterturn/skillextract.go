@@ -118,7 +118,7 @@ func (s *Service) extractSkill(ctx context.Context, threadID, messageID string, 
 		want := jsonx.TrimJS(jsLower(name))
 		for _, sk := range inOrder {
 			if n, _ := sk.Val("name").(string); jsLower(n) == want {
-				existingContent, _ = sk.Val("fullContent").(string)
+				existingContent = skills.FullContent(sk)
 				existingPath, _ = sk.Val("path").(string)
 				break
 			}

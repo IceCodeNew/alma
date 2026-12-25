@@ -440,6 +440,10 @@ func (s *Service) setRunThread(runID, threadID string) {
 func (s *Service) recordRun(t *task, jobID any, result any, errText any, runID string) string {
 	now := s.nowISO()
 	closed := ""
+	kept := errText
+	if e, ok := errText.(string); ok {
+		kept = keptError(e)
+	}
 	var open *jsonx.Object
 	if runID != "" {
 		for _, r := range s.runs {
@@ -460,7 +464,7 @@ func (s *Service) recordRun(t *task, jobID any, result any, errText any, runID s
 	if open != nil {
 		open.Set("completedAt", now)
 		open.Set("result", result)
-		open.Set("error", errText)
+		open.Set("error", kept)
 		open.Delete("snoozedUntil")
 		open.Delete("snoozeReason")
 		closed = toStr(open.Val("id"))
@@ -474,7 +478,7 @@ func (s *Service) recordRun(t *task, jobID any, result any, errText any, runID s
 		r.Set("startedAt", now)
 		r.Set("completedAt", now)
 		r.Set("result", result)
-		r.Set("error", errText)
+		r.Set("error", kept)
 		s.runs = append(s.runs, r)
 	}
 	if job, ok := jsonx.AsObject(s.findJob(jobID)); ok {
