@@ -4080,6 +4080,8 @@
             "saveProfile": "プロフィールを保存",
             "soulPlaceholder": "このボットの人格、役割、得意分野、境界を定義…",
             "saveSoul": "SOUL.md を保存",
+            "userTitle": "会話の相手（USER.md）",
+            "userPlaceholder": "相手の名前、呼び方…空ならあなたのプロフィールを使います。",
             "groupMode": {
                 "on_mention": "@メンション時",
                 "active": "アクティブ（すべてのメッセージ）",
@@ -4116,6 +4118,7 @@
             "msgCreated": "ボット「{{name}}」を作成しました",
             "msgSavedProfile": "ボットのプロフィールを保存しました",
             "msgSavedSoul": "SOUL.md を保存しました",
+            "msgSavedUser": "USER.md を保存しました",
             "msgDeleted": "ボットを削除しました",
             "msgProposalApproved": "提案を承認しました",
             "msgProposalDismissed": "提案を却下しました",

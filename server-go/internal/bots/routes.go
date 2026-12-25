@@ -381,6 +381,31 @@ func Register(reg *router.Registry, deps RoutesDeps) {
 		return nil
 	})
 
+	// A bot's own USER.md: who it talks with, when that isn't the owner.
+	// Saved blank, it reads the shared one again.
+	reg.Handle("PUT", "/api/bots/:id/user", Group, true, func(w http.ResponseWriter, r *http.Request, body []byte, _ bool) error {
+		m := parseMap(body)
+		if err := deps.requireUserAction(r, m); err != nil {
+			return writeErr(w, r, err)
+		}
+		bot, err := bots.GetBot(r.Context(), router.Param(r, "id"))
+		if err != nil {
+			return writeErr(w, r, err)
+		}
+		if bot == nil {
+			return writeErr(w, r, berr(404, "Bot not found"))
+		}
+		content, ok := m["content"].(string)
+		if !ok {
+			return writeErr(w, r, berr(400, "content is required"))
+		}
+		if err := bots.WriteUser(bot, content); err != nil {
+			return writeErr(w, r, err)
+		}
+		httpx.JSON(w, r, http.StatusOK, map[string]any{"botId": bot.ID, "content": bots.ReadUser(bot)})
+		return nil
+	})
+
 	reg.Handle("POST", "/api/bots/:id/dm", Group, true, func(w http.ResponseWriter, r *http.Request, _ []byte, _ bool) error {
 		bot, err := bots.GetBot(r.Context(), router.Param(r, "id"))
 		if err != nil {
@@ -950,6 +975,9 @@ func botDetailPayload(reg *Registry, ctx context.Context, bot *BotProfile) map[s
 	out := map[string]any{}
 	_ = json.Unmarshal(b, &out)
 	out["soul"] = reg.ReadSoul(bot)
+	if !bot.IsDefault {
+		out["user"] = reg.ReadUser(bot) // absent: nothing to edit
+	}
 	out["groups"] = groups
 	return out
 }

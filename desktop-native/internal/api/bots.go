@@ -252,6 +252,23 @@ func (c *Client) UpdateBotSoul(ctx context.Context, id, content string) error {
 	return c.do(ctx, "PUT", "/api/bots/"+url.PathEscape(id)+"/soul", map[string]any{"content": content}, nil)
 }
 
+// BotUser is a bot's own USER.md: "" when it reads the owner's, nil when
+// it can't have one (the default bot, or a server older than 0.4.3068).
+func (c *Client) BotUser(ctx context.Context, id string) (*string, error) {
+	var out struct {
+		User *string `json:"user"`
+	}
+	if err := c.do(ctx, "GET", "/api/bots/"+url.PathEscape(id), nil, &out); err != nil {
+		return nil, err
+	}
+	return out.User, nil
+}
+
+// UpdateBotUser writes a bot's own USER.md; blank takes it away.
+func (c *Client) UpdateBotUser(ctx context.Context, id, content string) error {
+	return c.do(ctx, "PUT", "/api/bots/"+url.PathEscape(id)+"/user", map[string]any{"content": content}, nil)
+}
+
 func (c *Client) OpenBotDM(ctx context.Context, id string) (string, error) {
 	var out struct {
 		ThreadID string `json:"threadId"`

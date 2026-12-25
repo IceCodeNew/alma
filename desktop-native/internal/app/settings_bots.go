@@ -40,6 +40,9 @@ type botsSettingsState struct {
 	rt  *cronState
 	mem *botMemState
 
+	// The selected bot's own USER.md (bots_user.go).
+	user *botUserState
+
 	// Create new bot form
 	newName       string
 	newAvatar     string
@@ -107,6 +110,7 @@ func (a *App) botsSettingsSyncSelected(st *botsSettingsState) {
 	st.loadedBotID = b.ID
 	st.fill(botEditOf(b))
 	st.soulDraft = b.Soul
+	st.user = nil
 	a.botsLoadSoul(st, b.ID)
 }
 
@@ -453,6 +457,8 @@ func (a *App) settingsBots(c *ui.Context, p *theme.Palette) {
 						}
 					})
 				})
+
+				a.botsUserSection(c, p, st, selBot)
 
 				// Its own routines and memory
 				a.botsRoutinesSection(c, p, st, selBot)

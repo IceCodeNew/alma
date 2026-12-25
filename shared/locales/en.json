@@ -4124,6 +4124,8 @@
             "saveProfile": "Save Profile",
             "soulPlaceholder": "Define this bot's persona, role, strengths, and boundaries…",
             "saveSoul": "Save SOUL.md",
+            "userTitle": "Who it talks with (USER.md)",
+            "userPlaceholder": "Their name, how to address them… Empty: your own profile.",
             "groupMode": {
                 "on_mention": "On @mention",
                 "active": "Active (all messages)",
@@ -4160,6 +4162,7 @@
             "msgCreated": "Created bot {{name}}",
             "msgSavedProfile": "Saved bot profile",
             "msgSavedSoul": "Saved SOUL.md",
+            "msgSavedUser": "Saved USER.md",
             "msgDeleted": "Deleted bot",
             "msgProposalApproved": "Proposal approved",
             "msgProposalDismissed": "Proposal dismissed",

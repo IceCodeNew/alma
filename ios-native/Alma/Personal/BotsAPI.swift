@@ -376,7 +376,9 @@ extension AlmaAPI {
         return (bots, templates, proposals)
     }
 
-    func botDetail(_ id: String) async throws -> (bot: BotProfile, soul: String, groups: [BotGroupMembership]) {
+    /// `user` is the bot's own USER.md, "" when it reads the owner's; nil
+    /// when it can't have one (the default bot, or an older server).
+    func botDetail(_ id: String) async throws -> (bot: BotProfile, soul: String, user: String?, groups: [BotGroupMembership]) {
         let enc = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         let j = try check(await backend.get("/api/bots/\(enc)")).json
         guard let bot = (j?["bot"] ?? j).flatMap(BotProfile.init) else {
@@ -384,7 +386,7 @@ extension AlmaAPI {
         }
         let soul = j?["soul"]?.string ?? ""
         let groups = (j?["groups"]?.array ?? []).compactMap(BotGroupMembership.init)
-        return (bot, soul, groups)
+        return (bot, soul, j?["user"]?.string, groups)
     }
 
     @discardableResult
@@ -414,6 +416,10 @@ extension AlmaAPI {
 
     func updateBotSoul(_ id: String, content: String) async throws {
         _ = try check(await backend.put("/api/bots/\(id)/soul", json: ["content": .string(content)]))
+    }
+
+    func updateBotUser(_ id: String, content: String) async throws {
+        _ = try check(await backend.put("/api/bots/\(id)/user", json: ["content": .string(content)]))
     }
 
     func openBotDM(_ id: String) async throws -> String {

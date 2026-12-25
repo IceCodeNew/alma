@@ -4122,6 +4122,8 @@
             "saveProfile": "保存配置",
             "soulPlaceholder": "定义这个机器人的人格、角色、专长和边界…",
             "saveSoul": "保存 SOUL.md",
+            "userTitle": "聊天对象（USER.md）",
+            "userPlaceholder": "对方的名字、怎么称呼…留空就用你自己的资料。",
             "groupMode": {
                 "on_mention": "被 @ 时回复",
                 "active": "活跃（响应所有消息）",
@@ -4158,6 +4160,7 @@
             "msgCreated": "已创建机器人 {{name}}",
             "msgSavedProfile": "已保存机器人配置",
             "msgSavedSoul": "已保存 SOUL.md",
+            "msgSavedUser": "已保存 USER.md",
             "msgDeleted": "已删除机器人",
             "msgProposalApproved": "已批准提案",
             "msgProposalDismissed": "已忽略提案",

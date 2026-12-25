@@ -4122,6 +4122,8 @@
             "saveProfile": "Сохранить профиль",
             "soulPlaceholder": "Опишите характер, роль, сильные стороны и границы этого бота…",
             "saveSoul": "Сохранить SOUL.md",
+            "userTitle": "С кем он общается (USER.md)",
+            "userPlaceholder": "Имя, как обращаться… Пусто — ваш собственный профиль.",
             "groupMode": {
                 "on_mention": "По @упоминанию",
                 "active": "Активный (все сообщения)",
@@ -4158,6 +4160,7 @@
             "msgCreated": "Бот {{name}} создан",
             "msgSavedProfile": "Профиль бота сохранён",
             "msgSavedSoul": "Файл SOUL.md сохранён",
+            "msgSavedUser": "Файл USER.md сохранён",
             "msgDeleted": "Бот удалён",
             "msgProposalApproved": "Запрос одобрен",
             "msgProposalDismissed": "Запрос отклонён",

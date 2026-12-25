@@ -1121,6 +1121,8 @@ struct BotDetailView: View {
     @State private var budgetText: String
     @State private var enabled: Bool
     @State private var soul: String = ""
+    @State private var user: String?
+    @State private var showUser = false
     @State private var groups: [BotGroupMembership] = []
     @State private var loaded = false
     @State private var busy = false
@@ -1167,7 +1169,7 @@ struct BotDetailView: View {
                 Text(errorText).font(.footnote).foregroundStyle(Theme.Text.destructive)
             }
             if let message {
-                Text(message).font(.footnote).foregroundStyle(Theme.accent)
+                Text(LocalizedStringKey(message)).font(.footnote).foregroundStyle(Theme.accent)
             }
 
             Section {
@@ -1214,6 +1216,20 @@ struct BotDetailView: View {
                         .frame(minHeight: 160)
                     Button("Save SOUL") { saveSoul() }
                         .disabled(busy)
+                }
+            }
+
+            if user != nil {
+                Section {
+                    DisclosureGroup("Who it talks with (USER.md)", isExpanded: $showUser) {
+                        TextField(
+                            "Their name, how to address them… Empty: your own profile.",
+                            text: Binding(get: { user ?? "" }, set: { user = $0 }), axis: .vertical
+                        )
+                        .lineLimit(3...10)
+                        Button("Save") { saveUser() }
+                            .disabled(busy)
+                    }
                 }
             }
 
@@ -1314,6 +1330,10 @@ struct BotDetailView: View {
         do {
             let detail = try await api.botDetail(bot.id)
             soul = detail.soul
+            if user == nil { // read again, it would take what was typed
+                user = detail.user
+                showUser = detail.user?.isEmpty == false
+            }
             groups = detail.groups
             channels = detail.bot.channels
             loaded = true
@@ -1381,6 +1401,22 @@ struct BotDetailView: View {
             do {
                 try await api.updateBotSoul(bot.id, content: soul)
                 message = "SOUL saved"
+            } catch {
+                errorText = error.localizedDescription
+            }
+        }
+    }
+
+    private func saveUser() {
+        guard let api = app.api, let user else { return }
+        busy = true
+        errorText = nil
+        message = nil
+        Task {
+            defer { busy = false }
+            do {
+                try await api.updateBotUser(bot.id, content: user)
+                message = "Saved"
             } catch {
                 errorText = error.localizedDescription
             }

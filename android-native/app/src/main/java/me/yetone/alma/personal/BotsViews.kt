@@ -141,7 +141,7 @@ internal fun FormInputField(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            T(label, IosFont.caption.copy(fontWeight = FontWeight.Medium), Sys.secondaryLabel, maxLines = 1)
+            if (label.isNotEmpty()) T(label, IosFont.caption.copy(fontWeight = FontWeight.Medium), Sys.secondaryLabel, maxLines = 1)
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -1307,6 +1307,8 @@ private fun BotDetailPage(
     var budgetText by remember(bot.id) { mutableStateOf(bot.dailyBudgetUsd?.toString() ?: "") }
     var enabled by remember(bot.id) { mutableStateOf(bot.enabled) }
     var soul by remember(bot.id) { mutableStateOf("") }
+    var user by remember(bot.id) { mutableStateOf<String?>(null) }
+    var showUser by remember(bot.id) { mutableStateOf(false) }
     var groups by remember(bot.id) { mutableStateOf<List<BotGroupMembership>>(emptyList()) }
     var loaded by remember(bot.id) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -1322,6 +1324,10 @@ private fun BotDetailPage(
         try {
             val d = api.botDetail(bot.id)
             soul = d.soul
+            if (user == null) { // read again, it would take what was typed
+                user = d.user
+                showUser = !d.user.isNullOrEmpty()
+            }
             groups = d.groups
             channels = d.bot.channels
         } catch (e: Throwable) {
@@ -1455,6 +1461,44 @@ private fun BotDetailPage(
                         separator = false,
                     ) {
                         T("Save SOUL", IosFont.body.copy(fontWeight = FontWeight.Medium), Theme.accent)
+                    }
+                }
+            }
+
+            user?.let { text ->
+                IosSection {
+                    IosRow(onClick = { showUser = !showUser }, separator = showUser) {
+                        T("Who it talks with (USER.md)", IosFont.body, Sys.label, Modifier.weight(1f))
+                        Sym(if (showUser) "chevron.up" else "chevron.down", 13.dp, Sys.tertiaryLabel)
+                    }
+                    if (showUser) {
+                        FormInputField(
+                            "", text, { user = it },
+                            placeholder = "Their name, how to address them… Empty: your own profile.",
+                            singleLine = false, minHeight = 80.dp,
+                        )
+                        IosRow(
+                            onClick = {
+                                if (busy) return@IosRow
+                                val api = app.api ?: return@IosRow
+                                busy = true
+                                errorText = null
+                                message = null
+                                scope.launch {
+                                    try {
+                                        api.updateBotUser(bot.id, text)
+                                        message = "Saved"
+                                    } catch (e: Throwable) {
+                                        errorText = e.message
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            },
+                            separator = false,
+                        ) {
+                            T("Save", IosFont.body.copy(fontWeight = FontWeight.Medium), Theme.accent)
+                        }
                     }
                 }
             }

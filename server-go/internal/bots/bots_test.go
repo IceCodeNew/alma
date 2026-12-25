@@ -929,6 +929,37 @@ func TestRoutesAndTurnTokenAntiSpoofing(t *testing.T) {
 		t.Fatalf("expected 200 when designer edits own SOUL, got %d %s", rec.Code, rec.Body.String())
 	}
 
+	// Its own USER.md is the user's to write; saved blank it is gone.
+	if rec = doReq("GET", "/api/bots/"+desID, nil, nil); !strings.Contains(rec.Body.String(), `"user":""`) {
+		t.Fatalf("a bot says whether it has a USER.md of its own: %s", rec.Body.String())
+	}
+	if rec = doReq("PUT", "/api/bots/"+desID+"/user", map[string]any{"content": "x"}, map[string]string{"X-Alma-Turn-Token": desTok}); rec.Code != 403 {
+		t.Fatalf("a turn rewrote who the bot talks with: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq("PUT", "/api/bots/"+desID+"/user", map[string]any{"content": "Sam, my partner"}, nil)
+	if rec.Code != 200 {
+		t.Fatalf("USER.md: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doReq("GET", "/api/bots/"+desID, nil, nil); !strings.Contains(rec.Body.String(), `"user":"Sam, my partner"`) {
+		t.Fatalf("USER.md didn't stay: %s", rec.Body.String())
+	}
+	if rec = doReq("PUT", "/api/bots/"+desID+"/user", map[string]any{"content": " \n"}, nil); rec.Code != 200 {
+		t.Fatalf("blank USER.md: %d %s", rec.Code, rec.Body.String())
+	}
+	des, err := reg.GetBot(context.Background(), desID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(des.SoulPath), "USER.md")); !os.IsNotExist(err) {
+		t.Fatalf("a blank USER.md was kept (%v)", err)
+	}
+	if rec = doReq("PUT", "/api/bots/"+DefaultBotID+"/user", map[string]any{"content": "x"}, nil); rec.Code != 400 {
+		t.Fatalf("the default bot's USER.md is the shared one: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doReq("GET", "/api/bots/"+DefaultBotID, nil, nil); strings.Contains(rec.Body.String(), `"user":`) {
+		t.Fatalf("the default bot offers a USER.md of its own: %s", rec.Body.String())
+	}
+
 	// Forged/invalid token on tool call -> 401 on resolveCallerBotID!
 	rec = doReq("POST", "/api/bots/proposals", map[string]any{"name": "Ghost"}, map[string]string{
 		"X-Alma-Turn-Token": "invalid-token",

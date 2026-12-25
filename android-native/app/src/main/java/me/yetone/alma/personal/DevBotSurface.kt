@@ -126,7 +126,7 @@ internal class DevBotBackend(private val rooms: List<Any> = emptyList()) : Backe
                 val id = rest[0]
                 when (rest.getOrNull(1)) {
                     null -> if (method == "PUT") ok(bot(id) + (sent?.get("proactive")?.bool?.let { mapOf("proactive" to it) } ?: emptyMap()))
-                    else ok(mapOf("bot" to bot(id), "soul" to "You are ${if (id == "alma") "Alma" else "Writer"}. Plain words, short sentences.", "groups" to emptyList<Any>()))
+                    else ok(mapOf("bot" to bot(id), "soul" to "You are ${if (id == "alma") "Alma" else "Writer"}. Plain words, short sentences.", "groups" to emptyList<Any>()) + (if (id == "alma") emptyMap() else mapOf("user" to "Ada, who leads the design team. Prefers short answers.")))
                     "routines" -> ok(mapOf("routines" to routines(id)))
                     "memory" -> when (rest.getOrNull(2)) {
                         null -> ok(memoryJson(id, sent?.get("content")?.string ?: memory))

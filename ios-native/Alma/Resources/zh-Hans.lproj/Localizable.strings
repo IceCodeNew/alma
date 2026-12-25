@@ -2191,6 +2191,10 @@
 "Profile" = "资料";
 "Save Profile" = "保存配置";
 "Save SOUL" = "保存 SOUL";
+"Saved" = "已保存";
+"SOUL saved" = "SOUL 已保存";
+"Who it talks with (USER.md)" = "聊天对象（USER.md）";
+"Their name, how to address them… Empty: your own profile." = "对方的名字、怎么称呼…留空就用你自己的资料。";
 "Delete Bot" = "删除机器人";
 "The bot profile and memberships will be removed." = "将删除该机器人的配置和群聊成员关系。";
 "It leaves its rooms and group chats. Its 1:1 chat stays in your threads." = "它会退出所在的房间和群聊。与它的私聊仍保留在你的对话中。";

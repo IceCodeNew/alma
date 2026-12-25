@@ -400,6 +400,9 @@ data class BotsOverviewPayload(
 data class BotDetailPayload(
     val bot: BotProfile,
     val soul: String,
+    /** The bot's own USER.md, "" when it reads the owner's; null when it
+     *  can't have one (the default bot, or an older server). */
+    val user: String?,
     val groups: List<BotGroupMembership>,
 )
 
@@ -433,7 +436,7 @@ suspend fun AlmaApi.botDetail(id: String): BotDetailPayload {
     val bot = (j?.get("bot") ?: j)?.let { BotProfile.from(it) } ?: throw ApiError(500, "Bad bot payload")
     val soul = j?.get("soul")?.string ?: ""
     val groups = j?.get("groups")?.array.orEmpty().mapNotNull { BotGroupMembership.from(it) }
-    return BotDetailPayload(bot, soul, groups)
+    return BotDetailPayload(bot, soul, j?.get("user")?.string, groups)
 }
 
 suspend fun AlmaApi.createBot(body: JsonValue): BotProfile {
@@ -457,6 +460,10 @@ suspend fun AlmaApi.deleteBot(id: String) {
 
 suspend fun AlmaApi.updateBotSoul(id: String, content: String) {
     check(backend.put("/api/bots/${encodeSeg(id)}/soul", JsonValue.of("content" to content)))
+}
+
+suspend fun AlmaApi.updateBotUser(id: String, content: String) {
+    check(backend.put("/api/bots/${encodeSeg(id)}/user", JsonValue.of("content" to content)))
 }
 
 suspend fun AlmaApi.openBotDM(id: String): String {
