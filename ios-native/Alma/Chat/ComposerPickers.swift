@@ -235,7 +235,7 @@ private struct PickerPanel<Content: View>: View {
     }
 }
 
-private struct PickerSectionHeader: View {
+struct PickerSectionHeader: View {
     let title: String
     var detail: String? = nil
     var body: some View {
@@ -259,7 +259,7 @@ private struct PickerSectionHeader: View {
     }
 }
 
-private struct PickerRow: View {
+struct PickerRow: View {
     let symbol: String
     let title: String
     var subtitle: String? = nil
@@ -324,7 +324,7 @@ struct SlashMenu: View {
     /// 0 = name prefix, 1 = name substring, 2 = body only, 3 = no match — the
     /// desktop's ranking, so "desi" puts `design` above a skill that merely
     /// mentions designing.
-    private func score(name: String, body: String) -> Int {
+    nonisolated static func score(_ q: String, name: String, body: String) -> Int {
         if q.isEmpty { return 0 }
         let n = name.lowercased()
         if n.hasPrefix(q) { return 0 }
@@ -332,6 +332,7 @@ struct SlashMenu: View {
         if body.lowercased().contains(q) { return 2 }
         return 3
     }
+    private func score(name: String, body: String) -> Int { Self.score(q, name: name, body: body) }
     private var matchedSkills: [SkillInfo] {
         (skills ?? []).map { ($0, score(name: $0.name, body: $0.description)) }
             .filter { $0.1 < 3 }
@@ -339,10 +340,7 @@ struct SlashMenu: View {
             .map(\.0)
     }
     private var matchedPrompts: [PromptInfo] {
-        (prompts ?? []).map { ($0, score(name: $0.name, body: $0.content)) }
-            .filter { $0.1 < 3 }
-            .sorted { $0.1 < $1.1 }
-            .map(\.0)
+        PromptInfo.matching(query, in: prompts ?? [])
     }
     private var matchedPlugins: [PluginCommandInfo] {
         (plugins ?? []).map { ($0, score(name: $0.id, body: $0.title + "\n" + $0.description)) }
@@ -399,6 +397,17 @@ struct SlashMenu: View {
                 .padding(.bottom, 6)
             }
         }
+    }
+}
+
+extension PromptInfo {
+    /// The saved prompts a `/` menu lists for what is typed after it.
+    static func matching(_ query: String, in all: [PromptInfo]) -> [PromptInfo] {
+        let q = query.lowercased()
+        return all.map { ($0, SlashMenu.score(q, name: $0.name, body: $0.content)) }
+            .filter { $0.1 < 3 }
+            .sorted { $0.1 < $1.1 }
+            .map(\.0)
     }
 }
 

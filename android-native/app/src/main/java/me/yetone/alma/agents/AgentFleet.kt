@@ -470,6 +470,10 @@ class AgentFleet(
     suspend fun commands(ws: HerdrWorkspace, agent: AgentKind, cwd: String? = null): List<AgentCommand> =
         member(ws.id)?.model?.commands(agent.raw, cwd = cwd).orEmpty()
 
+    /** The saved prompts of the workspace's computer. */
+    suspend fun prompts(ws: HerdrWorkspace): List<me.yetone.alma.chat.PromptInfo>? =
+        member(ws.id)?.model?.prompts()
+
     /** "@" subagents / "$" skills for a lazy new chat tab before its pane exists. */
     suspend fun mentions(ws: HerdrWorkspace, agent: AgentKind, cwd: String? = null): List<AgentCommand> =
         member(ws.id)?.model?.mentions(agent.raw, cwd = cwd).orEmpty()

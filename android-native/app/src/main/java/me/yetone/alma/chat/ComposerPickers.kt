@@ -209,7 +209,7 @@ internal val PICKER_RESERVE = 190.dp
 internal val PICKER_MIN = 88.dp
 
 @Composable
-private fun PickerSectionHeader(title: String, detail: String? = null) {
+internal fun PickerSectionHeader(title: String, detail: String? = null) {
     Row(
         Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -228,7 +228,7 @@ private fun PickerSectionHeader(title: String, detail: String? = null) {
 }
 
 @Composable
-private fun PickerRow(symbol: String, title: String, subtitle: String? = null, selected: Boolean = false, action: () -> Unit) {
+internal fun PickerRow(symbol: String, title: String, subtitle: String? = null, selected: Boolean = false, action: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().pressableRow { action() }.padding(horizontal = 14.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -281,19 +281,9 @@ fun SlashMenu(
     onNew: () -> Unit,
 ) {
     val q = query.lowercase()
-    // 0 = name prefix, 1 = name substring, 2 = body only, 3 = no match — the
-    // desktop's ranking, so "desi" puts `design` above a skill that merely
-    // mentions designing.
-    fun score(name: String, body: String): Int {
-        if (q.isEmpty()) return 0
-        val n = name.lowercase()
-        if (n.startsWith(q)) return 0
-        if (n.contains(q)) return 1
-        if (body.lowercase().contains(q)) return 2
-        return 3
-    }
+    fun score(name: String, body: String): Int = slashScore(q, name, body)
     val matchedSkills = (skills ?: emptyList()).map { it to score(it.name, it.description) }.filter { it.second < 3 }.sortedBy { it.second }.map { it.first }
-    val matchedPrompts = (prompts ?: emptyList()).map { it to score(it.name, it.content) }.filter { it.second < 3 }.sortedBy { it.second }.map { it.first }
+    val matchedPrompts = PromptInfo.matching(query, prompts ?: emptyList())
     val matchedPlugins = (plugins ?: emptyList()).map { it to score(it.id, it.title + "\n" + it.description) }.filter { it.second < 3 }.sortedBy { it.second }.map { it.first }
     val showCompact = canCompact && "compact".startsWith(q)
     val showNew = canNew && "new".startsWith(q)

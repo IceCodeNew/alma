@@ -140,6 +140,10 @@ import me.yetone.alma.chat.ComposerHistory
 import me.yetone.alma.chat.ComposerMarks
 import me.yetone.alma.chat.ComposerMoreButton
 import me.yetone.alma.chat.ComposerTools
+import me.yetone.alma.chat.FieldSelection
+import me.yetone.alma.chat.PickerRow
+import me.yetone.alma.chat.PickerSectionHeader
+import me.yetone.alma.chat.PromptInfo
 import me.yetone.alma.chat.aboveTools
 import me.yetone.alma.chat.historySwipe
 import me.yetone.alma.chat.ReplyStrip
@@ -3404,6 +3408,11 @@ private fun AgentComposer(
     var scheduleWords by remember(pane.id) { mutableStateOf<String?>(null) }
     /** The agent's slash commands, read once "/" is typed. */
     var commands by remember(pane.id) { mutableStateOf<List<AgentCommand>?>(null) }
+    /** The computer's saved prompts, under the commands (Discord:
+     *  IceCodeNew). */
+    var prompts by remember(pane.id) { mutableStateOf<List<PromptInfo>?>(null) }
+    /** The blank of a prompt just picked, for the field to select. */
+    var blankSelection by remember(pane.id) { mutableStateOf<FieldSelection?>(null) }
     // The reader closed the list (Esc, a tap outside, Back): it stays
     // closed until the "/" is deleted and typed again. As on iOS.
     var slashClosed by remember { mutableStateOf(false) }
@@ -3415,6 +3424,11 @@ private fun AgentComposer(
         if (slashClosed && AgentCommand.slashQuery(text) == null && mentionSigil?.let { AgentCommand.mentionQuery(text, it) } == null) slashClosed = false
     }
     val slash = if (slashClosed) null else AgentCommand.slashQuery(text)
+    // Read apart from the commands: neither waits for the other. Asked again
+    // at the next "/" when the computer didn't answer.
+    LaunchedEffect(pane.id, slash != null) {
+        if (slash != null && prompts == null) prompts = agents.prompts()
+    }
     // The "@name" or "$name" being typed at the end, as on iOS.
     val mention = if (slashClosed || slash != null || mentionSigil == null) null else AgentCommand.mentionQuery(text, mentionSigil)?.first
     val listShown = slash != null || mention != null
@@ -3953,7 +3967,19 @@ private fun AgentComposer(
                 if (commands == null) commands = AgentCommand.builtIn(pane.agent) + agents.commands(pane)
             }
             val all = commands ?: AgentCommand.builtIn(pane.agent)
-            SlashCommandList(AgentCommand.matching(last, if (onRewind != null) HerdrRewind.withCommand(all) else all)) { command ->
+            SlashCommandList(
+                AgentCommand.matching(last, if (onRewind != null) HerdrRewind.withCommand(all) else all),
+                prompts = PromptInfo.matching(last, prompts.orEmpty()),
+                // It fills the field, its first {{blank}} selected; Send sends it.
+                pickPrompt = { prompt ->
+                    Haptics.selection()
+                    text = prompt.content
+                    // One that is itself a "/name" would hold the list open.
+                    slashClosed = true
+                    blankSelection = FieldSelection.ofBlank(prompt.content, prompt.content)
+                    draftFocus += 1
+                },
+            ) { command ->
                 Haptics.selection()
                 if (onRewind != null && command.name == HerdrRewind.command.name) {
                     text = ""
@@ -4056,6 +4082,7 @@ private fun AgentComposer(
                             // Inside the padding: the words' own box.
                             .onGloballyPositioned { wordsOrigin.rect = it.windowRect() },
                         focusRequest = focusRequest + draftFocus,
+                        select = blankSelection,
                         pieces = { ComposerMarks.agentPieces(it, commands ?: AgentCommand.builtIn(pane.agent), mentionSigil, mentions.orEmpty()) },
                         onReturn = { if (canSend) submit() },
                         onEscape = {
@@ -4270,8 +4297,15 @@ private class ComposerStash(val paneID: String, val text: String, val attachment
 
 /** The agent's slash commands above the field, narrowing as the name is typed. */
 @Composable
-internal fun SlashCommandList(commands: List<AgentCommand>, sigil: String = "/", pick: (AgentCommand) -> Unit) {
-    if (commands.isEmpty()) return
+internal fun SlashCommandList(
+    commands: List<AgentCommand>,
+    sigil: String = "/",
+    /** The computer's saved prompts, in a section of their own. */
+    prompts: List<PromptInfo> = emptyList(),
+    pickPrompt: (PromptInfo) -> Unit = {},
+    pick: (AgentCommand) -> Unit,
+) {
+    if (commands.isEmpty() && prompts.isEmpty()) return
     Column(
         Modifier.padding(horizontal = Theme.Spacing.gutter).fillMaxWidth()
             .heightIn(max = 240.dp)
@@ -4296,6 +4330,10 @@ internal fun SlashCommandList(commands: List<AgentCommand>, sigil: String = "/",
                     T(command.description, IosFont.footnote, Theme.Text.secondary, Modifier.weight(1f), maxLines = 1, align = TextAlign.Start)
                 }
             }
+        }
+        if (prompts.isNotEmpty()) {
+            PickerSectionHeader("Prompts")
+            prompts.forEach { p -> key(p.id) { PickerRow("text.quote", p.name, p.content) { pickPrompt(p) } } }
         }
     }
 }

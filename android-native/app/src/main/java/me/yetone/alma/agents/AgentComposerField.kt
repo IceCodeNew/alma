@@ -37,10 +37,12 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import me.yetone.alma.chat.ComposerMarks
+import me.yetone.alma.chat.FieldSelection
 import me.yetone.alma.chat.decorator
 import me.yetone.alma.chat.rememberComposerMarks
 import me.yetone.alma.design.IosFont
@@ -58,6 +60,8 @@ fun AgentComposerField(
     maxLines: Int = 8,
     /** Raised to put the cursor in the field. */
     focusRequest: Int = 0,
+    /** Selected once, when [text] is the text it is for. */
+    select: FieldSelection? = null,
     /** A hardware keyboard's Return: sends, as in Alma's own chats.
      *  Shift-Return and the on-screen keyboard's Return break the line. */
     onReturn: (() -> Unit)? = null,
@@ -103,6 +107,18 @@ fun AgentComposerField(
     // draft comes down.
     LaunchedEffect(text) {
         if (state.text.toString() != text) state.setTextAndPlaceCursorAtEnd(text)
+    }
+    // After the effect above, which puts the caret at the end of a new text.
+    // Once: the caret is the reader's from then on.
+    val keyboard = LocalSoftwareKeyboardController.current
+    var lastSelect by remember { mutableStateOf(select) }
+    LaunchedEffect(text, select) {
+        if (select == null || select === lastSelect || select.text != text) return@LaunchedEffect
+        lastSelect = select
+        if (state.text.toString() != text) return@LaunchedEffect
+        state.edit { this.selection = select.range }
+        runCatching { focus.requestFocus() }
+        keyboard?.show()
     }
     LaunchedEffect(state) {
         snapshotFlow { state.text.toString() }.collect { if (it != currentText) currentOnChange(it) }

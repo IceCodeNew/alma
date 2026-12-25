@@ -643,6 +643,7 @@ fun AgentsHomeView(
                 uploadFile = { file, mime, name -> model.upload(file, mime, name, ws.id) },
                 loadCommands = agent?.let { kind -> { model.commands(ws, kind, cwd) } },
                 loadMentions = agent?.takeIf { AgentCommand.mentionSigil(it.raw) != null }?.let { kind -> { model.mentions(ws, kind, cwd) } },
+                loadPrompts = { model.prompts(ws) },
             ) { worktree, prompt, onStep ->
                 if (prompt != null) {
                     val perm = launch?.permissionMode ?: launch?.catalog?.defaultPermissionMode

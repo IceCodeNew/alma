@@ -25,3 +25,13 @@ object PromptBlank {
 /** Something in it is still to be filled in: picked, it waits in the field
  *  rather than being sent. */
 val PromptInfo.hasBlank: Boolean get() = PromptBlank.first(content, content) != null
+
+/** A selection asked of a composer's field along with the text it is for.
+ *  Each is its own, so the same prompt picked twice still selects. */
+class FieldSelection(val text: String, val range: TextRange) {
+    companion object {
+        /** The first blank of a [prompt] just put into [text]; null without one. */
+        fun ofBlank(prompt: String, text: String): FieldSelection? =
+            PromptBlank.first(prompt, text)?.let { FieldSelection(text, it) }
+    }
+}

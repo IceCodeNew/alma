@@ -56,6 +56,13 @@ final class PromptBlankTests: XCTestCase {
         }
     }
 
+    private struct AgentHost: View {
+        @ObservedObject var page: Page
+        var body: some View {
+            AgentComposerField(text: $page.text, placeholder: "Message \(page.tick)", selection: page.selection, onPasteImages: { _ in })
+        }
+    }
+
     private func find(_ v: UIView) -> PastingTextView? { (v as? PastingTextView) ?? v.subviews.lazy.compactMap { self.find($0) }.first }
 
     private func spin(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
@@ -94,5 +101,49 @@ final class PromptBlankTests: XCTestCase {
     func testTheChatsFieldSelectsItOnce() throws {
         let page = Page()
         try check(page, ChatHost(page: page))
+    }
+
+    func testTheAgentsFieldSelectsItOnce() throws {
+        let page = Page()
+        try check(page, AgentHost(page: page))
+    }
+
+    /// One name, a command and a prompt: the agent page's "/" list has both.
+    func testCommandsAndPromptsAreBothListed() throws {
+        let commands = AgentCommand.matching("rev", in: [AgentCommand("compact", ""), AgentCommand("review", "Look it over")])
+        XCTAssertEqual(commands.map(\.name), ["review"])
+        func named(_ id: String, _ name: String, _ content: String) throws -> PromptInfo {
+            try XCTUnwrap(PromptInfo(.object(["id": .string(id), "name": .string(name), "content": .string(content)])))
+        }
+        let all = try [named("1", "ship", "commit, then review it"), named("2", "Review", "review {{file}}"), named("3", "tidy", "clean up")]
+        XCTAssertEqual(PromptInfo.matching("rev", in: all).map(\.id), ["2", "1"], "by name, then by what it says")
+        XCTAssertEqual(PromptInfo.matching("", in: all).map(\.id), ["1", "2", "3"])
+    }
+
+    /// A computer that doesn't answer for its prompts leaves the commands
+    /// listed, and is asked again at the next "/".
+    func testPromptsThatFailLeaveTheCommandsAndAreAskedForAgain() async throws {
+        final class Asked { var times = 0 }
+        let asked = Asked(), saved = try prompt("review {{file}}")
+        let s = WorktreeCreations()
+        let route = s.begin(
+            title: "alma", base: "", lazy: true,
+            make: { _, _, _ in nil }, open: { _, _ in }, failedAway: { _ in },
+            loadCommands: { [AgentCommand("review", "")] },
+            loadPrompts: { asked.times += 1; return asked.times == 1 ? nil : [saved] }
+        )
+        let c = try XCTUnwrap(s.items[String(route.dropFirst(AgentRoute.creatingPrefix.count))])
+        func wait(_ done: () -> Bool) async { for _ in 0..<500 where !done() { try? await Task.sleep(for: .milliseconds(5)) } }
+        await wait { c.ownCommands != nil }
+        XCTAssertEqual(asked.times, 0, "not before \"/\" is typed")
+        s.loadPrompts(c)
+        await wait { asked.times == 1 && !c.loadingPrompts }
+        XCTAssertNil(c.prompts)
+        XCTAssertEqual(c.ownCommands?.map(\.name), ["review"])
+        s.loadPrompts(c)
+        await wait { c.prompts != nil }
+        XCTAssertEqual(c.prompts, [saved])
+        s.loadPrompts(c)
+        XCTAssertFalse(c.loadingPrompts, "kept once read")
     }
 }

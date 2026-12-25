@@ -825,6 +825,12 @@ final class AgentsModel {
         return (r.json?["commands"]?.array ?? []).compactMap(AgentCommand.init)
     }
 
+    /// The prompts saved on this computer, for the "/" list; nil when it
+    /// doesn't answer.
+    func prompts() async -> [PromptInfo]? {
+        try? await AlmaAPI(backend: backend).prompts()
+    }
+
     /// What the pane's agent takes after "@" or "$" (Claude Code's
     /// subagents, codex's skills), from its folders on the Mac; none from
     /// one too old to say.

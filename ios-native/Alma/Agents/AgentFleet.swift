@@ -492,6 +492,11 @@ struct AgentFleet {
         await member(for: workspaceID)?.model.commands(agent: agent.rawValue, cwd: cwd) ?? []
     }
 
+    /// The saved prompts of the workspace's computer.
+    func prompts(forWorkspace workspaceID: String) async -> [PromptInfo]? {
+        await member(for: workspaceID)?.model.prompts()
+    }
+
     /// "@" subagents / "$" skills for a lazy new chat tab before its pane exists.
     func mentions(_ agent: AgentKind, forWorkspace workspaceID: String, cwd: String? = nil) async -> [AgentCommand] {
         await member(for: workspaceID)?.model.mentions(agent: agent.rawValue, cwd: cwd) ?? []

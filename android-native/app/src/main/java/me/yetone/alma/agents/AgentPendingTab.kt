@@ -74,6 +74,8 @@ import androidx.compose.ui.layout.layoutId
 import me.yetone.alma.chat.ComposerBarLayout
 import me.yetone.alma.chat.ComposerMarks
 import me.yetone.alma.chat.ComposerMoreButton
+import me.yetone.alma.chat.FieldSelection
+import me.yetone.alma.chat.PromptInfo
 import me.yetone.alma.chat.aboveTools
 import me.yetone.alma.design.Ambient
 import me.yetone.alma.design.ambientLoop
@@ -140,9 +142,12 @@ internal class PendingTab(
     val uploadFile: (suspend (file: java.io.File, mimeType: String, name: String) -> String)? = null,
     val loadCommands: (suspend () -> List<AgentCommand>)? = null,
     val loadMentions: (suspend () -> List<AgentCommand>)? = null,
+    val loadPrompts: (suspend () -> List<PromptInfo>?)? = null,
 ) {
     var ownCommands by mutableStateOf<List<AgentCommand>?>(null)
     var mentions by mutableStateOf<List<AgentCommand>?>(null)
+    /** The computer's saved prompts, read once "/" is typed. */
+    var prompts by mutableStateOf<List<PromptInfo>?>(null)
     val route: String get() = AgentRoute.NEW_PREFIX + id
     var worktree by mutableStateOf(true)
         private set
@@ -289,6 +294,7 @@ internal object PendingTabs {
         uploadFile: (suspend (file: java.io.File, mimeType: String, name: String) -> String)? = null,
         loadCommands: (suspend () -> List<AgentCommand>)? = null,
         loadMentions: (suspend () -> List<AgentCommand>)? = null,
+        loadPrompts: (suspend () -> List<PromptInfo>?)? = null,
         create: suspend (worktree: Boolean, prompt: String?, onStep: (WorktreeStep) -> Unit) -> CreatedTab?,
     ): PendingTab {
         val t = PendingTab(
@@ -307,6 +313,7 @@ internal object PendingTabs {
             uploadFile = uploadFile,
             loadCommands = loadCommands,
             loadMentions = loadMentions,
+            loadPrompts = loadPrompts,
         )
         all[t.id] = t
         return t
@@ -836,6 +843,8 @@ private fun LazyComposerBar(t: PendingTab, scope: CoroutineScope, focusRequest: 
         }
     }
     var slashClosed by remember(t.id) { mutableStateOf(false) }
+    /** The blank of a prompt just picked, for the field to select. */
+    var blankSelection by remember(t.id) { mutableStateOf<FieldSelection?>(null) }
     val agentRaw = t.agent?.raw
     val mentionSigil = AgentCommand.mentionSigil(agentRaw)
     LaunchedEffect(t.id) {
@@ -852,6 +861,10 @@ private fun LazyComposerBar(t: PendingTab, scope: CoroutineScope, focusRequest: 
         }
     }
     val slash = if (slashClosed) null else AgentCommand.slashQuery(t.draft)
+    // Asked again at the next "/" when the computer didn't answer.
+    LaunchedEffect(t.id, slash != null) {
+        if (slash != null && t.prompts == null && t.loadPrompts != null) t.prompts = t.loadPrompts.invoke()
+    }
     val mention = if (slashClosed || slash != null || mentionSigil == null) null else AgentCommand.mentionQuery(t.draft, mentionSigil)
     val matchedSlash = if (slash != null) {
         val own = t.ownCommands.orEmpty()
@@ -861,15 +874,28 @@ private fun LazyComposerBar(t: PendingTab, scope: CoroutineScope, focusRequest: 
     } else {
         emptyList()
     }
+    val matchedPrompts = if (slash != null) PromptInfo.matching(slash, t.prompts.orEmpty()) else emptyList()
     val matchedMentions = if (mention != null && mentionSigil != null) {
         AgentCommand.matchingMentions(mention.first, t.mentions.orEmpty(), mentionSigil)
     } else {
         emptyList()
     }
-    val listShown = matchedSlash.isNotEmpty() || matchedMentions.isNotEmpty()
+    val listShown = matchedSlash.isNotEmpty() || matchedPrompts.isNotEmpty() || matchedMentions.isNotEmpty()
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        AnimatedVisibility(matchedSlash.isNotEmpty(), enter = fadeIn(Motion.snappy()), exit = fadeOut(Motion.snappy())) {
-            SlashCommandList(matchedSlash) { cmd ->
+        AnimatedVisibility(matchedSlash.isNotEmpty() || matchedPrompts.isNotEmpty(), enter = fadeIn(Motion.snappy()), exit = fadeOut(Motion.snappy())) {
+            SlashCommandList(
+                matchedSlash,
+                prompts = matchedPrompts,
+                // It fills the field, its first {{blank}} selected; Send sends it.
+                pickPrompt = { prompt ->
+                    Haptics.selection()
+                    t.draft = prompt.content
+                    // One that is itself a "/name" would hold the list open.
+                    slashClosed = true
+                    blankSelection = FieldSelection.ofBlank(prompt.content, prompt.content)
+                    onRequestFocus()
+                },
+            ) { cmd ->
                 Haptics.selection()
                 t.draft = "/${cmd.name} "
             }
@@ -920,6 +946,7 @@ private fun LazyComposerBar(t: PendingTab, scope: CoroutineScope, focusRequest: 
                     placeholder = placeholder,
                     modifier = Modifier.fillMaxWidth().agentCardField(),
                     focusRequest = focusRequest,
+                    select = blankSelection,
                     pieces = { ComposerMarks.agentPieces(it, AgentCommand.builtIn(t.agent?.raw) + t.ownCommands.orEmpty(), mentionSigil, t.mentions.orEmpty()) },
                     onReturn = submit,
                     onEscape = {
