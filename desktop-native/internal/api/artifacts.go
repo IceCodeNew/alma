@@ -86,6 +86,8 @@ type ArtGitCommit struct {
 	AuthorEmail  string   `json:"authorEmail"`
 	Date         string   `json:"date"`
 	ParentHashes []string `json:"parentHashes"`
+	Pushed       *bool    `json:"pushed,omitempty"` // absent when auto-push is off or unsupported
+	PushError    string   `json:"pushError,omitempty"`
 }
 
 // ArtGitCommitDetail is GitCommitDetail.
@@ -570,7 +572,10 @@ func (c *Client) ArtGitDiffStats(ctx context.Context, id string) (add, del, file
 // ArtGitCommit commits the index.
 func (c *Client) ArtGitCommit(ctx context.Context, id, message string) (*ArtGitCommit, error) {
 	var out ArtGitCommit
-	return &out, c.do(ctx, http.MethodPost, artWS(id)+"/git/commit", map[string]any{"message": message}, &out)
+	return &out, c.do(ctx, http.MethodPost, artWS(id)+"/git/commit", map[string]any{
+		"message":                   message,
+		"usePushAfterCommitSetting": true,
+	}, &out)
 }
 
 // ArtGitLog lists commits.

@@ -4,6 +4,7 @@ package app
 // and GitHistorySection (with GitCommitItem).
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -21,21 +22,38 @@ import (
 func (a *App) artGCommitBox(c *ui.Context, p *theme.Palette, s *artState) {
 	st := &s.gitp
 	hasStaged := len(st.status.Staged) > 0
-	canCommit := strings.TrimSpace(st.msg) != "" && hasStaged && !st.committing
+	canCommit := func() bool {
+		return strings.TrimSpace(st.msg) != "" && hasStaged && !st.branchBusy() && !st.generating
+	}
 	commit := func() {
-		if !(strings.TrimSpace(st.msg) != "" && hasStaged && !st.committing) {
+		if !canCommit() {
 			return
 		}
 		st.committing = true
 		st.commitErr = ""
 		msg := strings.TrimSpace(st.msg)
+		branch := artGStr(st.status.Branch)
 		a.artGGo(s, func(cl *api.Client, ws string) func() {
-			_, err := cl.ArtGitCommit(a.ctx, ws, msg)
+			result, err := cl.ArtGitCommit(a.ctx, ws, msg)
 			return func() {
 				st.committing = false
-				if err != nil {
+				failure, _ := errors.AsType[*api.Error](err)
+				switch {
+				case failure != nil && failure.Message == "The commit was saved locally, but Git could not read it back.":
+					st.unpushed = nil
+					st.commitErr = i18n.T("artifactsUi.commitReadFailed", "Committed locally. Check Git history before pushing.")
+				case err != nil:
 					st.commitErr = errText(err, i18n.T("artifactsUi.failedCreateCommit", "Failed to create commit"))
 					return
+				case result.PushError != "" || (result.Pushed != nil && !*result.Pushed):
+					// A post-commit hook can switch branches before the next status poll.
+					if branch == "" || branch == "HEAD (detached)" || branch != artGStr(st.status.Branch) || result.PushError == artGBranchChanged {
+						st.pushBranchChanged()
+					} else {
+						st.unpushed = &artGUnpushed{branch: branch, reason: result.PushError}
+					}
+				case result.Pushed != nil:
+					st.unpushed = nil
 				}
 				st.msg = ""
 				a.artGChanged(s)
@@ -105,7 +123,7 @@ func (a *App) artGCommitBox(c *ui.Context, p *theme.Palette, s *artState) {
 		if st.committing {
 			label = i18n.T("artifactsUi.committing", "Committing...")
 		}
-		b, fg := mgBtnShell(c.Key("art-git-commit-btn"), p, btnPrimary, true, !canCommit, label) // mgBtn plus the ⌘↵ chip
+		b, fg := mgBtnShell(c.Key("art-git-commit-btn"), p, btnPrimary, true, !canCommit(), label) // mgBtn plus the ⌘↵ chip
 		b.FillWidth()
 		b.Children(func() {
 			if st.committing {

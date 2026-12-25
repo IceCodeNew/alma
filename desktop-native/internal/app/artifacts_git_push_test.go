@@ -1,0 +1,167 @@
+package app
+
+import (
+	"encoding/json/v2"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yetone/alma/desktop-native/internal/api"
+	"github.com/yetone/alma/desktop-native/internal/theme"
+)
+
+func TestGitPanelCommit(t *testing.T) {
+	fxWithLang(t, "en")
+	const (
+		failed = "Committed locally. Push failed."
+		check  = "Committed locally. Check the branch before pushing."
+	)
+	for _, tc := range []struct {
+		name, response, notice string
+		retry                  bool
+	}{
+		{"old server or disabled", `{"hash":"123"}`, "", false},
+		{"already pushed", `{"pushed":true}`, "", false},
+		{"no remote", `{"pushed":false}`, "Committed locally. Add a Git remote before pushing.", true},
+		{"rejected", `{"pushed":false,"pushError":"The commit was saved locally. Push failed."}`, failed, true},
+		{"changed before retry", `{"pushError":"non-fast-forward"}`, failed, true},
+		{"post-commit checkout", `{"pushed":false,"pushError":"No branch is checked out or the branch changed during the commit."}`, check, false},
+		{"read failed", `{"error":"The commit was saved locally, but Git could not read it back."}`, "Committed locally. Check Git history before pushing.", false},
+		{"commit failed", `{"error":"index locked"}`, "index locked", false},
+		{"workspace changed", `{"pushed":false}`, "", false},
+		{"branch changed", `{"pushed":false}`, check, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var commits, pushes atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if r.Method == http.MethodPost {
+					if err := json.UnmarshalRead(r.Body, &body); err != nil {
+						t.Error(err)
+					}
+				}
+				switch r.Method + " " + r.URL.Path {
+				case "POST /api/workspaces/w/git/commit":
+					commits.Add(1)
+					if body["message"] != "changes" || body["usePushAfterCommitSetting"] != true {
+						t.Errorf("desktop commit must opt in to the stored preference: %v", body)
+					}
+					if tc.name == "commit failed" || tc.name == "read failed" {
+						w.WriteHeader(http.StatusInternalServerError)
+					}
+					io.WriteString(w, tc.response)
+				case "GET /api/workspaces/w/git/status":
+					if tc.name == "changed before retry" {
+						io.WriteString(w, `{"isGitRepo":true,"branch":"other"}`)
+					} else {
+						io.WriteString(w, `{"isGitRepo":true,"branch":"topic"}`)
+					}
+				case "POST /api/workspaces/w/git/push":
+					if len(body) != 1 || body["setUpstream"] != true {
+						t.Errorf("push must use server defaults without force: %v", body)
+					}
+					if pushes.Add(1) == 1 && tc.name == "rejected" {
+						http.Error(w, "still rejected", http.StatusConflict)
+					}
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			a := New()
+			posted := make(chan func(), 16)
+			a.post = func(fn func()) { posted <- fn }
+			a.client = api.NewClient(srv.URL)
+			s := a.artS()
+			s.wsID, s.gitp.ws = "w", "w"
+			s.gitp.status = &api.ArtGitStatus{IsGitRepo: true, Branch: new("topic"), Staged: []api.ArtGitChange{{Path: "file", Status: "M"}}}
+			s.gitp.msg = "changes"
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).FillWidth().FillHeight().Children(func() { a.artGMain(c, theme.Light(), s) })
+			}, 360, 740)
+			click := func(label string) {
+				t.Helper()
+				if err := tt.Click(label); err != nil {
+					t.Fatalf("%v: %q", err, tt.Texts())
+				}
+			}
+			// Hold the response off the UI thread until the repeat clicks arrive.
+			finish := func() {
+				t.Helper()
+				select {
+				case fn := <-posted:
+					fn()
+					tt.Frame()
+				case <-time.After(5 * time.Second):
+					t.Fatalf("no response: %q", tt.Texts())
+				}
+			}
+			tt.Frame()
+			click("Commit")
+			click("Committing...")
+			click("Push and set upstream")
+			switch tc.name {
+			case "workspace changed":
+				s.gitp.leave(a, s)
+				s.wsID, s.gitp.ws = "next", "next"
+				s.gitp.status = &api.ArtGitStatus{IsGitRepo: true, Branch: new("topic")}
+				s.gitp.msg = "new draft"
+			case "branch changed":
+				s.gitp.status.Branch = new("other")
+			}
+			finish()
+			if commits.Load() != 1 || pushes.Load() != 0 || tt.HasText("Retry push") != tc.retry ||
+				(tc.notice != "" && !tt.HasText(tc.notice)) || tt.HasText("The commit was saved locally. Push failed.") {
+				t.Fatalf("commits=%d pushes=%d, %q", commits.Load(), pushes.Load(), tt.Texts())
+			}
+			if tc.name == "workspace changed" {
+				if s.gitp.msg != "new draft" {
+					t.Fatal("late commit changed the next workspace")
+				}
+				return
+			}
+			if tc.name == "commit failed" {
+				if s.gitp.msg != "changes" {
+					t.Fatal("failed commit lost the draft")
+				}
+				return
+			}
+			if s.gitp.msg != "" {
+				t.Fatal("successful commit left the message ready to resubmit")
+			}
+			if !tc.retry {
+				return
+			}
+			if tc.name == "changed before retry" && !tt.HasText("non-fast-forward") {
+				t.Fatal("missing push error details")
+			}
+			click("Retry push")
+			click("Retry push")
+			click("Push and set upstream")
+			finish()
+			want := int32(1)
+			switch tc.name {
+			case "changed before retry":
+				want = 0
+				if !tt.HasText(check) {
+					t.Fatalf("missing checkout warning: %q", tt.Texts())
+				}
+			case "rejected":
+				if !tt.HasText("still rejected") || pushes.Load() != 1 {
+					t.Fatalf("retry lost the commit or duplicated the push: %q", tt.Texts())
+				}
+				click("Push and set upstream")
+				finish()
+				want = 2
+			}
+			if commits.Load() != 1 || pushes.Load() != want || tt.HasText("Retry push") || tt.HasText(failed) {
+				t.Fatalf("after retry: commits=%d pushes=%d, %q", commits.Load(), pushes.Load(), tt.Texts())
+			}
+		})
+	}
+}

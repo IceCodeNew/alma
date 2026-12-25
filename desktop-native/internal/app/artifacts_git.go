@@ -53,6 +53,7 @@ type artGitState struct {
 	committing bool
 	generating bool
 	commitErr  string
+	unpushed   *artGUnpushed
 	focusMsg   bool
 
 	// GitChangesSection
@@ -248,6 +249,7 @@ func (a *App) artGRefresh(s *artState, fetch bool) {
 				if st.lastBranch != "" {
 					st.histAt = time.Time{}
 				}
+				st.unpushed = nil
 				st.lastBranch = b
 			}
 		}
@@ -375,6 +377,9 @@ func (a *App) artGMain(c *ui.Context, p *theme.Palette, s *artState) {
 	canPR := st.worktree && st.gh != nil && st.gh.IsAuthenticated
 	ui.Scroll(c.Key("art-git-scroll")).TrackScroll(&st.sc).Grow(1).Shrink(1).MinHeight(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Padding(9.75).Gap(13).MinWidth(0).Children(func() {
+			if st.unpushed != nil {
+				a.artGPushNotice(c, p, s)
+			}
 			if canPR && st.wtBranch != "" {
 				a.artGPRSection(c, p, s)
 			}
