@@ -1069,6 +1069,8 @@
 "Copied" = "已复制";
 "Chat deleted" = "已删除对话";
 "%lld chats deleted" = "已删除 %lld 个对话";
+"Chat archived" = "已归档对话";
+"%lld chats archived" = "已归档 %lld 个对话";
 
 /* herdr chat, second design */
 "Stopping…" = "正在停止…";

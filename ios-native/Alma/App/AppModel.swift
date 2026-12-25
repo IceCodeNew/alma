@@ -1782,6 +1782,35 @@ final class AppModel {
         await setThreadStatus(id, to: "archived")
     }
 
+    func canArchive(_ t: ChatThread) -> Bool { !t.isArchived && !t.isGenerating && !hasActiveSubagent(t.id) }
+
+    /// Archives picked chats Leads-first so cascade and Undo preserve original statuses.
+    func archiveThreads(_ ids: Set<String>) async -> (undo: [String], count: Int) {
+        let can = Set(threads.filter { ids.contains($0.id) && canArchive($0) }.map(\.id))
+        var undo: [String] = []
+        for id in Self.leadsFirst(threads, can) {
+            guard let t = threads.first(where: { $0.id == id }), canArchive(t) else { continue }
+            await archiveThread(id)
+            if threads.first(where: { $0.id == id })?.isArchived == true { undo.append(id) }
+        }
+        return (undo, threads.filter { can.contains($0.id) && $0.isArchived }.count)
+    }
+
+    static func leadsFirst(_ threads: [ChatThread], _ ids: Set<String>) -> [String] {
+        let parents = Dictionary(threads.map { ($0.id, $0.leadParentId) }, uniquingKeysWith: { a, _ in a })
+        func above(_ id: String) -> Int {
+            var n = 0, seen: Set<String> = [id], up = parents[id] ?? nil
+            while let lead = up, seen.insert(lead).inserted {
+                if ids.contains(lead) { n += 1 }
+                up = parents[lead] ?? nil
+            }
+            return n
+        }
+        return threads.filter { ids.contains($0.id) }.enumerated()
+            .map { (id: $1.id, above: above($1.id), place: $0) }
+            .sorted { ($0.above, $0.place) < ($1.above, $1.place) }.map(\.id)
+    }
+
     /// Back out of Archived, under the GTD status it had before
     /// (`metadata.archivedFrom`, Inbox when unknown), as the desktop's
     /// Unarchive does. Applied here at once; the Mac's `thread_updated`

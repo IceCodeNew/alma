@@ -1954,6 +1954,17 @@ class AppModel {
     /** Archive a chat (same `gtdStatus = "archived"` + `archivedFrom` as desktop). */
     suspend fun archiveThread(id: String) = setThreadStatus(id, "archived")
 
+    fun canArchive(t: ChatThread): Boolean = !t.isArchived && !t.isGenerating && !hasActiveSubagent(t.id)
+
+    /** Archives picked chats Leads-first so cascade and Unarchive preserve original statuses. */
+    suspend fun archiveThreads(ids: Set<String>) {
+        val can = threads.filter { it.id in ids && canArchive(it) }.mapTo(HashSet()) { it.id }
+        for (id in leadsFirst(threads, can)) {
+            val t = threads.firstOrNull { it.id == id } ?: continue
+            if (canArchive(t)) archiveThread(id)
+        }
+    }
+
     /** Back out of Archived, under the GTD status it had before
      *  (`metadata.archivedFrom`, Inbox when unknown), as the desktop's
      *  Unarchive does. Applied here at once; the computer's
@@ -2684,6 +2695,19 @@ internal fun isHerdrFollowUp(thread: JsonValue): Boolean {
  *  difference applies to (`api.listing`) keeps every row. */
 internal fun listed(list: List<ChatThread>): List<ChatThread> =
     list.filter { !it.isHidden }.sortedByDescending { it.updatedAt }
+
+internal fun leadsFirst(threads: List<ChatThread>, ids: Set<String>): List<String> {
+    val parents = threads.associate { it.id to it.leadParentId }
+    fun above(id: String): Int {
+        var n = 0; val seen = hashSetOf(id); var up = parents[id]
+        while (up != null && seen.add(up)) {
+            if (up in ids) n++
+            up = parents[up]
+        }
+        return n
+    }
+    return threads.filter { it.id in ids }.map { it.id }.sortedBy(::above)
+}
 
 /** [AppModel.threads] after a thread_created or thread_updated of [t]. A bot
  *  room member's own thread, or a team channel, is never listed, and one that
