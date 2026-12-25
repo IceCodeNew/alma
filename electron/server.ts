@@ -613,7 +613,7 @@ import { generateImageInGo, useGoImageGen, type GoImageBranch } from './go-image
 import { gateSkillTool, searchableBuiltins } from './turn-skill-gate';
 import { goSkillAnalysisOn, useGoSkillAnalysis } from './go-skill-analysis';
 import { goMemoryRetrievalOn, retrieveMemoriesInGo, useGoMemoryRetrieval, type MemoryRetrievalProgress } from './go-memory-retrieval';
-import { formatMcpMemories, mcpMemorySearch, mcpMemoryServer } from './mcpMemory';
+import { formatMcpMemories, mcpMemorySearch, mcpMemoryServer, threadProjectFolder } from './mcpMemory';
 import { analyzeToolsForMessage, toolPicksOrFallback, type ToolAnalysisProgress, type ToolAnalysisResult, type ContextMessage, type AnalyzableToolKey } from './tool-analysis';
 import { analyzeSkillsForMessage, type SkillAnalysisProgress, type SkillAnalysisResult, skillsToSkillInfo } from './skill-analysis';
 import { shouldEnablePresentationSkill } from './presentation-routing';
@@ -26607,7 +26607,7 @@ English only. Match the storage format. No quotes around output.`,
         onProgress?.({ stage: 'retrieving', message: 'Retrieving memories...' });
         const beside = this.activityBeside(server, userMessage);
         try {
-            const found = await mcpMemorySearch(server, userMessage, memorySettings.maxRetrievedMemories);
+            const found = await mcpMemorySearch(server, userMessage, memorySettings.maxRetrievedMemories, undefined, threadProjectFolder(threadId));
             if (found === null) throw new Error(`${server} is not connected or has no memory search tool`);
             const activity = await beside;
             const usedMemories = [...found.map(m => ({ id: m.id, content: m.content })), ...activity.usedMemories];
