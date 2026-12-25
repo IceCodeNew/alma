@@ -218,21 +218,28 @@ export async function applyAcpSessionEffort(model: AcpLanguageModelLike, effort:
 // Fast (Codex's fast service tier)
 //
 // codex-acp (@agentclientprotocol/codex-acp, FastModeConfig.ts) advertises it as a
-// select with id "fast-mode", category "speed" and values "off"/"on", only while the
-// current model has a fast speed tier; each prompt then runs with serviceTier "fast".
+// select with id "fast-mode" and category "speed", only while the current model has a
+// fast speed tier; each prompt then runs with serviceTier "fast". Its values are
+// "off"/"on" up to 2.15, and "off"/"fast", with "ultrafast" for some models, since 2.16.
 // (A client that declares boolean config options gets a boolean instead; Alma does not.)
 // Like the effort, the option belongs to the model and is applied after it.
 // ---------------------------------------------------------------------------
 
-/** The agent's Fast switch (a "speed" / "fast-mode" select offering on and off), if advertised. */
+/** What turns the option on: "fast" (codex-acp 2.16 and newer) or "on"; undefined for one that is no Fast switch. */
+function fastOnValue(option: AcpConfigOption): string | undefined {
+    const values = optionValues(option);
+    if (!values.includes('off')) return undefined;
+    return ['fast', 'on'].find(v => values.includes(v));
+}
+
+/** The agent's Fast switch (a "speed" / "fast-mode" select offering off and fast, or on), if advertised. */
 export function findFastConfigOption(sessionResponse: AcpSessionResponseLike | null | undefined): AcpConfigOption | undefined {
     const options = sessionResponse?.configOptions;
     if (!Array.isArray(options)) return undefined;
     return options.find(o => {
         if (!o || typeof o.id !== 'string' || (o.type !== undefined && o.type !== 'select')) return false;
         if (o.category !== 'speed' && o.id !== 'fast-mode') return false;
-        const values = optionValues(o);
-        return values.includes('on') && values.includes('off');
+        return fastOnValue(o) !== undefined;
     });
 }
 
@@ -249,7 +256,7 @@ export function acpSupportsFast(sessionResponse: AcpSessionResponseLike | null |
 export async function applyAcpSessionFast(model: AcpLanguageModelLike, fast: boolean): Promise<AcpEffortApplyResult> {
     const option = findFastConfigOption(model.sessionResponse);
     if (!option) return 'unsupported';
-    const value = fast ? 'on' : 'off';
+    const value = fast ? (fastOnValue(option) as string) : 'off';
     if (option.currentValue === value) return 'unchanged';
     const connection = model.connection;
     const sessionId = model.sessionId;

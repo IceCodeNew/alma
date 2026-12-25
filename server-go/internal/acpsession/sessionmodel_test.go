@@ -363,6 +363,29 @@ func TestPinSyncFast(t *testing.T) {
 	}
 }
 
+// codex-acp 2.16 renamed the option's values: off, fast and, for some models,
+// ultrafast. An option Alma didn't know lost the chat its Fast switch.
+func TestSyncFastWithSpeedValues(t *testing.T) {
+	speeds := func(cur string) []ConfigOption {
+		return []ConfigOption{{ID: "fast-mode", Name: "Speed", Category: "speed", Type: "select", CurrentValue: cur,
+			Options: []SelectValue{{Value: "off"}, {Value: "fast"}, {Value: "ultrafast"}}}}
+	}
+	m := &fakeModel{sid: "s1", resp: &SessionResponse{SessionID: "s1", ConfigOptions: speeds("off")}}
+	if !SupportsFast(m.resp) {
+		t.Fatal("the off/fast/ultrafast select is not taken for Fast")
+	}
+	for _, step := range []struct {
+		fast bool
+		want string
+	}{{true, "fast"}, {false, "off"}} {
+		if res, err := ApplySessionFast(context.Background(), m, step.fast); err != nil || res != EffortApplied {
+			t.Fatalf("fast %v: %v %v", step.fast, res, err)
+		}
+		m.lastSet(t, setCall{"s1", "fast-mode", step.want})
+		m.resp.ConfigOptions = speeds(step.want)
+	}
+}
+
 func TestPersistentEffortLevel(t *testing.T) {
 	astra := []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"}
 	got := AlmaEffortLevels(astra)

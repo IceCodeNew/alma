@@ -409,6 +409,25 @@ describe('acp-session-model', () => {
             expect(state.fast).toBe('off');
         });
 
+        // codex-acp 2.16 renamed the option's values: off, fast and, for some models, ultrafast.
+        it('knows the off/fast/ultrafast select too', async () => {
+            const speeds = (currentValue: string): AcpConfigOption[] => [
+                { id: 'fast-mode', name: 'Speed', category: 'speed', type: 'select', currentValue, options: [{ value: 'off' }, { value: 'fast' }, { value: 'ultrafast' }] },
+            ];
+            const setSessionConfigOption = vi.fn(async ({ value }: { sessionId: string; configId: string; value: string }) => ({ configOptions: speeds(value) }));
+            const model: AcpLanguageModelLike = {
+                sessionId: 's1',
+                sessionResponse: { sessionId: 's1', configOptions: speeds('off') },
+                currentModelId: null,
+                connection: { setSessionConfigOption },
+            };
+            expect(acpSupportsFast(model.sessionResponse)).toBe(true);
+            await applyAcpSessionFast(model, true);
+            expect(setSessionConfigOption).toHaveBeenLastCalledWith({ sessionId: 's1', configId: 'fast-mode', value: 'fast' });
+            await applyAcpSessionFast(model, false);
+            expect(setSessionConfigOption).toHaveBeenLastCalledWith({ sessionId: 's1', configId: 'fast-mode', value: 'off' });
+        });
+
         it('re-applies the model, the effort, then Fast to a session the provider opens later', async () => {
             const { model, setSessionConfigOption } = fakeCodexModel();
             await model.startSession!();

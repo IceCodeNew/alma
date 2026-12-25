@@ -324,18 +324,31 @@ func ApplySessionEffort(ctx context.Context, m ModelTarget, effort string) (Effo
 // ---- Fast (acp-session-model.ts: syncAcpSessionFast) ----
 //
 // codex-acp (@agentclientprotocol/codex-acp, FastModeConfig.ts) advertises
-// Codex's fast service tier as a select with id "fast-mode", category
-// "speed" and values "off"/"on", only while the current model has a fast
-// speed tier; each prompt then runs with serviceTier "fast". Like the
+// Codex's fast service tier as a select with id "fast-mode" and category
+// "speed", only while the current model has a fast speed tier; each prompt
+// then runs with serviceTier "fast". Its values are "off"/"on" up to 2.15,
+// and "off"/"fast", with "ultrafast" for some models, since 2.16. Like the
 // effort, it belongs to the model and is applied after it.
 
-const (
-	fastOn  = "on"
-	fastOff = "off"
-)
+const fastOff = "off"
+
+// fastOnValue is what turns o on: "fast" (codex-acp 2.16 and newer) or "on",
+// "" for an option that is no Fast switch.
+func fastOnValue(o *ConfigOption) string {
+	vs := optionValues(o)
+	if !contains(vs, fastOff) {
+		return ""
+	}
+	for _, v := range []string{"fast", "on"} {
+		if contains(vs, v) {
+			return v
+		}
+	}
+	return ""
+}
 
 // FindFastConfigOption is findFastConfigOption: a select with category
-// "speed" or id "fast-mode" that offers on and off.
+// "speed" or id "fast-mode" that offers off and fast (or on).
 func FindFastConfigOption(r *SessionResponse) *ConfigOption {
 	if r == nil {
 		return nil
@@ -345,7 +358,7 @@ func FindFastConfigOption(r *SessionResponse) *ConfigOption {
 		if !isSelect(o) || (o.Category != "speed" && o.ID != "fast-mode") {
 			continue
 		}
-		if vs := optionValues(o); contains(vs, fastOn) && contains(vs, fastOff) {
+		if fastOnValue(o) != "" {
 			return o
 		}
 	}
@@ -366,7 +379,7 @@ func ApplySessionFast(ctx context.Context, m ModelTarget, fast bool) (EffortResu
 	}
 	value := fastOff
 	if fast {
-		value = fastOn
+		value = fastOnValue(o)
 	}
 	if o.CurrentValue == value {
 		return EffortUnchanged, nil
