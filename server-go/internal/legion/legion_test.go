@@ -682,6 +682,62 @@ func TestSecondScaffoldUsesVeterans(t *testing.T) {
 	wantErr(t, err, "fresh scaffold")
 }
 
+// Two projects, one squad: a chat in the other project must not get it (X:
+// @0x0000001b). A folder in the project, a link to it and a git worktree of
+// it are the project.
+func TestSquadOfAnotherProjectIsNotTaken(t *testing.T) {
+	r := newRig(t)
+	s := r.scaffold(obj("projectId", "p1"))
+	id, name, cwd := at(s, "id"), at(s, "name").(string), at(s, "cwd").(string)
+	other := filepath.Join(r.dir, "blog")
+	tree := filepath.Join(r.dir, "shop-fix")
+	near := cwd + "-old"
+	for _, d := range []string{other, near, filepath.Join(tree, "server"), filepath.Join(cwd, ".git", "worktrees", "shop-fix")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(tree, ".git"), []byte("gitdir: "+filepath.Join(cwd, ".git", "worktrees", "shop-fix")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{other, near, r.dir} {
+		_, err := r.svc.Squad(obj("cwd", d))
+		wantErr(t, err, "no squad for "+d)
+		wantErr(t, err, name)
+		_, err = r.svc.Deploy(context.Background(), obj("cwd", d, "task", "Write a post", "lead", "alma:t1"))
+		wantErr(t, err, "no squad for "+d)
+	}
+	if n := len(list(at(must(t, func() any { v, _ := r.svc.Ops(obj()); return v }(), nil), "ops"))); n != 0 {
+		t.Fatalf("%d operations started", n)
+	}
+	in := []string{cwd, filepath.Join(cwd, "server"), tree, filepath.Join(tree, "server")}
+	link := filepath.Join(r.dir, "link")
+	if os.Symlink(cwd, link) == nil {
+		in = append(in, link, filepath.Join(link, "web"))
+	}
+	for _, d := range in {
+		v, err := r.svc.Squad(obj("cwd", d))
+		if at(must(t, v, err), "id") != id {
+			t.Fatalf("%s: another squad", d)
+		}
+	}
+	// By name from anywhere, and the only one for a caller that is nowhere.
+	v, err := r.svc.Squad(obj("cwd", other, "squad", name))
+	if at(must(t, v, err), "id") != id {
+		t.Fatal("not by name")
+	}
+	v, err = r.svc.Squad(obj())
+	if at(must(t, v, err), "id") != id {
+		t.Fatal("not the only one")
+	}
+	// The other project gets its own.
+	b := r.scaffold(obj("cwd", other))
+	v, err = r.svc.Squad(obj("cwd", other))
+	if at(b, "id") == id || at(must(t, v, err), "id") != at(b, "id") {
+		t.Fatal("the other project has no squad of its own")
+	}
+}
+
 func TestDeployAndWin(t *testing.T) {
 	r := newRig(t)
 	s := r.scaffold(obj("projectId", "p1", "template", "light"))

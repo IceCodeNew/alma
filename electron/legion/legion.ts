@@ -82,6 +82,7 @@ import {
     type MemberState,
     type Service,
 } from './battle';
+import { noSquadHere, squadAt } from './place';
 
 export class LegionError extends Error {
     constructor(
@@ -303,18 +304,28 @@ export class LegionService {
         return u;
     }
 
-    /** A squad by id or name; with none given, the only one, or the one for `cwd`. */
+    /**
+     * A squad by id or name; with none given, the one for `cwd`. The only
+     * squad there is stands in for a caller that says nothing of where it is,
+     * never for one in another project: a chat in B that ran `alma legion
+     * deploy` became the commander of A's squad, its members at work in A's
+     * folder and their reports in B's chat (X: @0x0000001b).
+     */
     private findSquad(v: unknown, cwd?: string): Squad {
         const k = str(v);
         const all = this.store.squads;
-        let s: Squad | undefined;
-        if (k) s = all.find(x => x.id === k) ?? all.find(x => x.name.toLowerCase() === k.toLowerCase());
-        else {
-            if (cwd) s = all.filter(x => cwd === x.cwd || cwd.startsWith(x.cwd + path.sep)).sort((a, b) => b.cwd.length - a.cwd.length)[0];
-            if (!s && all.length === 1) s = all[0];
+        if (k) {
+            const s = all.find(x => x.id === k) ?? all.find(x => x.name.toLowerCase() === k.toLowerCase());
+            if (!s) throw new LegionError(404, `no squad ${k}`);
+            return s;
         }
-        if (!s) throw new LegionError(404, k ? `no squad ${k}` : 'which squad? (pass --squad)');
-        return s;
+        if (cwd) {
+            const s = squadAt(all, cwd);
+            if (!s) throw new LegionError(404, noSquadHere(all, cwd));
+            return s;
+        }
+        if (all.length === 1) return all[0];
+        throw new LegionError(404, 'which squad? (pass --squad)');
     }
 
     private findOp(v: unknown, lead?: string): Op {

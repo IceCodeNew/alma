@@ -85,6 +85,61 @@ func (f *lgFakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// TestLegionOpensAtTheProjectInView: two projects with a squad each. Opened
+// from a chat of the second, the page shows the second's, whatever squad was
+// looked at last, and the deploy dialog names its folder (X: @0x0000001b).
+func TestLegionOpensAtTheProjectInView(t *testing.T) {
+	t.Setenv("ALMA_NATIVE_PREFS", filepath.Join(t.TempDir(), "ui-prefs.json"))
+	a := New()
+	defer a.cancel()
+	a.client = api.NewClient("http://127.0.0.1:1")
+	a.sb.workspaces = []api.Workspace{{ID: "p1", Path: "/x/shop", Name: "shop"}, {ID: "p2", Path: "/x/blog", Name: "blog"}, {ID: "p3", Path: "/x/notes", Name: "notes"}}
+	p1, p2, p3 := "p1", "p2", "p3"
+	a.threads = []api.Thread{{ID: "t1", WorkspaceID: &p1}, {ID: "t2", WorkspaceID: &p2}, {ID: "t3", WorkspaceID: &p3}}
+	squads := []api.LegionSquad{{ID: "sq1", Name: "main", Cwd: "/x/shop", ProjectID: &p1}, {ID: "sq2", Name: "main 2", Cwd: "/x/blog"}}
+	open := func(chat string) *lgState {
+		a.cv.page, a.current = "", chat
+		a.lgOpen()
+		return a.lg()
+	}
+
+	st := open("t1")
+	st.squads = squads
+	a.lgPickOf(st)
+	a.lgSelect("sq1") // looked at last
+	if st = open("t2"); st.squadID != "sq2" || st.place != "p2" {
+		t.Fatalf("from blog: squad %q, place %q", st.squadID, st.place)
+	}
+	// The squads come after the page is open.
+	st.squads, st.squadID = nil, "sq1"
+	if st = open("t2"); st.squadID != "sq1" {
+		t.Fatalf("picked %q with no squads read", st.squadID)
+	}
+	st.squads = squads
+	a.lgPickOf(st)
+	if st.squadID != "sq2" {
+		t.Fatalf("squads read after: %q", st.squadID)
+	}
+	// A squad picked on the page stays when the list is read again.
+	a.lgSelect("sq1")
+	a.lgPickOf(st)
+	if st.squadID != "sq1" {
+		t.Fatalf("the person's pick was taken back: %q", st.squadID)
+	}
+	// A project with no squad keeps the last one, and says whose it is.
+	if st = open("t3"); st.squadID != "sq1" || st.place != "p3" {
+		t.Fatalf("from notes: squad %q, place %q", st.squadID, st.place)
+	}
+	for dir, want := range map[string]bool{"/x/blog": true, "/x/blog/a": true, "/x/blog-old": false, "/x": false, `C:\w\blog`: false} {
+		if lgUnder(dir, "/x/blog") != want {
+			t.Errorf("lgUnder(%q) = %v", dir, !want)
+		}
+	}
+	if !lgUnder(`C:\w\blog\a`, `C:\w\blog`) || lgUnder("/x", "") {
+		t.Error("lgUnder: windows or empty root")
+	}
+}
+
 // TestLegionAssembleAndDeploy: the empty page assembles the project's
 // squad in one click, shows it (scaffold bar, members, objectives,
 // orders), and Deploy opens the commander's chat; a
@@ -162,7 +217,7 @@ func TestLegionAssembleAndDeploy(t *testing.T) {
 	if err := tt.Click("Deploy"); err != nil {
 		t.Fatal(err)
 	}
-	run("the deploy dialog", func() bool { return a.lg().deploy.open && tt.HasText("Deploy alma") })
+	run("the deploy dialog", func() bool { return a.lg().deploy.open && tt.HasText("Deploy alma") && tt.HasText("/x/alma") })
 	a.lg().deploy.task = "Ship offline mode"
 	tt.Frame()
 	shot("legion-deploy.png")

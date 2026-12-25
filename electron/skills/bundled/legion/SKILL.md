@@ -46,10 +46,12 @@ is not found).
 
 ## Commanding an operation
 
-1. `alma legion deploy "<task>"` (in the squad's project; `--squad` when there
-   are several) and follow the orders it prints, step by step: scout, plan,
-   rounds, debrief. Messages wrapped in `<legion-op>` come from the battle
-   panel: the user's go, their answers, swaps, reinforcements, pauses.
+1. `alma legion deploy "<task>"` in the folder of the project the task is for: its
+   squad is the one sent. If that project has none, make one there with
+   `alma legion init`; name another project's with `--squad` only when the
+   user asks for it. Then follow the orders it prints, step by step: scout,
+   plan, rounds, debrief. Messages wrapped in `<legion-op>` come from the
+   battle panel: the user's go, their answers, swaps, reinforcements, pauses.
 2. Start members only with `alma legion spawn`, never `alma lead spawn`, so
    each runs with exactly its unit's agent, model and computer. Give each a
    complete brief. Do not do a member's work yourself.

@@ -499,46 +499,37 @@ func (s *Service) findUnit(v any) (*Unit, error) {
 	return nil, lerr(404, strings.TrimSpace("no unit "+k))
 }
 
-// findSquad is a squad by id or name; with none given, the one for cwd or
-// the only one.
+// findSquad is a squad by id or name; with none given, the one for cwd. The
+// only squad there is stands in for a caller that says nothing of where it
+// is, never for one in another project: a chat in B that ran `alma legion
+// deploy` became the commander of A's squad, its members at work in A's
+// folder and their reports in B's chat (X: @0x0000001b).
 func (s *Service) findSquad(v any, cwd string) (*Squad, error) {
 	k := str(v)
 	all := s.st.Squads
-	var found *Squad
 	if k != "" {
 		for _, x := range all {
 			if x.ID == k {
-				found = x
-				break
+				return x, nil
 			}
 		}
-		if found == nil {
-			for _, x := range all {
-				if strings.EqualFold(x.Name, k) {
-					found = x
-					break
-				}
+		for _, x := range all {
+			if strings.EqualFold(x.Name, k) {
+				return x, nil
 			}
 		}
-	} else {
-		if cwd != "" {
-			for _, x := range all {
-				if (cwd == x.Cwd || strings.HasPrefix(cwd, x.Cwd+string(filepath.Separator))) && (found == nil || len(x.Cwd) > len(found.Cwd)) {
-					found = x
-				}
-			}
-		}
-		if found == nil && len(all) == 1 {
-			found = all[0]
-		}
+		return nil, lerr(404, "no squad "+k)
 	}
-	if found == nil {
-		if k != "" {
-			return nil, lerr(404, "no squad "+k)
+	if cwd != "" {
+		if x := squadAt(all, cwd); x != nil {
+			return x, nil
 		}
-		return nil, lerr(404, "which squad? (pass --squad)")
+		return nil, lerr(404, noSquadHere(all, cwd))
 	}
-	return found, nil
+	if len(all) == 1 {
+		return all[0], nil
+	}
+	return nil, lerr(404, "which squad? (pass --squad)")
 }
 
 func (s *Service) findOp(v any, lead string) (*Op, error) {

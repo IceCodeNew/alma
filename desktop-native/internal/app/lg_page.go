@@ -53,6 +53,7 @@ type lgState struct {
 	prefRead          bool
 
 	place      string // the project a new squad is assembled for
+	toPlace    bool   // just opened: show the place's squad once the squads are in
 	assembling bool   // the assemble panel over existing squads (New squad)
 	busy       string // the action in flight: scaffold, blank, template, undo, delete, debrief
 
@@ -285,16 +286,11 @@ func (a *App) lgPickOf(st *lgState) {
 			artPrefGet(lgLastPrefKey(st.host), &st.squadID)
 		}
 	}
+	a.lgToPlace(st)
 	if st.squad() != nil {
 		return
 	}
-	st.squadID = ""
-	for _, s := range st.squads {
-		if s.ProjectID != nil && *s.ProjectID == st.place && st.place != "" {
-			st.squadID = s.ID
-			break
-		}
-	}
+	st.squadID = a.lgSquadForPlace(st)
 	if st.squadID == "" && len(st.squads) > 0 {
 		st.squadID = st.squads[0].ID
 	}
@@ -314,7 +310,7 @@ func (a *App) lgSelect(id string) {
 }
 
 func (a *App) lgSelectOf(st *lgState, id string) {
-	st.squadID, st.debrief, st.assembling = id, nil, false
+	st.squadID, st.debrief, st.assembling, st.toPlace = id, nil, false, false
 	artPrefSet(lgLastPrefKey(st.host), id)
 }
 
@@ -443,27 +439,79 @@ func (a *App) lgAddProject() {
 	}, nil)
 }
 
-// lgOpen opens the page, with the project the person was in on that
-// computer as the place a new squad is for.
+// lgOpen opens the page at the project the person was in on that computer:
+// its squad when it has one, and the place a new squad is for. The squad
+// last looked at is only for coming from nowhere in particular: opened from
+// project B, the page showed A's, and a task sent there went to A (X:
+// @0x0000001b).
 func (a *App) lgOpen() {
 	st := a.lg()
-	if target := a.lgApp(); target != nil {
-		if id := target.ux53OpenProject(); id != "" {
-			st.place = id
-		} else if id := target.ux39Active(); id != "" {
-			st.place = id
-		}
-	}
-	if s := st.squadForPlace(); s != "" && !st.prefRead {
-		st.squadID = s
+	if id, seen := a.lgPlaceNow(); id != "" {
+		st.place, st.toPlace = id, seen && a.cvRoute() != lgRoute
+		a.lgToPlace(st)
 	}
 	a.navigate(lgRoute)
 }
 
-func (st *lgState) squadForPlace() string {
+// lgPlaceNow is the project the person is in: the shown agent's folder's,
+// else the open chat's, else the one the list keeps to; "" for none. seen
+// is false for a chat left behind on Alma's side while herdr's is shown.
+func (a *App) lgPlaceNow() (id string, seen bool) {
+	target := a.lgApp()
+	if target == nil {
+		return "", false
+	}
+	if h, pane, ok := herdr.AgentsRoute(a.cvRoute()); ok && pane != "" {
+		dir, best := a.hdsPaneCwd(h, pane), ""
+		for _, w := range a.lgProjects() {
+			if lgUnder(dir, w.Path) && len(w.Path) > len(best) {
+				best, id = w.Path, w.ID
+			}
+		}
+		return id, true
+	}
+	seen = !herdr.IsAgentsPath(a.cvRoute())
+	if id = target.ux53OpenProject(); id != "" {
+		return id, seen
+	}
+	return target.ux39Active(), seen
+}
+
+// lgUnder reports whether dir is root or in it.
+func lgUnder(dir, root string) bool {
+	rest, ok := strings.CutPrefix(dir, strings.TrimRight(root, `/\`))
+	return ok && root != "" && (rest == "" || rest[0] == '/' || rest[0] == '\\')
+}
+
+// lgToPlace shows the place's squad, once, after the page is opened there.
+func (a *App) lgToPlace(st *lgState) {
+	if !st.toPlace || len(st.squads) == 0 {
+		return
+	}
+	st.toPlace = false
+	if id := a.lgSquadForPlace(st); id != "" && id != st.squadID {
+		st.squadID, st.debrief, st.assembling = id, nil, false
+	}
+}
+
+// lgSquadForPlace is the squad of the place, by its project or its folder.
+func (a *App) lgSquadForPlace(st *lgState) string {
+	if st.place == "" {
+		return ""
+	}
 	for _, s := range st.squads {
-		if s.ProjectID != nil && *s.ProjectID == st.place && st.place != "" {
+		if s.ProjectID != nil && *s.ProjectID == st.place {
 			return s.ID
+		}
+	}
+	for _, w := range a.lgProjects() {
+		if w.ID != st.place {
+			continue
+		}
+		for _, s := range st.squads {
+			if s.Cwd == w.Path {
+				return s.ID
+			}
 		}
 	}
 	return ""
@@ -1176,12 +1224,12 @@ func (a *App) lgDeployDialog(c *ui.Context, p *theme.Palette) {
 			})
 		}()
 	}
-	name := ""
+	name, folder := "", ""
 	if s != nil {
-		name = s.Name
+		name, folder = s.Name, c1ArtShowPath(s.Cwd)
 	}
 	bdDialog(c, p, "lg-deploy-dlg", &f.pres, f.open, close, 480, func() {
-		g4DlgHeader(c, p, i18n.T("legion.deployTitle", "Deploy {{name}}", "name", name), "")
+		g4DlgHeader(c, p, i18n.T("legion.deployTitle", "Deploy {{name}}", "name", name), folder)
 		ui.Column(c).Gap(10).Padding(6.5, 19.5).Children(func() {
 			in := g3Textarea(c.Key("lg-task"), p, &f.task, i18n.T("legion.taskPlaceholder", "What is the operation? e.g. Ship offline mode for the iOS app"), 8)
 			if f.pres.entering {

@@ -220,6 +220,29 @@ describe('LegionService', () => {
         expect(svc.roster().units).toHaveLength(0);
     });
 
+    it('a chat in another project does not get the only squad there is (X: @0x0000001b)', async () => {
+        const s = await svc.scaffold({ projectId: 'p1' });
+        const other = path.join(dir, 'blog');
+        const tree = path.join(dir, 'shop-fix');
+        const gitDir = path.join(proj, '.git', 'worktrees', 'shop-fix');
+        for (const d of [other, `${proj}-old`, path.join(tree, 'server'), gitDir]) fs.mkdirSync(d, { recursive: true });
+        fs.writeFileSync(path.join(tree, '.git'), `gitdir: ${gitDir}\n`);
+        for (const cwd of [other, `${proj}-old`, dir]) {
+            expect(() => svc.squad({ cwd })).toThrow(`no squad for ${cwd}`);
+            await expect(svc.deploy({ cwd, task: 'Write a post', lead: 'alma:t1' })).rejects.toThrow('shop squad');
+        }
+        expect(svc.ops().ops).toHaveLength(0);
+        fs.symlinkSync(proj, path.join(dir, 'link'));
+        // The folder, one in it, a link to it, a git worktree of it.
+        for (const cwd of [proj, path.join(proj, 'server'), path.join(dir, 'link', 'web'), tree, path.join(tree, 'server')]) expect(svc.squad({ cwd }).id).toBe(s.id);
+        // By name from anywhere, and the only one for a caller that is nowhere.
+        expect(svc.squad({ cwd: other, squad: 'shop squad' }).id).toBe(s.id);
+        expect(svc.squad({}).id).toBe(s.id);
+        const b = await svc.scaffold({ cwd: other });
+        expect(b.id).not.toBe(s.id);
+        expect(svc.squad({ cwd: other }).id).toBe(b.id);
+    });
+
     it('a second scaffold uses the first one’s units as veterans; undo keeps them', async () => {
         const a = await svc.scaffold({ cwd: proj, template: 'light' });
         svc.updateSquad({ squad: a.id, name: 'mine' });

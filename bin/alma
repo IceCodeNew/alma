@@ -7689,7 +7689,7 @@ The commander, during an operation (this conversation's; --op ID for another):
 Agents: alma, claude, codex, pi, omp, agy (both pi and omp launch coding sessions in Herdr).
 Bases: pass "local" (or "here"/"this") for this computer — do not pass your local hostname;
        "auto" picks by load/toolchain; or pass a paired remote computer's id/label from \`alma legion bases\`.
-Without --squad: the squad for this folder, or the only one.`;
+Without --squad: the squad of the project this folder is in.`;
         if (!sub || sub === 'help' || sub === '--help' || sub === '-h') {
             console.log(usage);
             return;
