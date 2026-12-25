@@ -1212,6 +1212,7 @@ func New(cfg Config) *Server {
 			}
 			tr.RetryAttempt = s.entered.retake // G7 (d) step 5
 			tr.LocalRetry = s.idleRetry        // G25
+			tr.NextModel = s.nextFallbackModel
 			ths.TaskByToolCall = s.taskByToolCall
 			tr.FixStuck = ths.FixStuckToolStates                   // G25
 			tr.DiscardFailed = ths.DiscardFailedAssistant          // G25

@@ -625,13 +625,23 @@ func (t *turn) presendGenerating(ctx context.Context, model string) error {
 	if t.isAborted() {
 		return nil // the stop wrote the thread idle (see presend)
 	}
-	if _, err := t.r.DB().ExecContext(ctx, `UPDATE chat_threads SET is_generating = 1, model = ?, updated_at = ? WHERE id = ?`, model, jsISO(time.Now()), threadID); err != nil {
+	// A backup model (fallback.go) answers this turn only: the thread keeps
+	// the model it was given, and its next turn tries that one first.
+	backup := t.backupModel() != ""
+	set, args := "model = ?, ", []any{model, jsISO(time.Now()), threadID}
+	if backup {
+		set, args = "", args[1:]
+	}
+	if _, err := t.r.DB().ExecContext(ctx, `UPDATE chat_threads SET is_generating = 1, `+set+`updated_at = ? WHERE id = ?`, args...); err != nil {
 		return errors.New("presend: generating: " + err.Error())
 	}
 	ev := jsonx.NewObject()
 	ev.Set("id", threadID)
 	ev.Set("isGenerating", true)
 	ev.Set("model", model)
+	if backup {
+		ev.Set("ephemeralModel", true)
+	}
 	if err := t.r.Threads.Broadcast(ctx, "thread_generating", broadcastData(ev), nil); err != nil {
 		return err
 	}

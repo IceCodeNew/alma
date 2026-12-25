@@ -737,6 +737,10 @@ func (t *turn) postGenMetadata(o *nodebridge.TurnOutcome, resp *nodebridge.TurnF
 	if o.TurnEndReason != nil {
 		post.Set("turnEndReason", *o.TurnEndReason)
 	}
+	// Not Node's: the reply says so when a backup model wrote it (fallback.go).
+	if m := t.backupModel(); m != "" {
+		post.Set("fallbackModel", m)
+	}
 	return post, nil
 }
 

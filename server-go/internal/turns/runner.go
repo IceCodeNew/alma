@@ -201,6 +201,9 @@ type Runner struct {
 	RollbackReplacement func(ctx context.Context, threadID, targetID, replacementID string) *jsonx.Object
 	LocalRetry          func(ctx context.Context, threadID string, st nodebridge.TurnRetryState) (*nodebridge.TurnPrepareResponse, string)
 	RetakeGen           func(threadID, oldTurn, newTurn string) bool
+	// NextModel (fallback.go) is the model a generation of threadID goes on
+	// with when the last of tried failed for good; "" none.
+	NextModel func(ctx context.Context, threadID string, tried []string) string
 	// PushCall (lifecycle endgame F4, finishpush.go): a turn's finish or end
 	// state as a push on the bridge socket (threads.Service.PushTurnCall).
 	PushCall func(ctx context.Context, call string, body, out any) error
@@ -772,7 +775,7 @@ func (r *Runner) startWith(pp *nodebridge.TurnPrepareResponse, err error, claim 
 	if len(p.InsertOptions) > 0 && string(p.InsertOptions) != "null" {
 		t.insertOpts = append([]byte(nil), p.InsertOptions...) // rowlocal.go's shadow
 	}
-	if p.Retry != nil && (p.Retry.Attempt > 0 || p.Retry.Empty > 0) {
+	if p.Retry != nil && (p.Retry.Attempt > 0 || p.Retry.Empty > 0 || p.Retry.Model != "") {
 		// An outer retry broadcast `generation_retry` before starting this
 		// attempt; clear it as soon as the retry streams real output.
 		t.retryShown.Store(true)

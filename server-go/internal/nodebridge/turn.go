@@ -1025,6 +1025,11 @@ type TurnRetryState struct {
 	// turn.thinkingDisabledForGeneration, which outlives the attempt.
 	ThinkingRetries  int  `json:"thinkingRetries,omitempty"`
 	ThinkingDisabled bool `json:"thinkingDisabled,omitempty"`
+	// Model is the fallback model the generation moved to (chat.fallbackModels:
+	// turns/fallback.go), "" while it runs on the send's own; Tried are the
+	// models it left behind, the send's first.
+	Model string   `json:"model,omitempty"`
+	Tried []string `json:"tried,omitempty"`
 }
 
 // Retry branches (TurnFinishResponse.Retry).

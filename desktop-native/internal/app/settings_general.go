@@ -465,6 +465,11 @@ type modelPick struct {
 	// "Select Tool Model" (Memory's memory.toolModel); with a path set the
 	// auto-detected tool model is not the effective one.
 	path, placeholder string
+
+	// pick takes the chosen model instead of a setting's path; width is the
+	// popover's when its trigger is only a button.
+	pick  func(api.Model)
+	width float32
 }
 
 type pickRow struct {
@@ -702,7 +707,11 @@ func (a *App) modelPopover(c *ui.Context, p *theme.Palette, st *modelPick, trig 
 		if st.path != "" {
 			path = st.path
 		}
-		if r.useNone {
+		if st.pick != nil {
+			if r.model != nil {
+				st.pick(*r.model)
+			}
+		} else if r.useNone {
 			s.set(path, a2NoneValue(st.path)) // a2_modelpick.go
 		} else if r.model != nil {
 			s.set(path, r.model.Key())
@@ -713,7 +722,7 @@ func (a *App) modelPopover(c *ui.Context, p *theme.Palette, st *modelPick, trig 
 	sPopUp(st.open)
 	ui.PopoverBase(c, trig, &shown, func(panel ui.Element) {
 		panel.Margin(sgTight, 0, 0, 0)
-		popShadow(panel.Width(trig.Bounds().W).Radius(radiusMd).Clip().Background(p.Popover).Border(1, p.Border), p)
+		popShadow(panel.Width(max(trig.Bounds().W, st.width)).Radius(radiusMd).Clip().Background(p.Popover).Border(1, p.Border), p)
 		_, wh := c.Size()
 		ab := trig.Bounds()
 		if h := panel.Bounds().H; h > 0 {

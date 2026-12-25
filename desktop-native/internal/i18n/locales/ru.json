@@ -446,7 +446,8 @@
             "statusCountdown": "Ошибка сервера ({{code}}) · повтор через {{seconds}}с ({{attempt}}/{{max}})…",
             "statusRetrying": "Ошибка сервера ({{code}}) · повторная попытка ({{attempt}}/{{max}})…",
             "reasonCountdown": "{{reason}} · повтор через {{seconds}}с ({{attempt}}/{{max}})…",
-            "reasonRetrying": "{{reason}} · повторная попытка ({{attempt}}/{{max}})…"
+            "reasonRetrying": "{{reason}} · повторная попытка ({{attempt}}/{{max}})…",
+            "switching": "{{reason}} · переключение на {{model}}…"
         },
         "followBottom": "Следовать за концом",
         "followLiveReply": "Следовать за ответом",
@@ -1978,6 +1979,11 @@
                 "title": "Ожидание автовыбора инструментов и навыков",
                 "desc": "Дольше ответ не ждёт и начинается без выбора",
                 "seconds": "%s с"
+            },
+            "fallbackModels": {
+                "title": "Запасные модели",
+                "desc": "Если модель не может ответить, ответ продолжит следующая из списка",
+                "add": "Добавить модель"
             },
             "skillModel": {
                 "title": "Модель для выбора скиллов",

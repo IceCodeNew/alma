@@ -1548,7 +1548,7 @@ class ThreadModel private constructor(
                 setGeneratingLive(on)
                 if (on) {
                     stoppedUnprocessedSteerCount = 0
-                    retryStatus = null
+                    if (retryStatus?.staysWhenStarting(e.data["model"]?.string) != true) retryStatus = null
                     noteStreamActivity()
                 }
                 if (!on && reason != "reset") {

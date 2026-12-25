@@ -445,7 +445,8 @@
             "statusCountdown": "上游返回 {{code}}，{{seconds}} 秒后重试（第 {{attempt}}/{{max}} 次）…",
             "statusRetrying": "上游返回 {{code}}，正在第 {{attempt}}/{{max}} 次重试…",
             "reasonCountdown": "{{reason}}，{{seconds}} 秒后重试（第 {{attempt}}/{{max}} 次）…",
-            "reasonRetrying": "{{reason}}，正在第 {{attempt}}/{{max}} 次重试…"
+            "reasonRetrying": "{{reason}}，正在第 {{attempt}}/{{max}} 次重试…",
+            "switching": "{{reason}}，换用 {{model}}…"
         },
         "followBottom": "跟随底部",
         "followLiveReply": "跟随实时回复",
@@ -1970,6 +1971,11 @@
                 "title": "等待自动选择工具和技能",
                 "desc": "超过这个时间，回复不等选择结果直接开始",
                 "seconds": "%s 秒"
+            },
+            "fallbackModels": {
+                "title": "备用模型",
+                "desc": "模型无法回答时，按顺序换下一个接着答",
+                "add": "添加模型"
             },
             "skillModel": {
                 "title": "技能模型",

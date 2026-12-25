@@ -1676,7 +1676,7 @@ final class ThreadModel {
             isGenerating = on
             if on {
                 stoppedUnprocessedSteerCount = 0
-                retryStatus = nil
+                if retryStatus?.staysWhenStarting(e.data["model"]?.string) != true { retryStatus = nil }
                 noteStreamActivity()
             }
             if !on && reason != "reset" {

@@ -446,7 +446,8 @@
             "statusCountdown": "Upstream error ({{code}}) · retrying in {{seconds}}s ({{attempt}}/{{max}})…",
             "statusRetrying": "Upstream error ({{code}}) · retrying ({{attempt}}/{{max}})…",
             "reasonCountdown": "{{reason}} · retrying in {{seconds}}s ({{attempt}}/{{max}})…",
-            "reasonRetrying": "{{reason}} · retrying ({{attempt}}/{{max}})…"
+            "reasonRetrying": "{{reason}} · retrying ({{attempt}}/{{max}})…",
+            "switching": "{{reason}} · switching to {{model}}…"
         },
         "followBottom": "Follow bottom",
         "followLiveReply": "Follow live reply",
@@ -1972,6 +1973,11 @@
                 "title": "Wait for automatic tool and skill selection",
                 "desc": "A reply that would wait longer starts without the picks",
                 "seconds": "%s s"
+            },
+            "fallbackModels": {
+                "title": "Backup models",
+                "desc": "When a model can't answer, the next one here takes over",
+                "add": "Add model"
             },
             "skillModel": {
                 "title": "Skill Model",

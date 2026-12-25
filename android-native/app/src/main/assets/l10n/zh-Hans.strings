@@ -1566,6 +1566,7 @@
 "Upstream error (%lld) · retrying (%lld/%lld)…" = "上游返回 %1$lld，正在第 %2$lld/%3$lld 次重试…";
 "%@ · retrying in %llds (%lld/%lld)…" = "%1$@，%2$lld 秒后重试（第 %3$lld/%4$lld 次）…";
 "%@ · retrying (%lld/%lld)…" = "%1$@，正在第 %2$lld/%3$lld 次重试…";
+"%@ · switching to %@…" = "%1$@，换用 %2$@…";
 
 /* Project chat sort order */
 "Project Chat Order" = "项目聊天排序";

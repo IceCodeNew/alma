@@ -109,6 +109,7 @@ var chatAdvancedAnchors = map[string]bool{
 	"settings-chat-acp-idle-timeout": true,
 	"settings-chat-acp-max-idle":     true,
 	"settings-chat-image-offload":    true,
+	"settings-chat-fallback-models":  true, // settings_fallback.go
 	"settings-chat-single-dollar":    true,
 	"settings-chat-infographic":      true,
 	"settings-chat-companion":        true,
@@ -234,6 +235,7 @@ func (a *App) chatAdvanced(c *ui.Context, p *theme.Palette) {
 	s := &a.sw
 	T := i18n.T
 	a.chatLiveTranslateAdvanced(c, p) // lt_settings.go
+	a.chatFallbackModels(c, p)        // settings_fallback.go
 	// No Temperature or Max Tokens rows: no turn ever read chat.temperature
 	// or chat.maxTokens (the output cap is worked out per model), so the
 	// two rows changed nothing (Discord: Ian).

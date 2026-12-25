@@ -256,6 +256,7 @@ var movedSearchCases = []searchCase{
 	{"inactive", "chat", "settings-chat-auto-settle", ""},
 	{"turn time limit", "chat", "settings-chat-max-turn-minutes", ""},
 	{"turn cost limit", "chat", "settings-chat-max-turn-cost", ""},
+	{"backup models", "chat", "settings-chat-fallback-models", ""},
 	{"single dollar", "chat", "settings-chat-single-dollar", ""},
 	{"infographic", "chat", "settings-chat-infographic", ""},
 	{"companion persona", "chat", "settings-chat-companion", ""},

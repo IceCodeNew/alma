@@ -120,6 +120,11 @@ func TestFinalizePostGenLoadedTools(t *testing.T) {
 	if got := string(jsonx.Marshal(post)); strings.Contains(got, "loadedTools") {
 		t.Fatalf("no loaded tools: %s", got)
 	}
+	// A backup model's reply (fallback.go) names it, last of the keys.
+	post, _ = (&turn{p: &nodebridge.TurnPrepareResponse{Retry: &nodebridge.TurnRetryState{Model: "p:backup"}}}).postGenMetadata(o, resp, sel)
+	if got := string(jsonx.Marshal(post)); !strings.HasSuffix(got, `"turnEndReason":"stop","fallbackModel":"p:backup"}`) {
+		t.Fatalf("backup: %s", got)
+	}
 }
 
 // Regression (Discord 1582295335018176513): when stream row writes failed

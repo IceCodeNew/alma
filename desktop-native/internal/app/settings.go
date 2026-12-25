@@ -66,6 +66,7 @@ type settingsWindow struct {
 
 	toolPick, visionPick modelPick
 	skillPick            modelPick // Chat → Tools: chat.skillModel
+	fallbackPick         modelPick // Chat → Advanced: chat.fallbackModels (settings_fallback.go)
 	ltPick               modelPick // Chat → Advanced: liveTranslation.model (lt_settings.go)
 	providers            []api.Provider
 	providersAsked       bool

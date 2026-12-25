@@ -86,6 +86,7 @@ export interface AppSettings {
         defaultSkillSelection: 'auto' | 'all' | 'none'; // Default skill selection for new conversations
         listUnpickedSkills?: boolean; // false: auto skill selection lists only its picks (no <other_skills>)
         skillModel?: string; // Model that picks skills in auto mode (format: providerId:modelId); empty = tool model
+        fallbackModels?: string[]; // Models a reply moves on to, in order, when its own fails for good (providerId:modelId; server-go turns/fallback.go)
         followUpBehavior?: 'queue' | 'steer'; // Enter while a reply runs: queue (default) or steer; Cmd+Enter does the other (native desktop)
         coderAgentProviderId?: string; // '__auto__' | '__claude_code__' | '__builtin__' | ACP provider ID
         soundEffects: {

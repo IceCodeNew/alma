@@ -817,3 +817,22 @@ func TestMsgUsageInlineListScrollDismiss(t *testing.T) {
 		t.Fatalf("scrolling chat list should dismiss inline usage popover; state=%+v", a.msgChrome().inlineUsage)
 	}
 }
+
+// A reply a backup model wrote (chat.fallbackModels) names it in its footer.
+func TestMsgUsageSummaryNamesTheBackupModel(t *testing.T) {
+	msg := func(meta string) *api.Message {
+		m := &api.Message{ID: "a"}
+		m.Message.Role = "assistant"
+		m.Message.Metadata = json.RawMessage(meta)
+		return m
+	}
+	for meta, want := range map[string]string{
+		`{"usage":{"tokensPerSecond":42.5},"fallbackModel":"p1:claude:thinking"}`: "claude:thinking · 42.5 tok/s",
+		`{"usage":{"tokensPerSecond":42.5}}`:                                      "42.5 tok/s",
+		`{"fallbackModel":"p1:claude"}`:                                           "",
+	} {
+		if got := msgUsageSummary(msg(meta)); got != want {
+			t.Errorf("%s: %q, want %q", meta, got, want)
+		}
+	}
+}
