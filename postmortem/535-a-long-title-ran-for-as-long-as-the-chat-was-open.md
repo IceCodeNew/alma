@@ -1,6 +1,6 @@
 # 535: 标题太长，聊天开着多久它就滚多久
 
-日期：2026-12-26 · 平台：iOS、Android · 版本：TestFlight 下一版、Android 10.25
+日期：2026-12-26 · 平台：iOS、Android · 版本：TestFlight 1.69 (202612260048)、Android 10.25
 
 ## 现象
 
