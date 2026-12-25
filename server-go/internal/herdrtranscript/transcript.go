@@ -50,6 +50,20 @@ type Transcript struct {
 	// Sidechain: a subagent's own file, where every line is a sidechain line.
 	Sidechain bool
 	Images    *ImageStore // nil stores no images
+	// words: read for what was said alone (Words).
+	words bool
+}
+
+// Words is t read for what was said alone: its items are the same, but a
+// picture is only noted, not stored, and a background task's notice comes
+// without its job, whose call is looked for back through the file.
+func (t *Transcript) Words() *Transcript {
+	w := *t
+	w.words = true
+	if w.Images != nil {
+		w.Images = notedImages
+	}
+	return &w
 }
 
 func (t *Transcript) format() string {
