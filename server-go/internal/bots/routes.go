@@ -167,6 +167,7 @@ func Register(reg *router.Registry, deps RoutesDeps) {
 	o := deps.Orchestrator
 	bots := o.Registry
 	registerMemoryRoutes(reg, deps)
+	bots.registerPictures(reg, deps)
 
 	// ── Bots ────────────────────────────────────────────────────────────
 

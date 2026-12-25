@@ -26,6 +26,7 @@ type botsState struct {
 	loading  bool
 	dirty    bool
 	loadedAt time.Time
+	picAsked map[string]time.Time // pictures asked for (bots_picture.go)
 	// changedAt is when something here was last changed from this app: a
 	// list asked for before that is thrown away, not shown.
 	changedAt time.Time
@@ -95,6 +96,7 @@ func (a *App) botsRefresh() {
 			a.bots.loadedAt = time.Now()
 			if botsErr == nil && botsRes != nil {
 				a.bots.bots = botsRes.Bots
+				a.botPicNeedAll(a.bots.bots)
 				a.bots.proposals = botsRes.Proposals
 				a.sbTouch()
 			}

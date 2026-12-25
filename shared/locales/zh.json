@@ -4178,6 +4178,8 @@
             "avatar": "头像",
             "avatarFace": "几何",
             "avatarEmoji": "表情符号",
+            "avatarPicture": "图片",
+            "pictureUnreadable": "这张图片读不了，请用 PNG、JPEG、WebP 或 GIF。",
             "shape": "形状",
             "expression": "表情",
             "colorLabel": "颜色",

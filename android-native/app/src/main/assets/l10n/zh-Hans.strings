@@ -1767,6 +1767,10 @@
 "Expression" = "表情";
 "Color" = "颜色";
 "Randomize" = "随机";
+"Photo" = "图片";
+"Choose Photo" = "选择图片";
+"This picture can't be read" = "这张图片无法读取";
+"Update Alma on your computer to give a bot a picture." = "更新电脑上的 Alma 后才能给机器人设置图片。";
 "Custom emoji (optional)" = "自定义表情符号（可选）";
 "Orb" = "圆球";
 "Squircle" = "方圆";

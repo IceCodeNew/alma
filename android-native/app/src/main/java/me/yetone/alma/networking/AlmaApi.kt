@@ -745,7 +745,8 @@ class AlmaApi(val backend: Backend, val scope: String? = null, disk: DiskCache? 
          * fetched every time.
          */
         fun isImmutable(path: String): Boolean =
-            (path.startsWith("/api/gallery/cache/") || path.startsWith("/api/herdr/image/")) && !path.contains('?')
+            (path.startsWith("/api/gallery/cache/") || path.startsWith("/api/herdr/image/") || path.startsWith("/api/bots/pictures/")) &&
+                !path.contains('?')
 
         /** `http://localhost:23001/api/gallery/cache/x.png` → `/api/gallery/cache/x.png` */
         /**

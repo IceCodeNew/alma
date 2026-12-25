@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"net/url"
 )
 
@@ -232,6 +233,20 @@ func (c *Client) UpdateBot(ctx context.Context, id string, patch map[string]any)
 		return nil, err
 	}
 	return &out, nil
+}
+
+// SaveBotPicture keeps a bot's picture on the server and returns its id.
+func (c *Client) SaveBotPicture(ctx context.Context, raw []byte) (string, error) {
+	var out struct {
+		ID string `json:"id"`
+	}
+	err := c.do(ctx, "POST", "/api/bots/pictures", map[string]any{"data": base64.StdEncoding.EncodeToString(raw)}, &out)
+	return out.ID, err
+}
+
+// BotPictureURL is where the server gives picture id.
+func (c *Client) BotPictureURL(id string) string {
+	return c.Base + "/api/bots/pictures/" + url.PathEscape(id)
 }
 
 func (c *Client) DeleteBot(ctx context.Context, id string) error {

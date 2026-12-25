@@ -4136,6 +4136,8 @@
             "avatar": "アバター",
             "avatarFace": "ジオメトリ",
             "avatarEmoji": "絵文字",
+            "avatarPicture": "画像",
+            "pictureUnreadable": "この画像は読み込めません。PNG、JPEG、WebP、GIF を使ってください。",
             "shape": "形",
             "expression": "表情",
             "colorLabel": "カラー",

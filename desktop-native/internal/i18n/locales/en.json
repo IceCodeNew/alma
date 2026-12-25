@@ -4180,6 +4180,8 @@
             "avatar": "Avatar",
             "avatarFace": "Geometric",
             "avatarEmoji": "Emoji",
+            "avatarPicture": "Picture",
+            "pictureUnreadable": "This picture can't be read. Use a PNG, JPEG, WebP or GIF.",
             "shape": "Shape",
             "expression": "Expression",
             "colorLabel": "Color",

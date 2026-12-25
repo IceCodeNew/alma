@@ -4178,6 +4178,8 @@
             "avatar": "Аватар",
             "avatarFace": "Геометрия",
             "avatarEmoji": "Эмодзи",
+            "avatarPicture": "Картинка",
+            "pictureUnreadable": "Не удалось прочитать картинку. Используйте PNG, JPEG, WebP или GIF.",
             "shape": "Форма",
             "expression": "Выражение",
             "colorLabel": "Цвет",
