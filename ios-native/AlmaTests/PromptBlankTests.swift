@@ -1,0 +1,98 @@
+import SwiftUI
+import UIKit
+import XCTest
+@testable import Alma
+
+/// A picked prompt with a {{blank}} waits in the field with the first one
+/// selected; one without is sent as before (Discord: IceCodeNew).
+@MainActor
+final class PromptBlankTests: XCTestCase {
+    private func prompt(_ content: String) throws -> PromptInfo {
+        try XCTUnwrap(PromptInfo(.object(["id": .string("p"), "name": .string("n"), "content": .string(content)])))
+    }
+
+    private func blank(of prompt: String, in text: String) -> String? {
+        PromptBlank.first(of: prompt, in: text).map { (text as NSString).substring(with: $0) }
+    }
+
+    func testTheFirstBlankIsFound() {
+        XCTAssertEqual(PromptBlank.first(of: "fix {{file}} on {{branch}}", in: "fix {{file}} on {{branch}}"), NSRange(location: 4, length: 8))
+    }
+
+    /// A text view counts UTF-16 units: the emoji are two and eleven, each
+    /// of the Chinese characters one.
+    func testEmojiAndChineseBeforeTheBlank() {
+        let text = "😀👨‍👩‍👧‍👦清理 {{branch name}} 分支"
+        XCTAssertEqual(PromptBlank.first(of: text, in: text), NSRange(location: 16, length: 15))
+        XCTAssertEqual(blank(of: "清理 {{分支}}", in: "请🙏 清理 {{分支}}"), "{{分支}}")
+    }
+
+    func testABlankTypedBeforeThePromptIsNotItsOwn() {
+        XCTAssertEqual(PromptBlank.first(of: "b {{two}}\n", in: "a {{one}} b {{two}}\n"), NSRange(location: 12, length: 7))
+    }
+
+    func testWhatIsNoBlank() {
+        for t in ["", "  \n", "no blank", "{{}}", "{one}", "{{a\nb}}", "{{" + String(repeating: "x", count: 81) + "}}"] {
+            XCTAssertNil(PromptBlank.first(of: t, in: t), t)
+        }
+        XCTAssertNil(PromptBlank.first(of: "{{a}}", in: "something else"))
+    }
+
+    func testOnlyAPromptWithoutABlankIsSentWhenPicked() throws {
+        XCTAssertTrue(try prompt("review {{file}}").hasBlank)
+        XCTAssertFalse(try prompt("review the diff").hasBlank)
+    }
+
+    private final class Page: ObservableObject {
+        @Published var text = ""
+        @Published var selection: FieldSelection?
+        @Published var tick = 0
+    }
+
+    private struct ChatHost: View {
+        @ObservedObject var page: Page
+        var body: some View {
+            ChatComposerField(text: $page.text, accessibilityLabel: "Message \(page.tick)", selection: page.selection, onPastePayloads: { _ in })
+        }
+    }
+
+    private func find(_ v: UIView) -> PastingTextView? { (v as? PastingTextView) ?? v.subviews.lazy.compactMap { self.find($0) }.first }
+
+    private func spin(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+
+    private func check(_ page: Page, _ root: some View) throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: root)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        spin(0.3)
+        let field = try XCTUnwrap(find(window))
+        XCTAssertTrue(field.becomeFirstResponder())
+        field.insertText("/re")
+        spin(0.3)
+        page.text = "😀 fix {{file}} on {{branch}}"
+        page.selection = FieldSelection(blankOf: "fix {{file}} on {{branch}}", in: page.text)
+        spin(0.3)
+        XCTAssertEqual(field.selectedRange, NSRange(location: 7, length: 8))
+
+        // Moved by the reader, it stays where it was put.
+        field.selectedRange = NSRange(location: 0, length: 0)
+        page.tick += 1
+        spin(0.3)
+        XCTAssertEqual(field.selectedRange, NSRange(location: 0, length: 0), "selected once")
+
+        page.selection = FieldSelection(blankOf: page.text, in: page.text)
+        spin(0.3)
+        XCTAssertEqual(field.selectedRange, NSRange(location: 7, length: 8), "picked again, the text the same")
+        field.insertText("a.swift")
+        spin(0.3)
+        XCTAssertEqual(page.text, "😀 fix a.swift on {{branch}}")
+        XCTAssertEqual(field.selectedRange, NSRange(location: 14, length: 0))
+    }
+
+    func testTheChatsFieldSelectsItOnce() throws {
+        let page = Page()
+        try check(page, ChatHost(page: page))
+    }
+}

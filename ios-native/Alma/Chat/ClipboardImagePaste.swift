@@ -235,6 +235,8 @@ struct ChatComposerField: UIViewRepresentable {
     var accessibilityIdentifier = "composerField"
     /// Raised to put the cursor in the field.
     var focusRequest = 0
+    /// Selected once `text` is the text it is for.
+    var selection: FieldSelection? = nil
     var onBeginEditing: (() -> Void)? = nil
     var onEndEditing: (() -> Void)? = nil
     /// Return on a hardware keyboard; Shift-Return still breaks the line.
@@ -319,14 +321,18 @@ struct ChatComposerField: UIViewRepresentable {
         private var lastBoundText: String
         private var boundTextChanged = false
         private var typedText: TypedText?
+        private let selector: FieldSelector
+        private weak var view: PastingTextView?
 
         init(parent: ChatComposerField) {
             self.parent = parent
             self.focusRequest = parent.focusRequest
             self.lastBoundText = parent.text
+            self.selector = FieldSelector(parent.selection)
         }
 
         func attach(_ view: PastingTextView) {
+            self.view = view
             typedText = TypedText(
                 binding: { [weak self] in self?.parent.$text },
                 shown: { [weak view] in view?.text },
@@ -339,6 +345,7 @@ struct ChatComposerField: UIViewRepresentable {
                     view.undoManager?.removeAllActions()
                     view.invalidateIntrinsicContentSize()
                     view.marks.refresh()
+                    selector.apply(parent.selection, to: view)
                 })
         }
 
@@ -346,6 +353,8 @@ struct ChatComposerField: UIViewRepresentable {
             boundTextChanged = text != lastBoundText
             lastBoundText = text
             typedText?.update(text)
+            // The text may be in the field already, with nothing to write.
+            if let view { selector.apply(parent.selection, to: view) }
         }
 
         func textViewDidBeginEditing(_ view: UITextView) {
@@ -368,6 +377,7 @@ struct ChatComposerField: UIViewRepresentable {
         }
 
         func textViewDidChange(_ view: UITextView) {
+            selector.drop(parent.selection)
             typedText?.type(view.text ?? "")
             view.invalidateIntrinsicContentSize()
         }

@@ -58,6 +58,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import me.yetone.alma.personal.personalGlass
 import androidx.compose.foundation.horizontalScroll
@@ -1189,12 +1190,34 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
         app.scope.launch { model.toggleSkill(skill.id) }
     }
 
-    // A saved prompt is sent as the message, as the desktop does.
+    // A saved prompt is sent as the message. One with a {{blank}} stays in
+    // the field, its first blank selected to type over, as on the desktop
+    // (Discord: IceCodeNew).
     fun pickPrompt(prompt: PromptInfo) {
         Haptics.selection()
-        replaceRun(prompt.content)
+        if (!prompt.hasBlank) {
+            replaceRun(prompt.content)
+            trigger = null
+            primaryAction()
+            return
+        }
+        // Its references become chips here, not in textChanged: that would
+        // change the text again, and the caret would go to its end.
+        val (plain, refs) = ComposerReferences.unmaterialize(prompt.content)
+        tokens = tokens + refs.filter { it !in tokens }
+        replaceRun(plain)
         trigger = null
-        primaryAction()
+        // Written here, text and selection as one edit: the collector that
+        // brings `text` to the field puts the caret at the end, and does
+        // nothing when the field holds the text already.
+        val filled = text
+        lastEmittedText = filled
+        fieldState.edit {
+            replace(0, length, filled)
+            selection = PromptBlank.first(plain, filled) ?: TextRange(filled.length)
+        }
+        runCatching { focusRequester.requestFocus() }
+        softKeyboard?.show()
     }
 
     // A plugin's command runs on the computer; what is typed stays, as on the desktop.

@@ -49,6 +49,8 @@ struct ComposerView: View {
     /// `UITextViewDelegate` (`editing`), since `@FocusState` does not track a
     /// field inside `safeAreaBar` on iOS 26.1+.
     @State private var focusRequest = 0
+    /// The blank of a prompt just picked, for the field to select.
+    @State private var blankSelection: FieldSelection?
     @State private var editing = false
     /// Text on the clipboard: with the keyboard up, holding the empty field
     /// is the text view's own long press, which offers Paste; holding talked
@@ -486,6 +488,7 @@ struct ComposerView: View {
                     accessibilityLabel: model.editing != nil ? String(localized: "Edit message") : String(localized: "Message Alma"),
                     accessibilityIdentifier: "composerField",
                     focusRequest: focusRequest,
+                    selection: blankSelection,
                     onBeginEditing: { editing = true },
                     onEndEditing: { editing = false },
                     onReturn: {
@@ -1760,12 +1763,25 @@ struct ComposerView: View {
         Task { await model.toggleSkill(skill.id) }
     }
 
-    /// A saved prompt is sent as the message, as the desktop does.
+    /// A saved prompt is sent as the message. One with a {{blank}} stays in
+    /// the field, its first blank selected to type over, as on the desktop
+    /// (Discord: IceCodeNew).
     private func pickPrompt(_ prompt: PromptInfo) {
         Haptics.selection()
-        replaceRun(with: prompt.content)
+        guard prompt.hasBlank else {
+            replaceRun(with: prompt.content)
+            trigger = nil
+            primaryAction()
+            return
+        }
+        // Its references become chips here, not in `textChanged`: that would
+        // change the text again, away from the one the selection is for.
+        let (plain, refs) = ComposerReferences.unmaterialize(prompt.content)
+        for r in refs where !tokens.contains(r) { tokens.append(r) }
+        replaceRun(with: plain)
         trigger = nil
-        primaryAction()
+        blankSelection = FieldSelection(blankOf: plain, in: text)
+        requestFocus()
     }
 
     /// A plugin's command runs on the computer; what is typed stays, as on the desktop.
