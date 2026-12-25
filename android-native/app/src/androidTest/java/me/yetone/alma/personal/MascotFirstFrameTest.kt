@@ -91,4 +91,39 @@ class MascotFirstFrameTest {
         rule.waitUntil(20_000) { rule.onAllNodesWithTag("mascot-picture").fetchSemanticsNodes().isEmpty() }
         assertEquals("drawn", rule.runOnUiThread { web()?.title })
     }
+
+    /** Under a chat her page is a web process nobody sees: it goes after a
+     *  while, and her picture and a new page are there on the way back. */
+    @Test fun herPageGoesWhenNobodyHasSeenHerForAWhile() {
+        val before = mascotPatienceMs
+        mascotPatienceMs = 1500
+        try {
+            val active = mutableStateOf(true)
+            rule.setContent {
+                CompositionLocalProvider(LocalLayerActive provides active.value) {
+                    MascotView(MascotMood.Idle, 0, Modifier.size(40.dp), clip = Triple(20f, 20f, 18f), still = true)
+                }
+            }
+            fun drawn() = rule.waitUntil(20_000) { rule.onAllNodesWithTag("mascot-picture").fetchSemanticsNodes().isEmpty() }
+            drawn()
+            val first = rule.runOnUiThread { web() }
+
+            // A glance away and back: the same page.
+            rule.runOnUiThread { active.value = false }
+            Thread.sleep(300)
+            rule.runOnUiThread { active.value = true }
+            Thread.sleep(2000)
+            assertTrue("a glance away cost her page", first === rule.runOnUiThread { web() })
+
+            rule.runOnUiThread { active.value = false }
+            rule.waitUntil(10_000) { rule.onAllNodesWithTag("mascot-picture").fetchSemanticsNodes().isNotEmpty() }
+            assertNull("her page is still there", rule.runOnUiThread { web() })
+
+            rule.runOnUiThread { active.value = true }
+            drawn()
+            assertEquals("drawn", rule.runOnUiThread { web()?.title })
+        } finally {
+            mascotPatienceMs = before
+        }
+    }
 }

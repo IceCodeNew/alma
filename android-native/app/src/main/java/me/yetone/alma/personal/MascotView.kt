@@ -233,6 +233,9 @@ private class MascotClient(
     }
 }
 
+/** How long her page outlives the last look at her. */
+internal var mascotPatienceMs = 60_000L
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun MascotView(
@@ -267,22 +270,35 @@ fun MascotView(
     // app's first frame. Until the page has drawn her, her picture stands
     // there. Under another page she waits until she is uncovered (a
     // notification opens straight into a chat), and then for the slide.
+    //
+    // A page nobody sees still has a web process behind it. A minute under
+    // another page and hers goes, the process with the last of them; her
+    // picture is there on the way back (postmortem/534). Not with the app in
+    // the background: nothing is composed there, so the page would only be
+    // thrown away and made again the moment you return.
     var wanted by remember { mutableStateOf(false) }
-    val covered = remember { !layerActive }
+    var covered by remember { mutableStateOf(!layerActive) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(paused) {
-        if (paused || wanted) return@LaunchedEffect
-        androidx.compose.runtime.withFrameNanos { }
-        if (covered) delay(500)
-        WebEngine.start(context)
-        wanted = true
+    LaunchedEffect(layerActive, resumed) {
+        if (!resumed) return@LaunchedEffect
+        if (!layerActive) {
+            if (!wanted) return@LaunchedEffect
+            delay(mascotPatienceMs)
+            covered = true
+            wanted = false
+        } else if (!wanted) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (covered) delay(500)
+            WebEngine.start(context)
+            wanted = true
+        }
     }
 
     // What the page was last told, so a recomposition sends only changes.
     // Bumped when the renderer dies: a fresh WebView replaces the dead one.
     var generation by remember { mutableIntStateOf(0) }
     key(generation) {
-    var drawn by remember { mutableStateOf(false) }
+    var drawn by remember(wanted) { mutableStateOf(false) }
     Box(modifier) {
     if (!drawn) MascotStill(clip, Modifier.matchParentSize())
     // [0]=mood, [1]=pulse, [2]=still, [3]=paused, [4]=lastPulseMs
