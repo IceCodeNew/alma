@@ -72,6 +72,7 @@ type ownedState struct {
 
 	profiled    map[int64]bool  // profiledGroups (guarded by Bot.mu)
 	fetchedURLs map[string]bool // recentlyFetchedUrls (guarded by Bot.mu)
+	gate        *groupGate      // the groups served while allowed is set
 }
 
 type ownedRun struct {
@@ -189,7 +190,8 @@ func (s *Service) initOwnedLocked() {
 	}
 	s.reloadLedger()
 	b := newBot(s, OwnedID)
-	b.own = &ownedState{token: token, allowed: allowed, ownerID: ownerID, queue: make(chan any, 1024), done: make(chan struct{})}
+	b.own = &ownedState{token: token, allowed: allowed, ownerID: ownerID, queue: make(chan any, 1024), done: make(chan struct{}),
+		gate: newGroupGate(groupGatePath())}
 	s.identify(b)
 	s.mu.Lock()
 	old := s.bots[OwnedID]
@@ -202,6 +204,7 @@ func (s *Service) initOwnedLocked() {
 	if b.groups != nil {
 		go b.initGroupMetaFromLogs()
 	}
+	go b.seedGroups()
 	rctx, rcancel := context.WithCancel(context.Background())
 	run := &ownedRun{bot: b, cancel: rcancel}
 	s.own.run = run
@@ -293,10 +296,15 @@ func (b *Bot) enqueue(u any) {
 // ownedUpdate is TelegramBot.handleUpdate for Go's own bot.
 func (b *Bot) ownedUpdate(ctx context.Context, u any) {
 	if cq := get(u, "callback_query"); cq != nil {
-		b.s.callbackQuery(b, cq)
+		if b.admitsCallback(cq) {
+			b.s.callbackQuery(b, cq)
+		}
 		return
 	}
 	if r := get(u, "message_reaction"); r != nil {
+		if !b.admitsReaction(r) {
+			return
+		}
 		b.mu.Lock()
 		botID := b.det.botID
 		b.mu.Unlock()
@@ -312,6 +320,9 @@ func (b *Bot) ownedUpdate(ctx context.Context, u any) {
 	withRichText(msg)
 	chatType := str(get(msg, "chat", "type"))
 	if chatType == "group" || chatType == "supergroup" {
+		if !b.admitsGroup(msg) {
+			return
+		}
 		if !b.groupInGo() {
 			b.toNode(u)
 			return

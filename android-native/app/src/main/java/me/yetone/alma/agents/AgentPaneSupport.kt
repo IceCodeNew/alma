@@ -302,6 +302,8 @@ internal object AgentComposerDrafts {
     fun hasDraft(scopedPaneId: String, activePairingId: String?): Boolean {
         val (scope, local) = HerdrScope.split(scopedPaneId)
         val pid = scope ?: activePairingId
+        // One can come back to a chat nobody has open.
+        AgentUnsent.given
         kept[keptKey(pid, local)]?.let { (t, atts) ->
             return t.isNotBlank() || atts.isNotEmpty()
         }

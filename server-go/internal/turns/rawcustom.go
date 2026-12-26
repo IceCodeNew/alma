@@ -70,7 +70,7 @@ func rawCustomModel(db *sql.DB, providerID, modelID, name, apiKey, base, provide
 	if base == "" {
 		f = func(*http.Request) (*http.Response, error) { return nil, providers.ErrInvalidURL }
 	}
-	f = rawStreamUsageFallback(CacheControlFallback(f))
+	f = rawStreamUsageFallback(CacheControlFallback(RefusedParams(modelID, f)))
 	return openaicompat.New(openaicompat.Settings{Name: name, BaseURL: base, APIKey: apiKey, Fetch: f, Headers: sdkH, IncludeUsage: true}).ChatModel(modelID), nil
 }
 

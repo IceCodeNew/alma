@@ -33,8 +33,8 @@ func TestFallbackModelList(t *testing.T) {
 	for _, m := range fallbackChoices(fallbackTestModels(), []string{"oa:gpt-5.2"}) {
 		keys = append(keys, m.Key())
 	}
-	if !slices.Equal(keys, []string{"oa:gpt-5.2-mini", "ds:deepseek-chat"}) {
-		t.Fatalf("choices = %q: no agent, no plugin, nothing twice", keys)
+	if !slices.Equal(keys, []string{"oa:gpt-5.2-mini", "ds:deepseek-chat", "cc:agent-only"}) {
+		t.Fatalf("choices = %q: agents too, no plugin, nothing twice", keys)
 	}
 }
 
@@ -64,10 +64,8 @@ func TestFallbackModelsRow(t *testing.T) {
 		t.Helper()
 		sh.click(t, "Add model")
 		sh.frames(40)
-		for _, no := range []string{"agent-only", "plugin-only"} {
-			if _, ok := sh.tt.Find(no); ok {
-				t.Fatalf("the picker offers %s", no)
-			}
+		if _, ok := sh.tt.Find("plugin-only"); ok {
+			t.Fatal("the picker offers a plugin's model")
 		}
 		shot("fallback-pick-" + model)
 		sh.click(t, model)

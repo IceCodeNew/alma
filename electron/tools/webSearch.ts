@@ -1790,13 +1790,18 @@ const performSearch = async (
             if (found) {
                 const linked = found.filter(r => r.url);
                 const byUrl = new Map(linked.map(r => [r.url, r]));
-                const kept =
-                    linked.length > 0
-                        ? filterSerpResults(linked, normalizedAllowed, normalizedBlocked)
-                              .slice(0, maxResults)
-                              .map(r => byUrl.get(r.url) ?? r)
-                        : found;
-                console.log(`[WebSearch] MCP server ${mcpServer} returned ${found.length} results, ${kept.length} kept`);
+                let kept = found;
+                if (linked.length > 0) {
+                    kept = filterSerpResults(linked, normalizedAllowed, normalizedBlocked)
+                        .slice(0, maxResults)
+                        .map(r => byUrl.get(r.url) ?? r);
+                    // The words written from the pages go along with them.
+                    if (kept.length > 0) kept = [...kept, ...found.filter(r => !r.url)];
+                }
+                console.log(`[WebSearch] MCP server ${mcpServer} returned ${linked.length} pages, ${kept.length} results kept`);
+                if (found.length > 0 && linked.length === 0) {
+                    console.warn(`[WebSearch] MCP server ${mcpServer} answered with no list of pages: its text goes to the model, with no sources to show`);
+                }
                 const fetchedAt = new Date().toISOString();
                 return kept.map(r => ({ ...r, summary: r.snippet, fetchedAt }));
             }

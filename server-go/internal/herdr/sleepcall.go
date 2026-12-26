@@ -38,6 +38,11 @@ type SleepCalls struct {
 	Kill      func(pid float64, sig string)
 	Ps        func() string
 	SessionOf func(paneID string) string
+
+	// MachinePs is Ps run on one of hc's machines, a WSL distro ("" when it
+	// can't be asked; nil: none can).
+	MachinePs func(machine string) string
+
 	// WakeShell runs a resting terminal's shell again (corerest.go) before
 	// the agent is started in it; nil: none rests.
 	WakeShell func(paneID string) error

@@ -11,7 +11,7 @@ vi.mock('../mcp-client', () => ({
     mcpClientManager: { getServerTools: (s: string) => tools.get(s) ?? [], callTool: (...a: unknown[]) => callTool(...a) },
 }));
 
-const { mcpWebServer, pickSearchTool, pickFetchTool, parseSearchResult, mcpWebSearch, mcpWebFetch } = await import('./mcpWeb');
+const { mcpWebServer, pickSearchTool, pickFetchTool, parseSearchResult, capSearchResults, mcpWebSearch, mcpWebFetch } = await import('./mcpWeb');
 
 const text = (t: string, isError = false) => ({ content: [{ type: 'text', text: t }], isError });
 
@@ -58,7 +58,23 @@ describe('parseSearchResult', () => {
     });
 
     it('keeps plain text as one result', () => {
-        expect(parseSearchResult(text('1. A — https://a.test'), 'q')).toEqual([{ title: 'q', url: '', snippet: '1. A — https://a.test' }]);
+        expect(parseSearchResult(text('It rains.'), 'q')).toEqual([{ title: 'q', url: '', snippet: 'It rains.' }]);
+    });
+
+    it('reads the pages a text lists', () => {
+        expect(parseSearchResult(text('1. A — https://a.test\nabout a\n\n2. B — https://b.test'), 'q')).toEqual([
+            { title: 'A', url: 'https://a.test', snippet: 'about a', markdown: undefined },
+            { title: 'B', url: 'https://b.test', snippet: undefined, markdown: undefined },
+        ]);
+    });
+
+    it('keeps an answer beside its sources, past the limit too', () => {
+        const r = parseSearchResult(text('It rains.\n\nSources:\n- A — https://a.test\n- B — https://b.test'), 'q');
+        expect(r.map(p => p.url)).toEqual(['https://a.test', 'https://b.test', '']);
+        expect(capSearchResults(r, 1)).toEqual([
+            { title: 'A', url: 'https://a.test', snippet: undefined, markdown: undefined },
+            { title: 'q', url: '', snippet: 'It rains.' },
+        ]);
     });
 
     it('throws an error result', () => {

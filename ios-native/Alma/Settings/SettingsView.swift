@@ -100,7 +100,9 @@ struct SettingsView: View {
             String(localized: "Alma can't tell you when a reply finishes or it has a question while you're away from your computer.")
         case .authorized, .provisional, .ephemeral:
             // A `where` clause would bind to the last pattern only, so branch inside.
-            app.pushCapable == false
+            app.pushBlocked == "relay"
+                ? String(localized: "Your computer uses a self-hosted relay without push keys, so it can't notify this phone. Notifications reach the Alma app only through the Alma relay.")
+                : app.pushCapable == false
                 ? String(localized: "Notifications travel through Remote Access. Turn it on in Alma on your computer (Settings → Remote Access) and pair again.")
                 : String(localized: "Alma tells you when a reply finishes or it has a question, while you're away from your computer.")
         default:
@@ -199,7 +201,7 @@ struct SettingsView: View {
                             .accessibilityIdentifier("settings.notifySound")
                         if app.pushCapable == false {
                             LabeledContent("Delivery") {
-                                Text("Needs Remote Access").foregroundStyle(Theme.Status.waiting)
+                                Text(app.pushBlocked == "relay" ? "Not supported by this relay" : "Needs Remote Access").foregroundStyle(Theme.Status.waiting)
                             }
                         }
                     case .denied:
@@ -302,6 +304,8 @@ struct SettingsView: View {
                             LabeledContent("Providers", value: String(localized: "\(app.models.count) models"))
                         }
                         .accessibilityIdentifier("settings.providers")
+                        NavigationLink("Coding Agents") { CodingAgentsSettings() }
+                            .accessibilityIdentifier("settings.codingAgents")
                         BackgroundModelRow(kind: .tool)
                     }
                     Section {
@@ -373,6 +377,7 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("settings.liveTranslate")
+                    LiveEmphasisRow()
                     LiveLanguageRows()
                     if app.pairing != nil { BackgroundModelRow(kind: .translation) }
                 } header: {
@@ -681,6 +686,20 @@ extension Bundle {
         let v = infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let b = infoDictionary?["CFBundleVersion"] as? String ?? "?"
         return "\(v) (\(b))"
+    }
+}
+
+/// Settings → Live translation, bilingual: which of the two stands out.
+private struct LiveEmphasisRow: View {
+    var body: some View {
+        let lt = LiveTranslator.shared
+        if lt.mode == .bilingual {
+            Picker("Emphasize", selection: Bindable(lt).translationFirst) {
+                Text("Original").tag(false)
+                Text("Translation").tag(true)
+            }
+            .accessibilityIdentifier("settings.liveTranslate.emphasis")
+        }
     }
 }
 

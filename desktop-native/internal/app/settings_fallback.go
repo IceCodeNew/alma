@@ -40,12 +40,12 @@ func setFallbackModels(s *settingsWindow, list []string) {
 }
 
 // fallbackChoices are the models that can still be added: the enabled ones
-// of a model provider. An agent (ACP) or a plugin's model runs on another
+// of model providers and of agents (ACP). A plugin's model runs on another
 // path, which has no fallback.
 func fallbackChoices(models []api.Model, have []string) []api.Model {
 	var out []api.Model
 	for _, m := range models {
-		if m.ProviderType != "acp" && m.ProviderType != "plugin" && !slices.Contains(have, m.Key()) {
+		if m.ProviderType != "plugin" && !slices.Contains(have, m.Key()) {
 			out = append(out, m)
 		}
 	}

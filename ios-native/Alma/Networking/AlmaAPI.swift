@@ -151,7 +151,8 @@ final class AlmaAPI: Sendable {
     /// path, such as a file on the Mac an agent may write again, is fetched
     /// every time.
     static func isImmutable(_ path: String) -> Bool {
-        (path.hasPrefix("/api/gallery/cache/") || path.hasPrefix("/api/herdr/image/")) && !path.contains("?")
+        (path.hasPrefix("/api/gallery/cache/") || path.hasPrefix("/api/herdr/image/")
+            || path.hasPrefix("/api/bots/pictures/")) && !path.contains("?")
     }
 
     func check(_ r: HTTPResponse) throws -> HTTPResponse {

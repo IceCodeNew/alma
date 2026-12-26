@@ -315,7 +315,7 @@ func (h *Host) Model(ctx context.Context, p *nodebridge.TurnPrepareResponse, too
 		h.reportEffortLevels(ctx, p.ProviderID, p.ModelID, acpsession.EffortValues(r), acpsession.SupportsFast(r), acpsession.SupportsUltrafast(r))
 	}
 	if db := h.d.DB(); db != nil {
-		m.SetPendingNotices(trailingNoticesForACP(ctx, db, p.ThreadID))
+		m.SetPendingNotices(trailingNoticesForACP(ctx, db, p.ThreadID, p.ProviderID))
 	}
 	return m, nil
 }

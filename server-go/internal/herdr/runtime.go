@@ -200,6 +200,9 @@ type Runtime struct {
 	// AgentSetup is the agents being installed with Herdr Core (nil: none;
 	// the server gives it where there is Herdr Core).
 	AgentSetup *AgentSetup
+
+	// AgentUpdates is the agents' versions and their updates (nil: none).
+	AgentUpdates *AgentUpdates
 	// onboarding is an Onboard under way: a second one waits for it.
 	onboardMu  sync.Mutex
 	onboarding *setupCall
@@ -396,7 +399,7 @@ func NewRuntime(o RuntimeOptions) *Runtime {
 	if r.o.TranscriptPath == nil {
 		r.o.TranscriptPath = r.transcriptPath
 	}
-	r.Calls = &SleepCalls{Router: r.Router, Asleep: r.Sleep, Kick: r.Hub.Kick, LastUsed: r.Use.SetLastUsed, Now: r.o.Now, WakeShell: r.wakeShell, Notice: r.sleepNotice, SessionOf: r.heldAgySession}
+	r.Calls = &SleepCalls{Router: r.Router, Asleep: r.Sleep, Kick: r.Hub.Kick, LastUsed: r.Use.SetLastUsed, Now: r.o.Now, WakeShell: r.wakeShell, Notice: r.sleepNotice, SessionOf: r.heldAgySession, MachinePs: r.machinePs}
 	resumeFile := ""
 	if o.DataDir != "" {
 		resumeFile = filepath.Join(o.DataDir, "scheduled-resumes.json")

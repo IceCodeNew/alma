@@ -435,6 +435,7 @@ func (a *App) botIMRowView(c *ui.Context, p *theme.Palette, ts *threadState, r *
 				// its column on the group's head only.
 				slot := ui.Box(c.Key("im-av")).Width(botIMAvatar).Shrink(0)
 				if r.head {
+					a.botPicNeed(r.s.avatar)
 					slot.Children(func() {
 						botAvatar(c.Key("av"), p, r.s.avatar, r.s.color, botIMSeed(r.s), botIMAvatar, false)
 					})

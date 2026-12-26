@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 
 	"github.com/yetone/alma/server-go/internal/jsonx"
@@ -32,6 +33,7 @@ func isLocalBase(s string) bool {
 	t := jsonx.TrimJS(s)
 	return strings.EqualFold(t, "local") || strings.EqualFold(t, "this") || strings.EqualFold(t, "here")
 }
+
 var roleLabels = map[string]string{"cmd": "commander", "eng": "engineer", "rev": "reviewer", "sco": "scout"}
 var formationOf = map[string]string{"standard": "pincer", "light": "cover", "assault": "race"}
 
@@ -376,13 +378,16 @@ func nextCallsign(taken []string) string {
 	}
 }
 
-var callsignRE = lazyre.New(`^[a-z][a-z0-9-]{0,23}$`)
+// callsignRE: letters of any language (a callsign is the user's to choose),
+// but no space, slash or colon: it goes into commands, folder and branch
+// names, and conflict choices (choiceRE).
+var callsignRE = lazyre.New(`^\p{L}[\p{L}\p{M}\p{N}-]{0,23}$`)
 
 func titleCase(s string) string {
-	b := []byte(s)
+	b := []rune(s)
 	for i, c := range b {
-		if c >= 'a' && c <= 'z' && (i == 0 || b[i-1] == '-') {
-			b[i] = c - 32
+		if i == 0 || b[i-1] == '-' {
+			b[i] = unicode.ToUpper(c)
 		}
 	}
 	return string(b)
@@ -901,7 +906,7 @@ func commanderBrief(op *Op, squad *Squad, members []commandUnit) string {
 	}
 	steps = append(steps,
 		"When only the user can decide: `alma legion ask <callsign> \"<question>\" --option \"<a>\" --option \"<b>\"`. The answer comes back to you as a message; keep the rest moving meanwhile.",
-		"A rework: send it back (`alma lead send #n`) and record it with `alma legion lesson <callsign> \"<what to do differently>\"`; the lesson goes with that unit into every later operation.")
+		"A rework: send it back (`alma lead send <n>`) and record it with `alma legion lesson <callsign> \"<what to do differently>\"`; the lesson goes with that unit into every later operation.")
 	if !op.ScoutOnly {
 		steps = append(steps, "Debrief. When the work is in, `alma legion debrief`. It runs the objectives and prints what failed. Send failures back to their owners, then debrief again. If the task cannot be done, `alma legion debrief --end \"<why>\" --lost` ends it as lost; if the user calls it off, `--end \"<why>\"` alone stops it, neither won nor lost. Then tell the user the result in two or three lines.")
 	}

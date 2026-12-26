@@ -57,6 +57,10 @@ func (a *App) mzUserBubble(c *ui.Context, p *theme.Palette, ts *threadState, m *
 	if !draws {
 		return txt
 	}
+	if n := relayUserNote(m); n != nil { // relay_note.go: a lead's report, an operation's word
+		ui.Column(c).AlignSelf(ui.Stretch).Padding(13, 13, 0, 13).Children(func() { a.relayNoteRow(c, p, m.ID, n) })
+		return txt
+	}
 	if notes := snNoteBodies(m); len(notes) > 0 { // sn_note.go: notes alone are pills, no bubble
 		a.snNotes(c, p, m, notes)
 		return txt

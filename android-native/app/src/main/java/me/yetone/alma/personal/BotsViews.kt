@@ -1030,6 +1030,27 @@ private fun BotsDirectoryRoot(
                 T(it, IosFont.footnote, Theme.Text.destructive, Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
             }
 
+            app.bots.listError?.let { reason ->
+                IosSection {
+                    IosRow(separator = true) { T(reason, IosFont.footnote, Sys.secondaryLabel) }
+                    IosRow(
+                        onClick = {
+                            if (!busy) {
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        app.bots.refresh(app.api)
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            }
+                        },
+                        separator = false,
+                    ) { T("Try Again", IosFont.body, Theme.accent) }
+                }
+            }
+
             val pending = app.bots.pendingProposals
             if (pending.isNotEmpty()) {
                 IosSection(header = "Pending Bot Proposals") {

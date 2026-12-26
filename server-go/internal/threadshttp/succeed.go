@@ -87,6 +87,34 @@ func (s *Service) Succeed(ctx context.Context, oldID, newID, bareTitle string) e
 	return nil
 }
 
+// SetModel puts the chat on model and effort, as its composer would; "" is
+// left as it is. A chat that is gone is no error.
+func (s *Service) SetModel(ctx context.Context, threadID, model, effort string) error {
+	db, err := s.db()
+	if err != nil {
+		return err
+	}
+	set := jsonx.NewObject()
+	if model != "" {
+		set.Set("model", model)
+	}
+	if effort != "" {
+		set.Set("reasoningEffort", effort)
+	}
+	if len(set.Keys()) == 0 {
+		return nil
+	}
+	var row *jsonx.Object
+	err = writeTx(ctx, db, func(tx *sql.Tx) error {
+		row, err = updateRow(tx, threadID, set, true)
+		return err
+	})
+	if err == nil && row != nil && s.ThreadSync != nil {
+		s.broadcast(ctx, "thread_updated", row)
+	}
+	return err
+}
+
 // firstSaid is the start of the first thing the person said in the chat,
 // on one line; "" when there is no text.
 func firstSaid(ctx context.Context, db *sql.DB, threadID string) string {

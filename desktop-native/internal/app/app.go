@@ -102,6 +102,9 @@ type App struct {
 
 	memNote memNotice // why memory found nothing (memory_notice.go)
 
+	memExtract *api.MemoryExtraction // why nothing was extracted (memory_notice.go)
+
+
 	backendErr string
 	bkOverdue  atomic.Bool // the backend's deadline passed (bk_wait.go)
 	connected  bool
@@ -137,6 +140,10 @@ type App struct {
 	// chat, team) builds with current swapped to its own thread; "" otherwise.
 	routed string
 	cv     cvState // chat view chrome: routes, title meta, gauge, timeline (chatview_*.go)
+
+	// cvPane is the pane whose state is in cv now, nil for the routed chat
+	// (cvSplitSwap).
+	cvPane *cvSplitPane
 
 	crew cvCrewState // agent crew pill + panel (chatview_crew.go)
 

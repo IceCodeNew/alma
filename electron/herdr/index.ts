@@ -100,7 +100,7 @@ import { launchUrl, openableUrl, openUrlHere } from './open-url';
 import { forgetOpened, markOpened, pruneOpened, readOpened, SPAWNED_FILE, SPAWNED_MAX } from './opened';
 import { coreFirst, homeWorkspace, listWorkspaces, sendTask, taskLine, type TaskAgent, type TaskResult } from './task';
 import { keepWorkspaceParams } from './keep-workspace';
-import { agentSkillDirs, installManagedSkill, installSendSkill, removeManagedSkill, SEND_SKILL_NAME } from './send-skill';
+import { agentSkillDirs, agySkillDirs, installManagedSkill, installSendSkill, removeManagedSkill, SEND_SKILL_NAME } from './send-skill';
 import { PiLiveFollow, piSessionIdOf, readPiPidSession, syncPiLiveExtensions } from './pi-live';
 import { SWARM_SKILL, SWARM_SKILL_NAME } from '../swarm/skill';
 import { LEAD_SKILL, LEAD_SKILL_NAME } from '../lead/skill';
@@ -5470,7 +5470,7 @@ export function defaultAgentOf(options: Pick<HerdrOptions, 'defaultAgent'>): Tas
 export function syncAgentSkills(on: boolean, dirs?: string[], off: readonly string[] = []): string[] {
     // pi/omp's extension that shows replies as they are written (pi-live.ts), with the skills' setting; not when a test names the folders.
     const pi = dirs ? [] : syncPiLiveExtensions(on);
-    const done = syncSkills(on, dirs ?? agentSkillDirs(), off);
+    const done = syncSkills(on, dirs ?? [...agentSkillDirs(), ...agySkillDirs()], off);
     return [...done, ...pi];
 }
 
@@ -6550,7 +6550,8 @@ export function registerHerdrRoutes(app: Application, options: HerdrOptions): vo
         const file = svc.images.file(String(req.params.name));
         if (!file || !fs.existsSync(file)) return res.status(404).end();
         res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
-        res.sendFile(file);
+        // The data folder may be below a dot folder (~/.local/share/alma).
+        res.sendFile(file, { dotfiles: 'allow' });
     });
 
     // The subfolders of a folder on this computer, for choosing where a new

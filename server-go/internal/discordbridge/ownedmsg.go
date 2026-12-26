@@ -56,6 +56,7 @@ type intake struct {
 	skipped      map[string][]*jsonx.Object
 	pending      map[string][]pendItem
 	timers       map[string]*time.Timer
+	dms          map[string]dmAnswer // who may write directly (dmgate.go)
 }
 
 func newIntake() *intake {
@@ -64,6 +65,7 @@ func newIntake() *intake {
 		skipped:  map[string][]*jsonx.Object{},
 		pending:  map[string][]pendItem{},
 		timers:   map[string]*time.Timer{},
+		dms:      map[string]dmAnswer{},
 	}
 }
 
@@ -483,8 +485,8 @@ func (b *Bot) intakeMessage(m *jsonx.Object) {
 	}
 	channelID := str(m.Val("channel_id"))
 	isGuild := b.own.IsGuild(m)
-	if isGuild {
-		if len(b.oc.guilds) > 0 && !b.oc.guilds[str(m.Val("guild_id"))] {
+	if gid := str(m.Val("guild_id")); gid != "" {
+		if len(b.oc.guilds) > 0 && !b.oc.guilds[gid] {
 			return
 		}
 		if len(b.oc.channels) > 0 && !b.oc.channels[channelID] {
@@ -492,6 +494,20 @@ func (b *Bot) intakeMessage(m *jsonx.Object) {
 		}
 	}
 	refID := str(get(m, "message_reference", "message_id"))
+	if str(m.Val("guild_id")) == "" && b.dmChecked() {
+		ok, known := b.dmKnown(userID)
+		if !known {
+			go b.recoverGo("messageCreate", func() {
+				if b.dmAllowed(userID) {
+					b.intakeRest(m, author, channelID, isGuild, refID)
+				}
+			})
+			return
+		}
+		if !ok {
+			return
+		}
+	}
 	if hasAttachments(m) || refID != "" || b.starterPending(channelID) {
 		go b.recoverGo("messageCreate", func() { b.intakeRest(m, author, channelID, isGuild, refID) })
 		return
@@ -921,6 +937,9 @@ func (b *Bot) onInteraction(d *jsonx.Object) {
 		userID := str(get(d, "member", "user", "id"))
 		if userID == "" {
 			userID = str(get(d, "user", "id"))
+		}
+		if str(d.Val("guild_id")) == "" && !b.dmAllowed(userID) {
+			return
 		}
 		action := str(get(d, "data", "custom_id"))
 		if ct == float64(3) {

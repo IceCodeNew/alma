@@ -1324,7 +1324,6 @@ private struct AgentChatView: View {
     /// An error agy printed only in its terminal, after the last message sent.
     @State private var failure: ScreenFailure?
     /// The prompt a Stop gave back, on its way to the message field.
-    @State private var restoredPrompt: RestoredPrompt?
     /// The goal and loop sheet (AgentGoal.swift), and a command it sends.
     @State private var goalSheet: GoalSheetRequest?
     @State private var goalCommand: ComposerCommand?
@@ -1772,7 +1771,7 @@ private struct AgentChatView: View {
                     }
                     AgentComposer(agents: agents, pane: pane, chat: model, offline: !agents.connected, placeholder: lead.leadModeOn ? Lead.placeholder : pane.agent.map { String(localized: "Message \($0.capitalized)") } ?? String(localized: "Message"),
                                   replies: replies, ships: ships,
-                                  focusRequest: composerFocus, restoredPrompt: restoredPrompt, quotes: $quotes, fileReference: $fileQuote,
+                                  focusRequest: composerFocus, quotes: $quotes, fileReference: $fileQuote,
                                   rewindable: rewindable, rewound: rewound,
                                   editing: $editing, resendFailure: resendFailure,
                                   command: goalCommand,
@@ -1998,7 +1997,7 @@ private struct AgentChatView: View {
                 app.requestedThreadId = AgentRoute.pane(HerdrScope.scoped(done.paneID, computer))
             } catch {
                 Haptics.notify(.error)
-                resendFailure = ResendFailure(message: error.localizedDescription, text: nil)
+                resendFailure = ResendFailure(message: error.localizedDescription)
             }
         }
     }
@@ -2018,13 +2017,18 @@ private struct AgentChatView: View {
         composerFocus += 1
     }
 
+    /// Words the agent didn't take, into this chat's field, open or not.
+    private func giveBack(_ text: String, because reason: String? = nil) {
+        AgentUnsent.giveBack(.init(text: text, reason: reason, focuses: true), to: pane.id, mac: computer ?? MacScope.current)
+    }
+
     /// Retry (and an edit sent): the agent stopped if it works, the
     /// conversation rewound to before the message (the code stays), and the
     /// message, as it was or as `edited`, sent to the agent once it's back.
     private func resend(_ messageID: String, edited: String? = nil) {
         guard !resending else {
             // An edit isn't lost to a resend still under way.
-            if let edited { resendFailure = ResendFailure(message: String(localized: "Another message is being sent again. Try again in a moment."), text: edited) }
+            if let edited { giveBack(edited, because: String(localized: "Another message is being sent again. Try again in a moment.")) }
             return
         }
         let original = model.items.first { $0.id == messageID }?.text ?? ""
@@ -2043,7 +2047,11 @@ private struct AgentChatView: View {
                 }
             } catch {
                 Haptics.notify(.error)
-                resendFailure = ResendFailure(message: error.localizedDescription, text: edited)
+                if let edited {
+                    giveBack(edited, because: error.localizedDescription)
+                } else {
+                    resendFailure = ResendFailure(message: error.localizedDescription)
+                }
                 return
             }
             // The chat goes on in a cut session; the stream says so.
@@ -2062,7 +2070,7 @@ private struct AgentChatView: View {
                 model.unsend(shown)
                 Haptics.notify(.error)
                 // The chat no longer holds it: it comes back into the field.
-                resendFailure = ResendFailure(message: reason, text: text)
+                giveBack(text, because: reason)
             } else {
                 model.sent(shown)
                 sentCount += 1
@@ -2103,7 +2111,7 @@ private struct AgentChatView: View {
         stopRun?.cancel()
         stopRun = Task {
             do {
-                if let text = try await agents.stop(pane, sent: sent) { restoredPrompt = RestoredPrompt(text: text) }
+                if let text = try await agents.stop(pane, sent: sent) { giveBack(text) }
             } catch {
                 guard stopTap == tap, !Task.isCancelled else { return }
                 Haptics.notify(.error)
@@ -2751,6 +2759,7 @@ private struct AgentChatView: View {
         actions.isListed = { [model] id in model.items.contains { $0.id == id } }
         actions.jump = { cite in citeJump = AgentCiteJump(cite: cite) }
         actions.openSubagent = { openSubagent = $0 }
+        let mac = computer ?? MacScope.current
         actions.sendPrompt = { [agents, pane, model] text in
             // As the composer sends: shown at once, taken back only when it surely never went.
             let shown = model.send(text)
@@ -2762,7 +2771,13 @@ private struct AgentChatView: View {
                 } catch {
                     outcome = .of(error)
                 }
-                if case .notSent = outcome { model.unsend(shown) } else { model.sent(shown) }
+                if case .notSent(let reason) = outcome {
+                    model.unsend(shown)
+                    Haptics.notify(.error)
+                    AgentUnsent.giveBack(.init(text: text, reason: reason), to: pane.id, mac: mac)
+                } else {
+                    model.sent(shown)
+                }
             }
         }
     }
@@ -4381,13 +4396,13 @@ enum AgentComposerDrafts {
         return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    fileprivate static func load(_ pane: String, mac: String?) -> (text: String, attachments: [AgentComposer.Attachment]) {
+    static func load(_ pane: String, mac: String?) -> (text: String, attachments: [AgentComposer.Attachment]) {
         if let draft = kept[MacScope.key(pane, mac)] { return draft }
         let text = cachedDict(forKey: MacScope.key(base, mac))[pane] ?? ""
         return (text, [])
     }
 
-    fileprivate static func save(_ pane: String, text: String, attachments: [AgentComposer.Attachment], mac: String?) {
+    static func save(_ pane: String, text: String, attachments: [AgentComposer.Attachment], mac: String?) {
         watchingPen(pane, mac) {
             kept[MacScope.key(pane, mac)] = text.isEmpty && attachments.isEmpty ? nil : (text, attachments)
             keepText(pane, text, mac: mac)
@@ -4441,13 +4456,6 @@ enum AgentComposerDrafts {
     }
 }
 
-/// A prompt the agent gave back when stopped. Each is its own, so the same
-/// words stopped twice still land.
-struct RestoredPrompt: Equatable {
-    let id = UUID()
-    let text: String
-}
-
 /// A command for the composer to send as if picked from its "/" list: the
 /// goal sheet's and editor's, so a send that fails says so where every
 /// other send does.
@@ -4476,7 +4484,7 @@ struct AgentComposerCalls {
 /// message that came in, each line of the agent's status, the whole time it
 /// worked: about a seventh of the work of a new step (PM-433). What it reads
 /// of the models, and its own state, it watches itself.
-private struct AgentComposer: View, Equatable {
+struct AgentComposer: View, Equatable {
     let agents: AgentsModel
     let pane: HerdrPane
     /// The paired computer the pane is on, for its kept draft.
@@ -4493,7 +4501,6 @@ private struct AgentComposer: View, Equatable {
     /// The turn is over and the agent can be asked to ship it.
     var ships = false
     var focusRequest = 0
-    var restoredPrompt: RestoredPrompt? = nil
     /// The passages the message quotes; they go on top as blockquotes.
     var quotes: Binding<[AgentQuote]> = .constant([])
     /// A passage of a file in the pane's folder to add as a reference
@@ -4532,7 +4539,7 @@ private struct AgentComposer: View, Equatable {
     nonisolated static func == (a: Self, b: Self) -> Bool {
         guard a.agents === b.agents, a.chat === b.chat, a.pane == b.pane, a.bound == b.bound else { return false }
         guard a.offline == b.offline, a.placeholder == b.placeholder, a.replies == b.replies, a.ships == b.ships else { return false }
-        guard a.focusRequest == b.focusRequest, a.restoredPrompt == b.restoredPrompt, a.command == b.command else { return false }
+        guard a.focusRequest == b.focusRequest, a.command == b.command else { return false }
         return a.rewindable == b.rewindable && a.rewound == b.rewound && a.resendFailure == b.resendFailure && a.offersGoalLoop == b.offersGoalLoop && a.offersScheduledSend == b.offersScheduledSend
     }
 
@@ -4917,6 +4924,8 @@ private struct AgentComposer: View, Equatable {
             let draft = AgentComposerDrafts.load(pane.id, mac: mac)
             if text.isEmpty { text = draft.text }
             if attachments.isEmpty { attachments = draft.attachments }
+            // What came back while the chat was closed is in the draft; this says why.
+            say(AgentUnsent.take(pane.id, mac: mac).last)
             #if DEBUG
             // ALMA_DEV_AUTOSEND: a message sent without a tap, once a run
             // (the page can be built more than once).
@@ -4970,11 +4979,6 @@ private struct AgentComposer: View, Equatable {
             guard let failure else { return }
             notice = nil
             error = failure.message
-            guard let words = failure.text, !words.isEmpty else { return }
-            // In front of anything typed meanwhile: it was written first.
-            let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            text = typed.isEmpty ? words : words + "\n" + typed
-            draftFocus += 1
         }
         .onChange(of: rewound) { _, done in
             guard let done else { return }
@@ -4992,12 +4996,9 @@ private struct AgentComposer: View, Equatable {
         .onChange(of: command) { _, command in
             if let command { pick(command.text) }
         }
-        .onChange(of: restoredPrompt) { _, prompt in
-            guard let prompt else { return }
-            // In front of anything typed meanwhile: it was written first.
-            let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            text = typed.isEmpty ? prompt.text : prompt.text + "\n" + typed
-            draftFocus += 1
+        .onChange(of: AgentUnsent.newest(pane.id, mac: mac)) { _, id in
+            // Before the draft is loaded they are in it already (onAppear).
+            if id != nil, restored { takeBack(AgentUnsent.take(pane.id, mac: mac)) }
         }
         .onChange(of: slashQuery != nil, initial: true) { _, typed in if typed { loadPrompts() } }
         .onChange(of: text) { old, now in
@@ -5409,6 +5410,35 @@ private struct AgentComposer: View, Equatable {
         calls.resend(edit.messageID, message)
     }
 
+    /// Words the agent never got, in front of what the field holds now; of
+    /// what waits in the stash, while a sent message is being edited.
+    private func takeBack(_ messages: [AgentUnsent.Message]) {
+        guard let last = messages.last else { return }
+        // Not a keyboard typing the sent words back.
+        justSent = nil
+        for message in messages {
+            let known = Set((stashed?.quotes ?? quotes.wrappedValue).map(\.id))
+            let cards = message.quotes.filter { !known.contains($0.id) }
+            if editing.wrappedValue != nil, let aside = stashed {
+                stashed = Stash(text: AgentUnsent.inFront(message.text, of: aside.text),
+                                attachments: message.attachments + aside.attachments, quotes: cards + aside.quotes)
+            } else {
+                text = AgentUnsent.inFront(message.text, of: text)
+                attachments = message.attachments + attachments
+                if !cards.isEmpty { quotes.wrappedValue = cards + quotes.wrappedValue }
+            }
+        }
+        say(last)
+        if last.focuses, stashed == nil { draftFocus += 1 }
+    }
+
+    private func say(_ message: AgentUnsent.Message?) {
+        guard let message, let reason = message.reason else { return }
+        notice = nil
+        error = reason
+        if message.blocked { blockedError = reason }
+    }
+
     /// Out of the edit: the field as it was before it.
     private func cancelEdit() {
         Haptics.selection()
@@ -5580,6 +5610,7 @@ private struct AgentComposer: View, Equatable {
             defer { sending = false }
             let screen = await agents.screenBeforeSwitch(pane, message)
             let outcome: HerdrSendOutcome
+            var blocked = false
             do {
                 outcome = .of(try await agents.prompt(pane, message))
             } catch let e as AgentError where e.agentBlocked {
@@ -5587,7 +5618,7 @@ private struct AgentComposer: View, Equatable {
                 // to answer; the question comes up over the field.
                 calls.blocked()
                 let reason = String(localized: "\(pane.agentName) is waiting for you to confirm an action. Answer it above first.")
-                blockedError = reason
+                blocked = true
                 outcome = .notSent(reason)
             } catch {
                 outcome = .of(error)
@@ -5607,16 +5638,9 @@ private struct AgentComposer: View, Equatable {
                 }
             case .notSent(let reason):
                 if let shown { chat?.unsend(shown) }
-                // Whatever was typed since stays; the message comes back
-                // only into an empty field.
-                justSent = nil
-                if text.isEmpty && attachments.isEmpty {
-                    text = typed.isEmpty ? message : typed
-                    attachments = attached
-                    if quotes.wrappedValue.isEmpty { quotes.wrappedValue = quoted }
-                }
                 Haptics.notify(.error)
-                self.error = reason
+                AgentUnsent.giveBack(.init(text: typed.isEmpty ? message : typed, attachments: attached, quotes: quoted,
+                                           reason: reason, blocked: blocked), to: pane.id, mac: mac)
             }
         }
     }
@@ -6029,35 +6053,32 @@ struct SlashCommandList: View {
 
     var body: some View {
         if !commands.isEmpty || !prompts.isEmpty {
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(commands) { command in
-                        Button { pick(command) } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Text(verbatim: sigil + command.name)
-                                    .font(.subheadline.weight(.semibold).monospaced())
-                                    .foregroundStyle(Theme.Text.primary)
-                                    .fixedSize()
-                                Text(command.description)
-                                    .font(.footnote)
-                                    .foregroundStyle(Theme.Text.secondary)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .contentShape(Rectangle())
+            PickerScroll(rows: commands.count + prompts.count, most: 240, top: 4, bottom: 4) {
+                ForEach(commands) { command in
+                    Button { pick(command) } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(verbatim: sigil + command.name)
+                                .font(.subheadline.weight(.semibold).monospaced())
+                                .foregroundStyle(Theme.Text.primary)
+                                .fixedSize()
+                            Text(command.description)
+                                .font(.footnote)
+                                .foregroundStyle(Theme.Text.secondary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
                     }
-                    if !prompts.isEmpty {
-                        PickerSectionHeader(title: String(localized: "Prompts"))
-                        ForEach(prompts) { p in
-                            PickerRow(symbol: "text.quote", title: p.name, subtitle: p.content) { pickPrompt(p) }
-                        }
+                    .buttonStyle(.plain)
+                }
+                if !prompts.isEmpty {
+                    PickerSectionHeader(title: String(localized: "Prompts"))
+                    ForEach(prompts) { p in
+                        PickerRow(symbol: "text.quote", title: p.name, subtitle: p.content) { pickPrompt(p) }
                     }
                 }
-                .padding(.vertical, 4)
             }
             .scrollBounceBehavior(.basedOnSize)
             // Scrolling the list keeps the keyboard up: putting it away

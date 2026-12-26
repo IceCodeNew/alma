@@ -395,7 +395,11 @@ data class BotsOverviewPayload(
     val bots: List<BotProfile>,
     val templates: List<BotTemplate>,
     val proposals: List<BotProposal>,
+    /** The bots as the computer sent them, for the phone's copy. */
+    val raw: JsonValue = JsonValue.Arr(emptyList()),
 )
+
+data class RoomsPayload(val rooms: List<BotRoom>, val raw: JsonValue)
 
 data class BotDetailPayload(
     val bot: BotProfile,
@@ -419,7 +423,8 @@ suspend fun AlmaApi.botsOverview(): BotsOverviewPayload? {
     val r = backend.get("/api/bots?all=1")
     if (r.status == 404) return null
     val j = check(r).json
-    val bots = j?.get("bots")?.array.orEmpty().mapNotNull { BotProfile.from(it) }
+    val list = j?.get("bots")?.array ?: throw unreadableBots()
+    val bots = list.mapNotNull { BotProfile.from(it) }
     val proposals = j?.get("proposals")?.array.orEmpty().mapNotNull { BotProposal.from(it) }
     var templates = j?.get("templates")?.array.orEmpty().mapNotNull { BotTemplate.from(it) }
     if (templates.isEmpty()) {
@@ -428,8 +433,11 @@ suspend fun AlmaApi.botsOverview(): BotsOverviewPayload? {
             templates = tr.json?.get("templates")?.array.orEmpty().mapNotNull { BotTemplate.from(it) }
         }
     }
-    return BotsOverviewPayload(bots, templates, proposals)
+    return BotsOverviewPayload(bots, templates, proposals, JsonValue.Arr(list))
 }
+
+/** An answer without the list it was asked for is no empty list. */
+private fun unreadableBots() = ApiError(500, L10n.tr("The computer's answer couldn't be read."))
 
 suspend fun AlmaApi.botDetail(id: String): BotDetailPayload {
     val j = check(backend.get("/api/bots/${encodeSeg(id)}")).json
@@ -512,10 +520,10 @@ suspend fun AlmaApi.leaveBotGroup(botId: String, targetOrMembershipId: String) {
     check(backend.delete("/api/bots/${encodeSeg(botId)}/groups/${encodeSeg(targetOrMembershipId)}"))
 }
 
-suspend fun AlmaApi.rooms(): List<BotRoom> {
+suspend fun AlmaApi.rooms(): RoomsPayload {
     val r = backend.get("/api/rooms")
-    if (r.status == 404) return emptyList()
-    return check(r).json?.get("rooms")?.array.orEmpty().mapNotNull { BotRoom.from(it) }
+    val list = if (r.status == 404) emptyList() else check(r).json?.get("rooms")?.array ?: throw unreadableBots()
+    return RoomsPayload(list.mapNotNull { BotRoom.from(it) }, JsonValue.Arr(list))
 }
 
 suspend fun AlmaApi.createRoom(body: JsonValue): BotRoom {

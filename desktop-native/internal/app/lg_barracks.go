@@ -41,6 +41,7 @@ type lgxState struct {
 	skillNew string
 	modelBuf string
 	modelFor string
+	nameBuf  string // its callsign, being written
 	// CLI agents' models and efforts (lg_models.go)
 	launches    map[string]herdr.AgentLaunch
 	launchAsked map[string]bool
@@ -672,7 +673,7 @@ func (a *App) lgUnitDialog(c *ui.Context, p *theme.Palette) {
 			desc += " · " + i18n.T("legion.unit.base", "on {{name}}", "name", u.Computer.Label)
 		}
 		if x.modelFor != u.ID {
-			x.modelFor, x.modelBuf, x.skillNew = u.ID, u.Model, ""
+			x.modelFor, x.modelBuf, x.skillNew, x.nameBuf = u.ID, u.Model, "", title
 		}
 	}
 	set := func(body map[string]any) {
@@ -789,6 +790,35 @@ func (a *App) lgUnitDialog(c *ui.Context, p *theme.Palette) {
 						}
 					})
 				}
+				// Its callsign, in any language; the one an operation started
+				// with stays to its end.
+				lgSection(c, p, "name", i18n.T("legion.unit.callsign", "Callsign"), func() {
+					in := g3Input(c.Key("name-in"), p, &x.nameBuf, title).FillWidth()
+					if u.Busy {
+						in.Disabled(true)
+						return
+					}
+					if !in.Submitted() && !lgBlurred("lg-unit-name", in.Focused()) || st.busy != "" {
+						return
+					}
+					cs := strings.ToLower(strings.TrimSpace(x.nameBuf))
+					if cs == "" || cs == u.Callsign {
+						x.nameBuf = title
+						return
+					}
+					id, was := u.ID, title
+					a.lgDo("unit", func(ctx context.Context, cl *api.Client) error {
+						_, err := cl.LegionUpdateUnit(ctx, id, map[string]any{"callsign": cs})
+						return err
+					}, func(err error) {
+						if x.modelFor != id {
+							return
+						}
+						if x.nameBuf = lgCallsign(cs); err != nil {
+							x.nameBuf = was
+						}
+					})
+				})
 				// The agent can change on a unit that has served: its record,
 				// kit and lessons stay, the next operation starts it on the
 				// new one (Discord: Asty — alma to pi took a new recruit).

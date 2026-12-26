@@ -93,7 +93,8 @@ object MarkdownAhead {
     private fun piece(text: String, look: Look?) {
         val onDemand = !LiveTranslator.active && !LiveTranslator.same
         for (block in MdCache.blocks(text)) when (block.kind) {
-            MdKind.Code -> code(block.text, look)
+            // Laid out a few rows at a time as they are drawn: only the colours are made here.
+            MdKind.Code -> if (look != null) parseFence(block.text).let { (language, code) -> CodePaint.ahead(code, language, look.dark) }
             MdKind.Prose -> {
                 if (onDemand) LiveProseMemo.foreign(block.text, LiveTranslator.source, LiveTranslator.target)
                 val doc = MdCache.doc(block.text)

@@ -692,7 +692,8 @@ final class AgentsModel {
         let r = keyed
             ? try await backend.post("/api/herdr/rpc", json: body, idempotencyKey: Idempotency.newKey())
             : try await backend.post("/api/herdr/rpc", json: body)
-        let json = r.json
+        // A pane's 20,000 lines are megabytes: read off the main thread.
+        let json = r.body.count > 1 << 16 ? await Task.detached(priority: .userInitiated) { r.json }.value : r.json
         if let e = json?["error"] { throw AgentError(message: e["message"]?.string ?? "herdr error", code: e["code"]?.string) }
         guard r.isOK else { throw AgentError(message: String(localized: "The computer answered with HTTP \(r.status).")) }
         return (json?["result"] ?? .null, r.interrupted)

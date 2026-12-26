@@ -822,7 +822,8 @@ class AgentsModel(val backend: Backend, private val scope: CoroutineScope, val c
     private suspend fun call(method: String, params: Map<String, Any?>, keyed: Boolean): Pair<JsonValue, Boolean> {
         val body = JsonValue.of("method" to method, "params" to JsonValue.Obj(params.mapValues { JsonValue.wrap(it.value) }))
         val r = if (keyed) backend.post("/api/herdr/rpc", body, Idempotency.newKey()) else backend.post("/api/herdr/rpc", body)
-        val json = r.json
+        // A history is a few MB, asked for by a finger still on the page.
+        val json = if (r.body.size > 1 shl 16) withContext(Dispatchers.Default) { r.json } else r.json
         val e = json?.get("error")
         if (e != null) throw AgentError(e["message"]?.string ?: "herdr error", e["code"]?.string)
         if (!r.isOK) throw AgentError("The computer answered with HTTP ${r.status}.")

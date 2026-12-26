@@ -132,6 +132,7 @@ func (s *Server) initBots(ths *threadshttp.Service, gen *toolgen.Service) {
 		},
 		SearchMemories: s.searchBotMemories,
 		SearchChats:    s.searchBotChats,
+		OnBotEdited:    s.botModelToChat,
 		OnBotDeleted: func(ctx context.Context, bot *bots.BotProfile) {
 			if s.Cron != nil {
 				if n := s.Cron.RemoveBotRoutines(bot.ID); n > 0 {

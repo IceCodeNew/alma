@@ -76,6 +76,7 @@ private object SettingsPage {
     const val SKILLS = "skills"
     const val BOTS = "personal.bots"
     const val FEATURES = "features"
+    const val AGENTS = "coding.agents"
     const val MODEL = "model."
 }
 
@@ -105,6 +106,7 @@ fun SettingsView(app: AppModel, onDismiss: () -> Unit) {
             "scheme" -> path.push(SettingsPage.SCHEME)
             "connlog" -> path.push(SettingsPage.LOG)
             "features" -> path.push(SettingsPage.FEATURES)
+            "codingagents" -> path.push(SettingsPage.AGENTS)
             "toolmodel" -> path.push(SettingsPage.MODEL + BackgroundModel.Tool.name)
             "translationmodel" -> path.push(SettingsPage.MODEL + BackgroundModel.Translation.name)
         }
@@ -143,6 +145,7 @@ fun SettingsView(app: AppModel, onDismiss: () -> Unit) {
                         SettingsPage.PHRASES -> QuickPhrasesEditor()
                         SettingsPage.SKILLS -> SkillsSettings(app)
                         SettingsPage.FEATURES -> FeaturesSettings(app)
+                        SettingsPage.AGENTS -> CodingAgentsSettings(app)
                         ProvidersStore.PAGE -> ProvidersSettings(app, providers)
                         ProvidersStore.ADD -> AddProviderPage(app, providers)
                         SettingsPage.BOTS -> me.yetone.alma.personal.BotsDirectoryPage(app) { tid ->
@@ -290,7 +293,7 @@ private fun SettingsRoot(
                 when {
                     status.isOn -> {
                         NotifyRows(last = app.pushCapable != false && !leadRows)
-                        if (app.pushCapable == false) Labeled("Delivery", "Needs Remote Access", valueColor = Theme.Status.waiting, separator = leadRows)
+                        if (app.pushCapable == false) Labeled("Delivery", if (app.pushBlocked == "relay") "Not supported by this relay" else "Needs Remote Access", valueColor = Theme.Status.waiting, separator = leadRows)
                     }
                     status == NotificationStatus.Denied -> {
                         Labeled("Notifications", "Off")
@@ -404,6 +407,7 @@ private fun SettingsRoot(
                 Labeled("Skills", "", disclosure = true) { push(SettingsPage.SKILLS) }
                 if (app.api != null) Labeled("Features to Show", Feature.summary(app.settings.hiddenFeatures), Sys.secondaryLabel, disclosure = true) { push(SettingsPage.FEATURES) }
                 Labeled("Providers", "", separator = app.api != null, disclosure = true) { push(ProvidersStore.PAGE) }
+                if (app.api != null) Labeled("Coding Agents", "", disclosure = true) { push(SettingsPage.AGENTS) }
                 if (app.api != null) BackgroundModelRow(app, BackgroundModel.Tool) { push(SettingsPage.MODEL + it.name) }
             }
 
@@ -582,6 +586,8 @@ private fun StatusText(app: AppModel) {
 private fun notificationsFooter(app: AppModel): String = when {
     app.notificationStatus == NotificationStatus.Denied ->
         "Alma can't tell you when a reply finishes or it has a question while you're away from your computer."
+    app.notificationStatus.isOn && app.pushBlocked == "relay" ->
+        "Your computer uses a self-hosted relay without push keys, so it can't notify this phone. Notifications reach the Alma app only through the Alma relay."
     app.notificationStatus.isOn && app.pushCapable == false ->
         "Notifications travel through Remote Access. Turn it on in Alma on your computer (Settings → Remote Access) and pair again."
     else -> "Alma tells you when a reply finishes or it has a question, while you're away from your computer."
@@ -666,6 +672,12 @@ internal fun LiveTranslateSection(app: AppModel? = null, pick: (BackgroundModel)
             )
         }
         ListSeparator(Modifier.padding(horizontal = SettingsGrid.cardPadX))
+        if (lt.mode == me.yetone.alma.chat.LiveMode.Bilingual) {
+            MenuRow("Emphasize", if (lt.translationFirst) "Translation" else "Original", listOf(
+                MenuItem("Original", checked = !lt.translationFirst) { lt.emphasize(false) },
+                MenuItem("Translation", checked = lt.translationFirst) { lt.emphasize(true) },
+            ))
+        }
         LiveLangRow("Translate from", lt.source, me.yetone.alma.chat.LiveLang.sources, separator = true) { lt.setLanguages(it, lt.target) }
         LiveLangRow("Translate into", lt.target, me.yetone.alma.chat.LiveLang.targets, separator = lt.same || app?.api != null) { lt.setLanguages(lt.source, it) }
         if (app?.api != null) BackgroundModelRow(app, BackgroundModel.Translation, separator = lt.same, pick)
@@ -805,24 +817,8 @@ private fun AgentSleepRow(agents: me.yetone.alma.agents.AgentsModel) {
 }
 
 @Composable
-private fun LiveLangRow(title: String, code: String, langs: List<me.yetone.alma.chat.LiveLang>, separator: Boolean, pick: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IosRow(onClick = { open = true }, separator = separator) {
-            T(title, IosFont.body, Theme.Text.primary, Modifier.weight(1f), maxLines = 1)
-            T(me.yetone.alma.chat.LiveLang.name(code), IosFont.body, Sys.secondaryLabel, maxLines = 1)
-            Spacer(Modifier.width(SettingsGrid.menuGlyphGapX))
-            Sym("chevron.up.chevron.down", IosFont.footnote, Sys.secondaryLabel)
-        }
-        IosMenu(
-            open, { open = false },
-            langs.map { l -> MenuItem(l.name, checked = l.code == code) { pick(l.code) } },
-            offset = androidx.compose.ui.unit.DpOffset(SettingsGrid.rowMenuOffsetX, SettingsGrid.rowMenuOffsetY),
-            alignment = Alignment.TopEnd,
-            width = SettingsGrid.rowMenuW,
-        )
-    }
-}
+private fun LiveLangRow(title: String, code: String, langs: List<me.yetone.alma.chat.LiveLang>, separator: Boolean, pick: (String) -> Unit) =
+    MenuRow(title, me.yetone.alma.chat.LiveLang.name(code), langs.map { l -> MenuItem(l.name, checked = l.code == code) { pick(l.code) } }, separator)
 
 /** `LabeledContent(title, value:)`: the title leading, the value trailing in secondary. */
 @Composable

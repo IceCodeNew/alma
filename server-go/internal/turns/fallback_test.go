@@ -222,3 +222,35 @@ func TestFallbackContinue(t *testing.T) {
 		t.Fatal(last)
 	}
 }
+
+// TestFallbackAgent: an agent's failure comes in its own words and without a
+// status, and hands the turn over all the same; a stop and the person's own
+// turn limit do not.
+func TestFallbackAgent(t *testing.T) {
+	for _, msg := range []string{
+		"Authentication required",
+		"Internal error: the agent fell over",
+		"ACP connection closed",
+		`"/opt/agent" could not be started: "/opt/agent" was not found`,
+	} {
+		e := &nodebridge.TurnError{Name: "Error", Message: msg}
+		rig := fallbackRig(t, "q:n")
+		rig.tr.p.ACP = &nodebridge.TurnACP{}
+		resp := rig.finish(e)
+		if p := rig.tr.localRetry; p == nil || !p.switched || p.next.Model != "q:n" || len(resp.GenerationError) != 0 {
+			t.Errorf("%s: plan %+v, error %s", msg, p, resp.GenerationError)
+		}
+		// The same words from a model's provider say nothing about the model.
+		rig = fallbackRig(t, "q:n")
+		if rig.tr.localFallback(context.Background(), "th--a", e, "") {
+			t.Errorf("%s: a model's turn went on", msg)
+		}
+	}
+	for _, name := range []string{"AbortError", turnLimitErrorName} {
+		rig := fallbackRig(t, "q:n")
+		rig.tr.p.ACP = &nodebridge.TurnACP{}
+		if rig.tr.localFallback(context.Background(), "th--a", &nodebridge.TurnError{Name: name, Message: "stopped"}, "") {
+			t.Errorf("%s went on", name)
+		}
+	}
+}

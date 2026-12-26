@@ -560,7 +560,7 @@ export class LegionService {
         const agent = rawAgent && isAgent(rawAgent) ? rawAgent : role === 'cmd' ? 'alma' : 'claude';
         const taken = this.store.units.map(u => u.callsign);
         let callsign = str(b.callsign)?.toLowerCase() ?? nextCallsign(taken);
-        if (!CALLSIGN_RE.test(callsign)) throw new LegionError(400, 'a callsign is lowercase letters, digits and dashes');
+        if (!CALLSIGN_RE.test(callsign)) throw new LegionError(400, 'a callsign is up to 24 letters, digits and dashes, starting with a letter');
         if (taken.includes(callsign)) throw new LegionError(409, `${titleCase(callsign)} is already on the roster`);
         const u = this.newUnit(role, agent, callsign);
         if (str(b.model)) u.model = str(b.model);
@@ -613,7 +613,7 @@ export class LegionService {
         if (Array.isArray(b.skills)) u.skills = (b.skills as unknown[]).map(str).filter((x): x is string => !!x).slice(0, 12);
         if (str(b.callsign)) {
             const c = str(b.callsign)!.toLowerCase();
-            if (!CALLSIGN_RE.test(c)) throw new LegionError(400, 'a callsign is lowercase letters, digits and dashes');
+            if (!CALLSIGN_RE.test(c)) throw new LegionError(400, 'a callsign is up to 24 letters, digits and dashes, starting with a letter');
             if (this.store.units.some(x => x.id !== u.id && x.callsign === c)) throw new LegionError(409, `${titleCase(c)} is already on the roster`);
             u.callsign = c;
         }
@@ -1210,7 +1210,7 @@ export class LegionService {
         if (op.paused) throw new LegionError(409, 'the user paused the squad; wait for resume');
         if (op.phase === 'briefing' && m.role !== 'sco') throw new LegionError(409, 'the briefing is not confirmed yet: file the plan (alma legion plan) and wait for the user’s go');
         if (m.ref && ['starting', 'working', 'needs_you'].includes(m.state))
-            throw new LegionError(409, `${titleCase(m.callsign)} is already at work as #${m.n}; send it more with alma lead send #${m.n}`);
+            throw new LegionError(409, `${titleCase(m.callsign)} is already at work as #${m.n}; send it more with alma lead send ${m.n}`);
         const s = this.store.squads.find(x => x.id === op.squadId);
         const u = this.unit(m.unitId);
         const what = (str(b.title) ?? text.split('\n')[0]).slice(0, 120);

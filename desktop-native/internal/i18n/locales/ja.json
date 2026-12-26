@@ -1498,6 +1498,9 @@
             "embeddingMissingDesc": "記憶は保存され、言葉で検索されます。埋め込みモデルかローカルモデルを選ぶと、意味でも検索できます。",
             "embeddingFailed": "記憶の埋め込みモデルが応答しませんでした",
             "embeddingFailedDesc": "今は言葉で記憶を検索しています。プロバイダーが提供するモデルかローカルモデルを選んでください。",
+            "extractFailed": "記憶を抽出できませんでした",
+            "extractStoodIn": "記憶のツールモデルが使えないため、{{model}} を使いました",
+            "extractFailedReason": "{{model}}：{{error}}",
             "setUp": "設定する",
             "localModels": "ローカルモデル",
             "downloadingModel": "モデルをダウンロード中…",
@@ -1679,6 +1682,10 @@
             "syncSidebarHost": "Alma と Herdr でコンピュータ切替を同期",
             "codingAgents": "コーディングエージェント",
             "installAgent": "インストール",
+            "updateAgent": "更新",
+            "updateAgents": "すべて更新",
+            "agentQueued": "待機中",
+            "agentUpdating": "更新中",
             "herdrEnabled": "Herdr を使う",
             "use": {
                 "title": "使用",
@@ -2164,7 +2171,7 @@
             "selfHostedToggle": "セルフホストのリレーを使う",
             "useOfficialRelay": "Alma のリレーに戻す",
             "useThisRelay": "このリレーを使う",
-            "selfHostedHint": "自分のリレー（Docker または Cloudflare Workers）を HTTPS 越しにデプロイし、そのアドレスを入力してください。ペアリング済みのスマホはこのデスクトップのリレーに従います。切り替え後は再ペアリングが必要です。リレーに登録キーを設定している場合は、下のトークン欄に貼り付けてください。",
+            "selfHostedHint": "自分のリレー（Docker または Cloudflare Workers）を HTTPS 越しにデプロイし、そのアドレスを入力してください。ペアリング済みのスマホはこのデスクトップのリレーに従います。切り替え後は再ペアリングが必要です。リレーに登録キーを設定している場合は、下に入力してください。",
             "selfHostedGuide": "デプロイガイド",
             "selfHostedTitle": "セルフホストリレー",
             "selfHostedCardDesc": "独自のリレーサーバーを構築して、低遅延・完全管理で運用できます。",
@@ -2254,8 +2261,16 @@
                 "hintSlowAnswer": "リレー自体の応答に {{ms}} かかります。サーバーの CPU やメモリ、前段のプロキシを確認してください。",
                 "hintOld": "リレーのバージョンは {{version}} です。1.5 以降はこのコンピュータのネットワークが一瞬切れてもスマートフォンは切断されません。リレーを更新してください。",
                 "hintSlowTunnel": "このコンピュータからリレーまでの往復に {{ms}} かかります。上の接続時間より大幅に長い場合、リレーの回線が埋まっています（多くは帯域不足）。",
-                "hintBandwidth": "どの区間も高速に応答しています。画像やリモートデスクトップがまだ遅い場合は、リレーの帯域が原因の可能性が高いです。従量課金でピークの高い回線にすると改善します。"
-            }
+                "hintBandwidth": "どの区間も高速に応答しています。画像やリモートデスクトップがまだ遅い場合は、リレーの帯域が原因の可能性が高いです。従量課金でピークの高い回線にすると改善します。",
+                "push": "スマホへの通知",
+                "pushMissing": "このリレーにはプッシュ用のキーがないため、スマホに通知を送れません。公式の Alma アプリへの通知は Alma のリレー経由でのみ届きます。",
+                "turn": "TURN（リモート画面）",
+                "turnMissing": "このリレーには TURN が設定されていません。スマホとこのコンピュータが直接つながらないネットワークでは、リモート画面に接続できないことがあります。",
+                "ready": "利用可能",
+                "notSetUp": "未設定",
+                "failed": "失敗"
+            },
+            "removeKey": "削除"
         },
         "permissions": {
             "title": "権限",
@@ -3641,7 +3656,7 @@
             "accessControl": "アクセス制御",
             "accessControlDescription": "Alma が応答できるサーバー/チャンネルを制限します。空欄で全許可。",
             "allowedServerIds": "許可するサーバー ID",
-            "allowedServerIdsDescription": "これらのサーバーでのみ応答します。サーバーを右クリック → サーバー ID をコピー。",
+            "allowedServerIdsDescription": "これらのサーバーと、そのメンバーからのダイレクトメッセージにのみ応答します。サーバーを右クリック → サーバー ID をコピー。",
             "serverIdPlaceholder": "サーバー ID（例：123456789）",
             "add": "追加",
             "allowedChannelIds": "許可するチャンネル ID",
@@ -3686,7 +3701,7 @@
             "testing": "テスト中...",
             "sendTestMessage": "テストメッセージを送信",
             "allowedUserIds": "許可するユーザー ID",
-            "allowedUserIdsDescription": "これらのユーザーのみボットを利用できます。空欄で全員許可。先にボットへメッセージを送り、検出をクリックすると自動発見します。",
+            "allowedUserIdsDescription": "これらのユーザーのみボットを利用できます。空欄で全員許可。グループでは、このうちの誰かがボットを招待するか @ で呼ぶと、以後そのグループの全員が話しかけられます。先にボットへメッセージを送り、検出をクリックすると自動発見します。",
             "userIdPlaceholder": "Telegram ユーザー ID",
             "add": "追加",
             "detecting": "検出中...",
@@ -4043,6 +4058,8 @@
             "heading": "パーソナルボット",
             "intro": "各ボットには独自の SOUL.md の人格、独立したメモリ、1 対 1 の DM スレッドがあり、コラボルームやグループチャットに参加できます。",
             "badgeDefault": "（デフォルト）",
+            "unanswered": "Alma のサーバーがボットとルームのリクエストに応答していません。Alma を再起動し、直らない場合は最新版を入れ直してください。",
+            "tryAgain": "再試行",
             "badgeDisabled": "[無効]",
             "spentBudget": "使用額 {{spent}} / {{budget}}",
             "groupCount_one": "{{count}} 件のグループ",
@@ -4133,6 +4150,8 @@
             "avatar": "アバター",
             "avatarFace": "ジオメトリ",
             "avatarEmoji": "絵文字",
+            "avatarPicture": "画像",
+            "pictureUnreadable": "この画像は読み込めません。PNG、JPEG、WebP、GIF を使ってください。",
             "shape": "形",
             "expression": "表情",
             "colorLabel": "カラー",
@@ -6853,6 +6872,7 @@
             "wsStyleCards": "カード",
             "wsStyleDeck": "デッキ",
             "wsStyleDropdown": "ドロップダウン",
+            "wsStyleTree": "ツリー",
             "filterWorkspaces": "ワークスペースを絞り込む…",
             "noMatchingWorkspaces": "一致するワークスペースはありません",
             "useDropdownStyle": "ドロップダウンに切り替え",
@@ -7736,6 +7756,7 @@
             "translation": "訳文",
             "bilingual": "対訳"
         },
+        "emphasis": "強調表示",
         "languages": "言語",
         "source": "翻訳元",
         "target": "翻訳先",
@@ -7776,6 +7797,11 @@
         "downloadTable": "表をダウンロード"
     },
     "lead": {
+        "note": {
+            "threads_one": "{{count}} 件のスレッドから報告",
+            "threads_other": "{{count}} 件のスレッドから報告",
+            "report": "スレッドの報告"
+        },
         "title": "リード",
         "openPanel": "リードを開く",
         "mode": "リードモード",
@@ -7852,6 +7878,10 @@
         }
     },
     "legion": {
+        "note": {
+            "brief": "作戦ブリーフ",
+            "update": "作戦の連絡"
+        },
         "title": "レギオン",
         "unavailable": "レギオンには新しい Alma サーバーが必要です",
         "empty": {
@@ -8171,6 +8201,13 @@
             "race": "同じ課題を並走、最良を採用",
             "cover": "一歩ごとにチェック"
         }
+    },
+    "serverProblem": {
+        "staleTitle": "アップデートが完了していません",
+        "stale": "バックグラウンドのサーバーが {{version}} のままです。Alma を終了し、最新版を上書きインストールしてください。",
+        "missingTitle": "Alma のサーバーが見つかりません",
+        "missing": "ウイルス対策ソフトに削除された可能性があります。Alma を終了し、最新版を上書きインストールしてください。",
+        "download": "ダウンロード"
     },
     "bots": {
         "responding": "{{name}} が応答中…",

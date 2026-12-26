@@ -55,6 +55,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -694,6 +696,14 @@ fun IosSection(
             T(header, IosFont.headline, Theme.Text.primary, Modifier.padding(start = SettingsGrid.cardPadX, end = SettingsGrid.cardPadX, bottom = SettingsGrid.headerBottom, top = SettingsGrid.headerTop))
         }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(SettingsGrid.cardRadius)).background(LocalSectionFill.current ?: Theme.Surface.cell), content = content)
+        SectionFoot(footer)
+    }
+}
+
+/** What follows a card: its footer, and the way to the next one. */
+@Composable
+private fun SectionFoot(footer: String?, modifier: Modifier = Modifier) {
+    Column(modifier) {
         if (footer != null) {
             // iOS inherits RootView's foreground (Theme.Text.primary) here, not
             // secondaryLabel; 16pt pitch, and the next header follows closer.
@@ -704,6 +714,23 @@ fun IosSection(
         // Measured in Settings: card to card is 58pt across a header on iOS 26.
         Spacer(Modifier.height(if (footer != null) SettingsGrid.sectionGapAfterFooter else SettingsGrid.sectionGap))
     }
+}
+
+/**
+ * An [IosSection] of any number of rows, as items of a lazy list: only the rows
+ * near the screen are made, each with its piece of the card (postmortem 568).
+ */
+fun <T> LazyListScope.iosSection(rows: List<T>, key: (T) -> String, footer: String? = null, row: @Composable (Int, T) -> Unit) {
+    // A lazy list stops the app at a key it has seen: a second one goes by its place.
+    val seen = HashSet<String>(rows.size * 2)
+    val keys = rows.mapIndexed { i, r -> key(r).takeIf(seen::add) ?: i }
+    itemsIndexed(rows, key = { i, _ -> keys[i] }, contentType = { _, _ -> "row" }) { i, r ->
+        val top = if (i == 0) SettingsGrid.cardRadius else 0.dp
+        val bottom = if (i == rows.lastIndex) SettingsGrid.cardRadius else 0.dp
+        val ends = if (i == 0 || i == rows.lastIndex) Modifier.clip(RoundedCornerShape(top, top, bottom, bottom)) else Modifier
+        Box(Modifier.padding(horizontal = SettingsGrid.pagePadX).fillMaxWidth().then(ends).background(LocalSectionFill.current ?: Theme.Surface.cell)) { row(i, r) }
+    }
+    item(contentType = "foot") { SectionFoot(footer, Modifier.padding(horizontal = SettingsGrid.pagePadX)) }
 }
 
 /**

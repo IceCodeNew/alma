@@ -13,7 +13,13 @@ struct AgentChatItemView: View, Equatable {
     @ViewBuilder
     private var content: some View {
         switch item.kind {
-        case .user: UserBubble(item: item)
+        case .user:
+            // A lead's report or an operation's words: Alma's, not the user's (RelayNote.swift).
+            if let note = RelayNote.of(AgentQueuedStack.display(item.text ?? "")) {
+                RelayNoteRow(note: note)
+            } else {
+                UserBubble(item: item)
+            }
         case .assistant: AssistantText(id: item.id, text: item.text ?? "")
         case .thinking: ThinkingView(text: item.text ?? "")
         case .tool:
@@ -1537,64 +1543,10 @@ private struct ToolDetail: View {
             }
             let isTodoTool = tool.name == "TodoWrite" || tool.name == "todo_write" || tool.name == "todowrite" || tool.name == "update_plan" || tool.name == "update_steps"
             if let result = tool.result, !result.isEmpty, (!isTodoTool || tool.isError) {
-                let text = Text(CodeURL.linked(result, color: tool.isError ? Theme.Text.destructive : Theme.Text.secondary))
-                    .font(.terminalFace(size: 12))
-                    .foregroundStyle(tool.isError ? Theme.Text.destructive : Theme.Text.secondary)
-                    .modifier(SelectableUnlessLinked(linked: !CodeURL.words(in: result).isEmpty))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                // Short output takes its own height; a ScrollView alone
-                // would always take the whole 260pt and leave a gap.
-                ViewThatFits(in: .vertical) {
-                    text.fixedSize(horizontal: false, vertical: true)
-                    ScrollView(.vertical) { text }.frame(height: 260)
-                }
-                .frame(maxHeight: 260)
-                .fixedSize(horizontal: false, vertical: true)
-                .modifier(LoopbackOpensOnComputer())
+                ToolOutput(text: result, color: tool.isError ? Theme.Text.destructive : Theme.Text.secondary)
+                    .modifier(LoopbackOpensOnComputer())
             }
         }
-    }
-}
-
-/// Removed lines in red, added lines in green, trimmed to what changed.
-struct EditDiff: View {
-    let old: String
-    let new: String
-
-    var body: some View {
-        let lines = Self.diff(old: old, new: new)
-        ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line.prefix + line.text)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(line.prefix == " " ? Theme.Text.secondary : Theme.Text.primary)
-                        .padding(.horizontal, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(line.prefix == "-" ? Color.red.opacity(0.08) : line.prefix == "+" ? Color.green.opacity(0.09) : .clear)
-                }
-            }
-            .padding(.vertical, 6)
-        }
-        .background(Theme.Surface.code, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-
-    struct Line { var prefix: String; var text: String }
-
-    /// A line diff with the common head and tail kept as context.
-    static func diff(old: String, new: String) -> [Line] {
-        let a = old.components(separatedBy: "\n")
-        let b = new.components(separatedBy: "\n")
-        var head = 0
-        while head < a.count, head < b.count, a[head] == b[head] { head += 1 }
-        var tail = 0
-        while tail < a.count - head, tail < b.count - head, a[a.count - 1 - tail] == b[b.count - 1 - tail] { tail += 1 }
-        var out: [Line] = []
-        out += a[max(0, head - 2)..<head].map { Line(prefix: " ", text: $0) }
-        out += a[head..<(a.count - tail)].map { Line(prefix: "-", text: $0) }
-        out += b[head..<(b.count - tail)].map { Line(prefix: "+", text: $0) }
-        out += a[(a.count - tail)..<min(a.count, a.count - tail + 2)].map { Line(prefix: " ", text: $0) }
-        return out
     }
 }
 

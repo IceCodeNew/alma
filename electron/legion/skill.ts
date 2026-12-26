@@ -59,7 +59,7 @@ is not found).
 3. If a command answers that the squad is paused or the briefing is not
    confirmed, wait for the message that lifts it; start nobody meanwhile.
 4. When the work is in, \`alma legion debrief\`. Send each failure back to its
-   owner with \`alma lead send #n\` and record it (\`alma legion lesson\`), then
+   owner with \`alma lead send <n>\` and record it (\`alma legion lesson\`), then
    debrief again. If the task cannot be done, \`--end "<why>" --lost\`; if the user
    calls it off or the plan changed, \`--end "<why>"\` alone.
 5. Tell the user the result in two or three lines: won or lost, who did what,

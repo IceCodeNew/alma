@@ -1396,6 +1396,9 @@
             "embeddingMissingDesc": "记忆照常保存，按文字查找。选一个嵌入模型，或使用本地模型，就能按意思查找。",
             "embeddingFailed": "记忆的嵌入模型没有正常响应",
             "embeddingFailedDesc": "暂时按文字查找记忆。请换一个服务商提供的嵌入模型，或使用本地模型。",
+            "extractFailed": "记忆提取失败",
+            "extractStoodIn": "记忆工具模型用不了，这次改用了 {{model}}",
+            "extractFailedReason": "{{model}}：{{error}}",
             "setUp": "去设置",
             "localModels": "本地模型",
             "downloadingModel": "正在下载模型…",
@@ -1577,6 +1580,10 @@
             "syncSidebarHost": "在 Alma 与 Herdr 之间同步切换电脑",
             "codingAgents": "编程智能体",
             "installAgent": "安装",
+            "updateAgent": "更新",
+            "updateAgents": "全部更新",
+            "agentQueued": "等待中",
+            "agentUpdating": "更新中",
             "herdrEnabled": "使用 Herdr",
             "use": {
                 "title": "使用",
@@ -2202,7 +2209,7 @@
             "selfHostedToggle": "使用自建中继",
             "useOfficialRelay": "切回 Alma 官方中继",
             "useThisRelay": "使用此中继",
-            "selfHostedHint": "自行部署一个中继（Docker 或 Cloudflare Workers），通过 HTTPS 提供服务，再填入它的地址。手机会跟随这台桌面端使用的中继；切换后需重新配对。如果你的中继设置了注册密钥，请在下方以令牌形式粘贴。",
+            "selfHostedHint": "自行部署一个中继（Docker 或 Cloudflare Workers），通过 HTTPS 提供服务，再填入它的地址。手机会跟随这台桌面端使用的中继；切换后需重新配对。如果你的中继设置了注册密钥，请填在下方。",
             "selfHostedGuide": "部署指南",
             "selfHostedTitle": "自建中继服务器",
             "selfHostedCardDesc": "自行部署中继服务器，获得更低延迟或完全自主控制。",
@@ -2292,8 +2299,16 @@
                 "hintSlowAnswer": "中继自己要 {{ms}} 才响应：看看服务器的 CPU、内存，或者前面挂的代理。",
                 "hintOld": "中继版本是 {{version}}。1.5 起电脑网络短暂断开时手机不会跟着断，建议升级中继。",
                 "hintSlowTunnel": "电脑发给中继再回来要 {{ms}}。如果比上面的连接时间长很多，说明中继那条线路被占满了，通常是带宽不够。",
-                "hintBandwidth": "各段都很快。如果看图、远程桌面还是慢，多半卡在中继的带宽上，换成按流量计费、峰值更高的带宽最有效。"
-            }
+                "hintBandwidth": "各段都很快。如果看图、远程桌面还是慢，多半卡在中继的带宽上，换成按流量计费、峰值更高的带宽最有效。",
+                "push": "手机通知",
+                "pushMissing": "这个中继没有推送密钥，无法向手机发送通知。官方版 Alma App 只能经 Alma 官方中继收到通知。",
+                "turn": "TURN（远程屏幕）",
+                "turnMissing": "这个中继没有配置 TURN。手机和电脑无法直连的网络下，远程屏幕可能连不上。",
+                "ready": "可用",
+                "notSetUp": "未配置",
+                "failed": "失败"
+            },
+            "removeKey": "移除"
         },
         "permissions": {
             "title": "权限",
@@ -3687,7 +3702,7 @@
             "accessControl": "访问控制",
             "accessControlDescription": "限制 Alma 可交互的服务器和频道。留空表示全部允许。",
             "allowedServerIds": "允许的服务器 ID",
-            "allowedServerIdsDescription": "只在这些服务器响应。右键服务器 → 复制服务器 ID。",
+            "allowedServerIdsDescription": "只在这些服务器响应，私信也只回复这些服务器的成员。右键服务器 → 复制服务器 ID。",
             "serverIdPlaceholder": "服务器 ID（例如 123456789）",
             "add": "添加",
             "allowedChannelIds": "允许的频道 ID",
@@ -3732,7 +3747,7 @@
             "testing": "测试中...",
             "sendTestMessage": "发送测试消息",
             "allowedUserIds": "允许的用户 ID",
-            "allowedUserIdsDescription": "只有这些 Telegram 用户能与机器人交互。留空表示所有人可用。先给机器人发消息，再点检测自动发现用户 ID。",
+            "allowedUserIdsDescription": "只有这些 Telegram 用户能与机器人交互。留空表示所有人可用。群里要由其中一人邀请或 @ 过机器人，之后群里所有人都能和它说话。先给机器人发消息，再点检测自动发现用户 ID。",
             "userIdPlaceholder": "Telegram 用户 ID",
             "add": "添加",
             "detecting": "检测中...",
@@ -4085,6 +4100,8 @@
             "heading": "个人机器人",
             "intro": "每个机器人都有独立的 SOUL.md 人格、隔离的记忆和 1 对 1 私聊，也可以加入协作房间或群聊。",
             "badgeDefault": "（默认）",
+            "unanswered": "Alma 的后台现在不回应机器人和房间的请求。请重启 Alma；还不行的话，重新安装最新版。",
+            "tryAgain": "重试",
             "badgeDisabled": "[已禁用]",
             "spentBudget": "已花费 {{spent}} / {{budget}}",
             "groupCount_one": "{{count}} 个群聊",
@@ -4175,6 +4192,8 @@
             "avatar": "头像",
             "avatarFace": "几何",
             "avatarEmoji": "表情符号",
+            "avatarPicture": "图片",
+            "pictureUnreadable": "这张图片读不了，请用 PNG、JPEG、WebP 或 GIF。",
             "shape": "形状",
             "expression": "表情",
             "colorLabel": "颜色",
@@ -6902,6 +6921,7 @@
             "wsStyleCards": "卡片",
             "wsStyleDeck": "牌堆",
             "wsStyleDropdown": "下拉框",
+            "wsStyleTree": "树状",
             "filterWorkspaces": "筛选工作区…",
             "noMatchingWorkspaces": "没有匹配的工作区",
             "useDropdownStyle": "切换为下拉框样式",
@@ -7785,6 +7805,7 @@
             "translation": "译文",
             "bilingual": "双语对照"
         },
+        "emphasis": "突出显示",
         "languages": "语言",
         "source": "源语言",
         "target": "目标语言",
@@ -7825,6 +7846,11 @@
         "downloadTable": "下载表格"
     },
     "lead": {
+        "note": {
+            "threads_one": "{{count}} 个线程有了结果",
+            "threads_other": "{{count}} 个线程有了结果",
+            "report": "线程回报"
+        },
         "title": "统筹",
         "openPanel": "打开统筹",
         "mode": "统筹模式",
@@ -7901,6 +7927,10 @@
         }
     },
     "legion": {
+        "note": {
+            "brief": "作战简报",
+            "update": "行动通知"
+        },
         "title": "军团",
         "unavailable": "军团需要更新版本的 Alma 服务端",
         "empty": {
@@ -8220,6 +8250,13 @@
             "race": "同题并做，择优留下",
             "cover": "每一步都有人把关"
         }
+    },
+    "serverProblem": {
+        "staleTitle": "更新没有完成",
+        "stale": "后台程序还是 {{version}}。请退出 Alma，下载最新版覆盖安装。",
+        "missingTitle": "Alma 的后台程序不见了",
+        "missing": "可能被杀毒软件删掉了。请退出 Alma，下载最新版覆盖安装。",
+        "download": "去下载"
     },
     "bots": {
         "responding": "{{name}} 正在回复…",

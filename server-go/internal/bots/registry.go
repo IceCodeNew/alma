@@ -623,7 +623,7 @@ func (r *Registry) scanBot(s scanner) (*BotProfile, error) {
 		b.Color = "#6366f1"
 	}
 	if avatar.Valid && avatar.String != "" {
-		v := avatar.String
+		v := r.wholePicture(avatar.String)
 		b.Avatar = &v
 	}
 	if dm.Valid && dm.String != "" {
@@ -740,7 +740,7 @@ func (r *Registry) CreateBot(ctx context.Context, in CreateBotInput) (*BotProfil
 	}
 	var avatar any = DefaultFaceAvatar(slug)
 	if in.Avatar != nil && strings.TrimSpace(*in.Avatar) != "" {
-		avatar = truncateUTF8(strings.TrimSpace(*in.Avatar), 32)
+		avatar = avatarToken(*in.Avatar)
 	}
 	desc := strings.TrimSpace(in.Description)
 	if len(desc) > 500 {
@@ -864,7 +864,7 @@ func (r *Registry) UpdateBot(ctx context.Context, idOrSlug string, in UpdateBotI
 		if a == "" {
 			avatar = nil
 		} else {
-			a = truncateUTF8(a, 32)
+			a = avatarToken(a)
 			avatar = &a
 		}
 	}

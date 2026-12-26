@@ -2187,3 +2187,22 @@ func TestDisconnectedPaneIsNotNeedsYou(t *testing.T) {
 		t.Fatalf("a permission prompt: %q, want needs_you", got)
 	}
 }
+
+// A shell script reads an unquoted #2 as a comment, so the command went out
+// with no thread at all (Discord: Been).
+func TestCommandsNameThreadsWithoutAHash(t *testing.T) {
+	reply := "ok"
+	r := reportText([]reportItem{{n: 2, title: "Tests", agent: "codex", state: "done", lastReply: &reply}}, 0)
+	if !strings.Contains(r, "`alma lead read <n>`") || !strings.Contains(r, "`alma lead send <n>`") {
+		t.Errorf("the report no longer names the commands: %s", r)
+	}
+	for _, f := range []string{"core.go", "pull.go", "../legion/core.go", "../legion/ops.go", "../herdr/skillinstall.go"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := regexp.MustCompile(`alma lead \w+ \[?#.{0,20}`).Find(b); m != nil {
+			t.Errorf("%s: %s", f, m)
+		}
+	}
+}

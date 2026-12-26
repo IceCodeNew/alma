@@ -317,12 +317,15 @@ enum DevHerdrFixture {
         ]
         // ALMA_DEV_HERDR_SPACES=1: a Mac with many workspaces, for the
         // workspace styles (chips, cards, deck); one waits on you.
-        if ProcessInfo.processInfo.environment["ALMA_DEV_HERDR_SPACES"] == "1" {
+        // "deep" has them in folders of folders, for the tree.
+        let many = ProcessInfo.processInfo.environment["ALMA_DEV_HERDR_SPACES"]
+        if many == "1" || many == "deep" {
+            let over = many == "deep" ? ["lab/", "lab/x/", "lab/x/", "work/", "work/", "", "work/airpods/"] : []
             for (i, name) in ["nextai-translator", "x-rewind", "x-hands", "naive-ai", "glean", "airpods", "cumora"].enumerated() {
                 let ws = "w\(i + 4)", status = i == 4 ? "blocked" : i == 1 ? "working" : "idle"
                 spaces.append(["workspace_id": .string(ws), "label": .string(name), "tab_count": 1])
                 tabs.append(tab("ts\(i)", ws, 1, name, status))
-                panes.append(pane("ps\(i)", "ts\(i)", ws, "claude", status, "/Users/me/" + name, "Look around " + name))
+                panes.append(pane("ps\(i)", "ts\(i)", ws, "claude", status, "/Users/me/" + (over.isEmpty ? "" : over[i]) + name, "Look around " + name))
             }
         }
         return [

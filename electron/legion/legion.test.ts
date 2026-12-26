@@ -289,6 +289,17 @@ describe('LegionService', () => {
         expect(herdr).toEqual([{ args: ['--model', 'opus'], reasoningEffort: 'max' }]);
     });
 
+    it('takes a callsign in any language, not one a command would misread (X: KoKoQwQ46)', () => {
+        expect(svc.recruit({ role: 'eng', agent: 'claude', callsign: ' 小明 ' }).callsign).toBe('小明');
+        expect(svc.recruit({ role: 'eng', agent: 'claude', callsign: 'Éloïse-2' }).callsign).toBe('éloïse-2');
+        expect(svc.updateUnit({ unit: 'éloïse-2', callsign: 'たろう' }).callsign).toBe('たろう');
+        expect(() => svc.updateUnit({ unit: 'たろう', callsign: '小明' })).toThrow(/小明 is already on the roster/);
+        for (const bad of ['小 明', '小/明', '小:明', '-明', '1号', '"明"', '明\n明', '明'.repeat(25)]) {
+            expect(() => svc.recruit({ role: 'eng', agent: 'claude', callsign: bad })).toThrow(/a callsign is up to 24 letters/);
+            expect(() => svc.updateUnit({ unit: 'たろう', callsign: bad })).toThrow(/a callsign is up to 24 letters/);
+        }
+    });
+
     it('deploys into a new commander chat and debriefs to a win with promotions', async () => {
         const s = await svc.scaffold({ projectId: 'p1', template: 'light' });
         svc.updateSquad({ squad: s.id, objectives: ['true', { cmd: 'test -f go.mod', dir: 'server' }] });

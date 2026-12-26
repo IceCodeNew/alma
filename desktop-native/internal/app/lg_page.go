@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -607,7 +609,8 @@ func lgCallsign(s string) string {
 	if s == "" {
 		return s
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	r, n := utf8.DecodeRuneInString(s) // a callsign may be in any language
+	return string(unicode.ToUpper(r)) + s[n:]
 }
 
 func lgTemplates() []selOpt {
@@ -875,9 +878,15 @@ func (a *App) lgHeader(c *ui.Context, p *theme.Palette) {
 				st.assembling = true
 			}
 		})
+		// In sight too, not only in the menu under the squad's name
+		// (X: KoKoQwQ46 looked for it all over).
+		g := ghostIcon{w: 26, radius: radiusMd, icon: 14, fg: p.MutedForeground, hoverFg: p.Foreground}
+		if g.build(c.Key("lg-new"), p, bdIPlus, i18n.T("legion.newSquad", "New squad")).Clicked() {
+			st.switcher = false
+			st.assembling = true
+		}
 		ui.Spacer(c).Grow(1)
 		a.lgViewSwitch(c, p)
-		g := ghostIcon{w: 26, radius: radiusMd, icon: 14, fg: p.MutedForeground, hoverFg: p.Foreground}
 		more := g.build(c.Key("lg-more"), p, lgIMore, i18n.T("legion.more", "More"))
 		if more.Clicked() {
 			st.moreOpen = !st.moreOpen

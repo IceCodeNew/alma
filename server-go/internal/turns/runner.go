@@ -534,7 +534,7 @@ func (r *Runner) dbModelWith(p *nodebridge.TurnPrepareResponse, fetch providerut
 				// keeps this turn in Node).
 				f = func(*http.Request) (*http.Response, error) { return nil, providers.ErrInvalidURL }
 			}
-			f = rawStreamUsageFallback(CacheControlFallback(f))
+			f = rawStreamUsageFallback(CacheControlFallback(RefusedParams(p.ModelID, f)))
 			m = openaicompat.New(openaicompat.Settings{Name: name.String, BaseURL: base, APIKey: key.String, Fetch: f, Headers: sdkH, IncludeUsage: true}).ChatModel(p.ModelID)
 		}
 	case "openai":

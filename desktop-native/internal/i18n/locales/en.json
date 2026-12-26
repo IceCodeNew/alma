@@ -1398,6 +1398,9 @@
             "embeddingMissingDesc": "Memories are kept and found by their words. Pick an embedding model, or a local one, to find them by meaning too.",
             "embeddingFailed": "Memory's embedding model failed",
             "embeddingFailedDesc": "Memories are found by their words for now. Pick a model your provider serves, or a local one.",
+            "extractFailed": "Memories could not be extracted",
+            "extractStoodIn": "Memory's model failed, so {{model}} was used",
+            "extractFailedReason": "{{model}}: {{error}}",
             "setUp": "Set Up",
             "localModels": "Local Models",
             "downloadingModel": "Downloading model…",
@@ -1579,6 +1582,10 @@
             "syncSidebarHost": "Sync computer switch between Alma and Herdr",
             "codingAgents": "Coding agents",
             "installAgent": "Install",
+            "updateAgent": "Update",
+            "updateAgents": "Update all",
+            "agentQueued": "Waiting",
+            "agentUpdating": "Updating",
             "herdrEnabled": "Use Herdr",
             "use": {
                 "title": "Use",
@@ -2204,7 +2211,7 @@
             "selfHostedToggle": "Use a self-hosted relay",
             "useOfficialRelay": "Switch back to the Alma relay",
             "useThisRelay": "Use this relay",
-            "selfHostedHint": "Deploy your own relay (Docker or Cloudflare Workers) behind HTTPS, then enter its address. Paired phones follow this desktop's relay; re-pair after switching. If your relay sets a registration key, paste it as the token below.",
+            "selfHostedHint": "Deploy your own relay (Docker or Cloudflare Workers) behind HTTPS, then enter its address. Paired phones follow this desktop's relay; re-pair after switching. If your relay sets a registration key, enter it below.",
             "selfHostedGuide": "Deployment guide",
             "selfHostedTitle": "Self-hosted relay",
             "selfHostedCardDesc": "Run your own relay server for lower latency or full control.",
@@ -2294,8 +2301,16 @@
                 "hintSlowAnswer": "The relay takes {{ms}} to answer: check the server's CPU and memory, or a proxy in front of it.",
                 "hintOld": "The relay is {{version}}. From 1.5 on, phones stay connected when this computer's network drops for a moment; update the relay.",
                 "hintSlowTunnel": "A message from this computer takes {{ms}} to reach the relay and come back. If that is much more than the connect time above, the relay's link is saturated, usually by its bandwidth.",
-                "hintBandwidth": "Every hop answers quickly. If pictures and Remote Desktop are still slow, the relay's bandwidth is the likely limit; a server billed by traffic with a higher peak helps."
-            }
+                "hintBandwidth": "Every hop answers quickly. If pictures and Remote Desktop are still slow, the relay's bandwidth is the likely limit; a server billed by traffic with a higher peak helps.",
+                "push": "Phone notifications",
+                "pushMissing": "This relay has no push keys, so it can't notify your phone. Notifications reach the official Alma apps only through the Alma relay.",
+                "turn": "TURN (remote screen)",
+                "turnMissing": "This relay hands out no TURN servers. On networks where the phone can't reach this computer directly, the remote screen may not connect.",
+                "ready": "Available",
+                "notSetUp": "Not set up",
+                "failed": "Failed"
+            },
+            "removeKey": "Remove"
         },
         "permissions": {
             "title": "Permissions",
@@ -3689,7 +3704,7 @@
             "accessControl": "Access Control",
             "accessControlDescription": "Restrict which servers and channels Alma can interact with. Leave empty to allow all.",
             "allowedServerIds": "Allowed Server IDs",
-            "allowedServerIdsDescription": "Only respond in these Discord servers. Right-click a server → Copy Server ID.",
+            "allowedServerIdsDescription": "Only respond in these Discord servers, and to direct messages from their members. Right-click a server → Copy Server ID.",
             "serverIdPlaceholder": "Server ID (e.g. 123456789)",
             "add": "Add",
             "allowedChannelIds": "Allowed Channel IDs",
@@ -3734,7 +3749,7 @@
             "testing": "Testing...",
             "sendTestMessage": "Send Test Message",
             "allowedUserIds": "Allowed User IDs",
-            "allowedUserIdsDescription": "Only these Telegram users can interact with the bot. Leave empty to allow everyone. Send a message to the bot first, then click Detect to auto-discover user IDs.",
+            "allowedUserIdsDescription": "Only these Telegram users can interact with the bot. Leave empty to allow everyone. In a group, everyone can talk to the bot once one of them has invited or @mentioned it there. Send a message to the bot first, then click Detect to auto-discover user IDs.",
             "userIdPlaceholder": "Telegram user ID",
             "add": "Add",
             "detecting": "Detecting...",
@@ -4087,6 +4102,8 @@
             "heading": "Personal Bots",
             "intro": "Each bot has its own SOUL.md personality, isolated memory, 1:1 DM thread, and can join collaborative Rooms or group chats.",
             "badgeDefault": "(Default)",
+            "unanswered": "Alma's server doesn't answer for bots and rooms right now. Restart Alma; if that doesn't help, install the latest version again.",
+            "tryAgain": "Try again",
             "badgeDisabled": "[Disabled]",
             "spentBudget": "Spent {{spent}} / {{budget}}",
             "groupCount_one": "{{count}} group",
@@ -4177,6 +4194,8 @@
             "avatar": "Avatar",
             "avatarFace": "Geometric",
             "avatarEmoji": "Emoji",
+            "avatarPicture": "Picture",
+            "pictureUnreadable": "This picture can't be read. Use a PNG, JPEG, WebP or GIF.",
             "shape": "Shape",
             "expression": "Expression",
             "colorLabel": "Color",
@@ -6917,6 +6936,7 @@
             "wsStyleCards": "Cards",
             "wsStyleDeck": "Deck",
             "wsStyleDropdown": "Dropdown",
+            "wsStyleTree": "Tree",
             "filterWorkspaces": "Filter workspaces…",
             "noMatchingWorkspaces": "No matching workspaces",
             "useDropdownStyle": "Switch to dropdown",
@@ -7809,6 +7829,7 @@
             "translation": "Translation",
             "bilingual": "Bilingual"
         },
+        "emphasis": "Emphasize",
         "languages": "Languages",
         "source": "Translate from",
         "target": "Translate into",
@@ -7849,6 +7870,11 @@
         "downloadTable": "Download table"
     },
     "lead": {
+        "note": {
+            "threads_one": "{{count}} thread reported",
+            "threads_other": "{{count}} threads reported",
+            "report": "Thread report"
+        },
         "title": "Lead",
         "openPanel": "Open the lead",
         "mode": "Lead mode",
@@ -7925,6 +7951,10 @@
         }
     },
     "legion": {
+        "note": {
+            "brief": "Operation brief",
+            "update": "Operation update"
+        },
         "title": "Legion",
         "unavailable": "Legion needs a newer Alma server",
         "empty": {
@@ -8244,6 +8274,13 @@
             "race": "Same task, the best one kept",
             "cover": "Every step checked"
         }
+    },
+    "serverProblem": {
+        "staleTitle": "The update didn't finish",
+        "stale": "Alma's server is still {{version}}. Quit Alma and install the latest version over it.",
+        "missingTitle": "Alma's server is missing",
+        "missing": "An antivirus may have removed it. Quit Alma and install the latest version over it.",
+        "download": "Download"
     },
     "bots": {
         "responding": "{{name}} is responding…",

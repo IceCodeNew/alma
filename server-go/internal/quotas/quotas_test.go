@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -259,6 +260,42 @@ func TestReadsBehindTheAnswer(t *testing.T) {
 	}
 	if got[0].AsOf == "" {
 		t.Error("numbers from before the reads failed are not dated")
+	}
+}
+
+// A plan that ended weeks ago isn't all there: past a week without newer
+// numbers, a window after its reset is unknown.
+func TestOldNumbersAreForgotten(t *testing.T) {
+	now := time.Now()
+	at := func(d time.Duration) string { return now.Add(d).UTC().Format(time.RFC3339) }
+	const day = 24 * time.Hour
+	windows := []Window{
+		{Name: "5 hours", Used: 40, ResetsAt: at(-20 * day)}, {Name: "7 days", Used: 61, ResetsAt: at(-15 * day)}, {Name: "7 days · Opus"},
+		{Name: "month", Used: 30, ResetsAt: at(day)}, {Name: "credits", Text: "$5"},
+	}
+	read := func(asOf string) (out []string) {
+		s := &Service{Now: func() time.Time { return now }, Sources: []Source{fixed("claude", time.Minute, func() ([]Account, bool) {
+			return []Account{{Provider: "claude", Name: "Claude Code", own: true, AsOf: asOf, Windows: windows}}, true
+		})}}
+		s.Accounts(context.Background(), true)
+		got, _ := s.Accounts(context.Background(), false)
+		for _, a := range got {
+			for _, w := range a.Windows {
+				out = append(out, fmt.Sprint(w.Name, " ", w.Used))
+			}
+		}
+		return out
+	}
+	if got := read(at(-21 * day)); fmt.Sprint(got) != "[month 30 credits 0]" {
+		t.Errorf("three weeks old: %q", got)
+	}
+	// Two days old, they are whole again after the reset, as before.
+	if got := read(at(-2 * day)); fmt.Sprint(got) != "[5 hours 0 7 days 0 7 days · Opus 0 month 30 credits 0]" {
+		t.Errorf("two days old: %q", got)
+	}
+	windows = windows[:3]
+	if got := read(at(-21 * day)); got != nil {
+		t.Errorf("nothing known, yet shown: %q", got)
 	}
 }
 

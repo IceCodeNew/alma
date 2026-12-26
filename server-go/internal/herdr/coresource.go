@@ -712,7 +712,7 @@ func (s *CoreSource) notePermissionModes(terminals []*jsonx.Object) {
 			}
 		}
 		var argv []string
-		if s.opts.Windows && IsShellTerminal(t) {
+		if s.opts.Windows && MachineOf(addr) == "" && IsShellTerminal(t) {
 			if _, a, ok := s.Claude.AgentUnderShell(t); ok && len(a) > 0 {
 				argv = a
 			}

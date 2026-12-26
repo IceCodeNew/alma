@@ -20,7 +20,8 @@ final class PlainTableTests: XCTestCase {
             // Inside the theme: set round it, the theme's own table wins.
             .markdownBlockStyle(\.table) { cfg in
                 if plain, let table = PlainTable.read(cfg.content.renderMarkdown(), typeSize: size).table {
-                    PlainTableView(table: table)
+                    // MarkdownUI's cells don't wrap.
+                    PlainTableView(table: table, narrowest: .infinity)
                 } else {
                     cfg.label
                         .markdownTableBorderStyle(.init(.insideHorizontalBorders, color: Theme.Surface.separator))
@@ -110,6 +111,55 @@ final class PlainTableTests: XCTestCase {
             let plain = box(MarkdownTableBlockView(content: block.content, block: block))
             XCTAssertEqual(library.size, plain.size, name)
             XCTAssertEqual(difference(library, plain), 0, "\(name): pixels that differ")
+        }
+    }
+
+    /// Who gives way when a table needs more than there is.
+    func testTheWidestColumnsGiveWayFirst() {
+        func cap(_ widths: [CGFloat], _ room: CGFloat) -> CGFloat? { PlainTableLayout.cap(widths, room: room, narrowest: 180) }
+        XCTAssertNil(cap([80, 200], 361), "it fits")
+        XCTAssertNil(cap([80, 278], 361), "to the point")
+        XCTAssertEqual(cap([80, 2000], 361), 278, "all that is left")
+        XCTAssertEqual(cap([2000, 80, 900], 700), 308, "the wide ones share")
+        XCTAssertEqual(cap([2000, 80, 900], 361), 180, "no narrower than words can be read in")
+        XCTAssertNil(cap([170, 170, 170], 361), "narrow enough: it scrolls")
+        XCTAssertEqual(cap([80, 2000], 0), 180, "as narrow as it gets")
+        XCTAssertNil(cap([80, 2000], .infinity))
+        XCTAssertNil(cap([], 361))
+    }
+
+    /// A sentence in a cell takes more lines, not a table screens wide
+    /// (Discord: 许浩然).
+    func testATableWithSentencesWraps() throws {
+        let sentence = "先把下载好的安装包校验一遍，再替换旧的版本，最后重新启动，整个过程里正在进行的对话都不会断开"
+        let markdown = "| 步骤 | 说明 |\n| --- | --- |\n| 更新 | \(sentence) |\n| 完成 | 好了 |"
+        let read = try XCTUnwrap(PlainTable.block(markdown, typeSize: .large)?.read)
+        let table = try XCTUnwrap(read.table)
+        func size(_ room: CGFloat, narrowest: CGFloat = PlainTableLayout.narrowest) -> CGSize {
+            UIHostingController(rootView: PlainTableView(table: table, narrowest: narrowest)).sizeThatFits(in: CGSize(width: room, height: 9000))
+        }
+        let line = size(9000), phone = size(361)
+        XCTAssertGreaterThan(line.width, 600)
+        XCTAssertLessThanOrEqual(phone.width, 361)
+        XCTAssertGreaterThan(phone.width, 340, "it takes the room there is")
+        XCTAssertGreaterThan(phone.height, line.height + 30, "three lines, not one")
+        XCTAssertLessThanOrEqual(read.least, 361, "not one that is known to scroll")
+
+        // Three of them: each as narrow as it gets, and the table scrolls.
+        let three = "| a | b | c |\n| --- | :-: | ---: |\n| \(sentence) | \(sentence) | \(sentence) |"
+        let wide = try XCTUnwrap(PlainTable.block(three, typeSize: .large)?.read)
+        XCTAssertEqual(wide.least, 540)
+        let host = UIHostingController(rootView: PlainTableView(table: try XCTUnwrap(wide.table)).fixedSize())
+        XCTAssertEqual(host.sizeThatFits(in: CGSize(width: 361, height: 9000)).width, 544)
+
+        for (name, text) in [("two", markdown), ("three", three)] {
+            let block = try XCTUnwrap(PlainTable.block(text, typeSize: .large))
+            let image = shot(MarkdownTableBlockView(content: block.content, block: block).frame(width: 361).padding(8)
+                .environment(\.dynamicTypeSize, .large).environment(\.colorScheme, .light), dark: false)
+            let kept = XCTAttachment(image: image)
+            kept.name = "wrapped-\(name)"
+            kept.lifetime = .keepAlways
+            add(kept)
         }
     }
 

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,10 +23,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -291,29 +293,30 @@ fun SlashMenu(
     val isEmpty = !showCompact && !showNew && matchedSkills.isEmpty() && matchedPrompts.isEmpty() && matchedPlugins.isEmpty()
 
     PickerPanel(300.dp) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
-            if (showNew || showCompact) PickerSectionHeader("Commands")
-            if (showNew) {
+        // Rows without keys: see SlashCommandList.
+        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 6.dp)) {
+            if (showNew || showCompact) item { PickerSectionHeader("Commands") }
+            if (showNew) item {
                 PickerRow("square.and.pencil", "/new", "Start over with this bot in a new chat; this one is archived", action = onNew)
             }
-            if (showCompact) {
+            if (showCompact) item {
                 PickerRow("rectangle.compress.vertical", "/compact", "Fold older turns into a summary", action = onCompact)
             }
             if (matchedPrompts.isNotEmpty()) {
-                PickerSectionHeader("Prompts")
-                matchedPrompts.forEach { p -> PickerRow("text.quote", p.name, p.content) { onPrompt(p) } }
+                item { PickerSectionHeader("Prompts") }
+                items(matchedPrompts) { p -> PickerRow("text.quote", p.name, p.content) { onPrompt(p) } }
             }
             if (matchedPlugins.isNotEmpty()) {
-                PickerSectionHeader("Plugins")
-                matchedPlugins.forEach { c -> PickerRow("puzzlepiece.extension", "/${c.id}", c.subtitle) { onPlugin(c) } }
+                item { PickerSectionHeader("Plugins") }
+                items(matchedPlugins) { c -> PickerRow("puzzlepiece.extension", "/${c.id}", c.subtitle) { onPlugin(c) } }
             }
             if (matchedSkills.isNotEmpty()) {
-                PickerSectionHeader("Skills")
-                matchedSkills.forEach { s ->
+                item { PickerSectionHeader("Skills") }
+                items(matchedSkills) { s ->
                     PickerRow("wand.and.rays", s.name, s.description.ifEmpty { null }, s.id in selectedSkillIds) { onSkill(s) }
                 }
             }
-            if (isEmpty) {
+            if (isEmpty) item {
                 if (loading) PickerLoading("Loading…") else PickerEmpty("No matches for /$query")
             }
         }
@@ -378,19 +381,15 @@ fun ReferencePanel(
                 }
             }
         }
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
+        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(top = if (grouped) 0.dp else 6.dp, bottom = 6.dp)) {
             if (grouped) {
-                groups.forEach { (kind, items) ->
+                groups.forEach { (kind, found) ->
                     // The active kind already names itself in the panel's header.
-                    if (activeKind == null) PickerSectionHeader(kind.label, kind.scopeLabel)
-                    items.forEach { c -> PickerRow(kind.symbol, c.title, c.subtitle) { onPick(c) } }
+                    if (activeKind == null) item { PickerSectionHeader(kind.label, kind.scopeLabel) }
+                    items(found) { c -> PickerRow(kind.symbol, c.title, c.subtitle) { onPick(c) } }
                 }
-            } else {
-                Column(Modifier.padding(top = 6.dp)) {
-                    results.forEach { c -> PickerRow(ReferenceKindInfo.symbol(c.kind), c.title, c.subtitle) { onPick(c) } }
-                }
-            }
-            if (results.isEmpty() && visibleKindPills.isEmpty()) {
+            } else items(results) { c -> PickerRow(ReferenceKindInfo.symbol(c.kind), c.title, c.subtitle) { onPick(c) } }
+            if (results.isEmpty() && visibleKindPills.isEmpty()) item {
                 if (searching) PickerLoading("Searching…")
                 else PickerEmpty(if (query.isEmpty()) "Type to search, or pick a kind" else "Nothing matches “$query”")
             }

@@ -199,6 +199,7 @@ func (a *App) settingsBots(c *ui.Context, p *theme.Palette) {
 	st.editModel = botsQualifyModel(a.models, st.editModel)
 
 	page.Children(func() {
+		a.botsFailureCard(c, p) // server_problem.go
 		// Status / feedback banner
 		if st.err != "" {
 			sCard(c.Key("bots-err"), p, func() {
@@ -377,7 +378,7 @@ func (a *App) settingsBots(c *ui.Context, p *theme.Palette) {
 					}
 				})
 				if st.newPickerOpen {
-					botAvatarPicker(c, p, "nb-picker", &st.newPicker, &st.newAvatar, &st.newColor, "new")
+					botAvatarPicker(c, p, "nb-picker", a.botPicPick, &st.newPicker, &st.newAvatar, &st.newColor, "new")
 				}
 			})
 		})
@@ -404,7 +405,7 @@ func (a *App) settingsBots(c *ui.Context, p *theme.Palette) {
 				})
 
 				ui.Column(c).Margin(10, 0, 0, 0).Gap(10).Children(func() {
-					botAvatarPicker(c, p, "ed-picker-"+selBot.ID, &st.editPicker, &st.editAvatar, &st.editColor, selBot.Slug)
+					botAvatarPicker(c, p, "ed-picker-"+selBot.ID, a.botPicPick, &st.editPicker, &st.editAvatar, &st.editColor, selBot.Slug)
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 						g3ShellInput(c.Key("ed-name"), p, &st.editName, T("settings.bots.name", "Name")).Width(180)
 						g3ShellInput(c.Key("ed-desc"), p, &st.editDesc, T("settings.bots.description", "Description")).Grow(1).MinWidth(180)

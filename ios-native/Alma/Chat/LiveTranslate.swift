@@ -202,6 +202,7 @@ final class LiveSlot {
 final class LiveTranslator {
     static let shared = LiveTranslator()
     static let modeKey = "liveTranslation.mode"
+    static let emphasisKey = "liveTranslation.emphasis"
     static let sourceKey = "liveTranslation.source"
     static let targetKey = "liveTranslation.target"
 
@@ -211,6 +212,13 @@ final class LiveTranslator {
             if mode == .original { dropAll() }
             Log.translate.info("mode → \(mode.rawValue)")
         }
+    }
+
+    /// Bilingual: the translation is the text to read and the original the
+    /// faded one, instead of the other way round (X: @Tinwung11). This
+    /// phone's, as the mode is.
+    var translationFirst: Bool {
+        didSet { UserDefaults.standard.set(translationFirst ? "translation" : "original", forKey: Self.emphasisKey) }
     }
 
     /// The languages, the Mac's (Settings → Chat → Live translation there
@@ -259,6 +267,7 @@ final class LiveTranslator {
 
     private init() {
         mode = LiveMode(rawValue: UserDefaults.standard.string(forKey: Self.modeKey) ?? "") ?? .original
+        translationFirst = UserDefaults.standard.string(forKey: Self.emphasisKey) == "translation"
         source = UserDefaults.standard.string(forKey: Self.sourceKey) ?? LiveLang.auto
         target = UserDefaults.standard.string(forKey: Self.targetKey) ?? "zh-Hans"
     }
@@ -639,11 +648,17 @@ private struct LiveProseTranslated<Original: View>: View {
                     .modifier(LiveTranslating(dimmed: dimmed, shimmering: shimmering))
                     .modifier(LiveFadeIn(on: fades))
             } else {
+                let swap = mode == .bilingual && LiveTranslator.shared.translationFirst
+                // Faded for good once there is a translation to read instead:
+                // it goes on from the dim of the wait. Not a list with items
+                // in the target language already: they have no translation,
+                // the original is where they are read.
+                let faded = swap && !got.isEmpty && !wanted.contains(where: LiveTranslator.shared.isSkipped)
                 VStack(alignment: .leading, spacing: 6) {
                     original()
-                        .modifier(LiveTranslating(dimmed: dimmed, shimmering: shimmering))
+                        .modifier(LiveTranslating(dimmed: dimmed || faded, shimmering: shimmering))
                     if mode == .bilingual, !got.isEmpty {
-                        LiveTranslationText(text: LiveCompose.joined(blocks: blocks, with: got), muted: true)
+                        LiveTranslationText(text: LiveCompose.joined(blocks: blocks, with: got), muted: !swap)
                             .modifier(LiveFadeIn(on: fades))
                     }
                 }
