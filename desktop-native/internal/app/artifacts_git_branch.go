@@ -119,7 +119,16 @@ type artGUnpushed struct {
 
 func (st *artGitState) pushBranchChanged() {
 	st.unpushed = nil
-	st.commitErr = i18n.T("artifactsUi.commitBranchChanged", "Committed locally. Check the branch before pushing.")
+	st.commitErr = artGCheckBranch()
+}
+
+// What a commit that was made still asks for before a push.
+func artGCheckBranch() string {
+	return i18n.T("artifactsUi.commitBranchChanged", "Committed locally. Check the branch before pushing.")
+}
+
+func artGCheckHistory() string {
+	return i18n.T("artifactsUi.commitReadFailed", "Committed locally. Check Git history before pushing.")
 }
 
 func (st *artGitState) branchBusy() bool {
@@ -152,6 +161,9 @@ func (a *App) artGPush(s *artState) {
 				st.pushBranchChanged()
 			case err == nil:
 				st.unpushed = nil
+				if st.commitErr == artGCheckBranch() || st.commitErr == artGCheckHistory() {
+					st.commitErr = ""
+				}
 			case st.unpushed != nil:
 				st.unpushed.reason = err.Error()
 			default:

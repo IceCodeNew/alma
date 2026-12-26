@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,44 @@ import (
 	"github.com/yetone/alma/desktop-native/internal/api"
 	"github.com/yetone/alma/desktop-native/internal/theme"
 )
+
+// A commit whose push failed was pushed from a terminal: nothing is left to
+// retry.
+func TestGitPanelPushedElsewhere(t *testing.T) {
+	var ahead atomic.Int32
+	ahead.Store(1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"isGitRepo":true,"branch":"topic","upstream":"origin/topic","ahead":%d}`, ahead.Load())
+	}))
+	defer srv.Close()
+	a := New()
+	defer a.Close()
+	posted := make(chan func(), 16)
+	a.post = func(fn func()) { posted <- fn }
+	a.client = api.NewClient(srv.URL)
+	s := a.artS()
+	s.wsID, s.gitp.ws, s.gitp.lastBranch = "w", "w", "topic"
+	refresh := func() {
+		t.Helper()
+		a.artGRefresh(s, false)
+		select {
+		case fn := <-posted:
+			fn()
+		case <-time.After(5 * time.Second):
+			t.Fatal("no status")
+		}
+	}
+	s.gitp.unpushed = &artGUnpushed{branch: "topic"}
+	refresh()
+	if s.gitp.unpushed == nil {
+		t.Error("dropped while the commit is still ahead")
+	}
+	ahead.Store(0)
+	refresh()
+	if s.gitp.unpushed != nil {
+		t.Error("still asks to retry a push that is done")
+	}
+}
 
 func TestGitPanelCommit(t *testing.T) {
 	fxWithLang(t, "en")
@@ -135,6 +174,13 @@ func TestGitPanelCommit(t *testing.T) {
 				t.Fatal("successful commit left the message ready to resubmit")
 			}
 			if !tc.retry {
+				if tc.notice != "" {
+					click("Push and set upstream")
+					finish()
+					if pushes.Load() != 1 || tt.HasText(tc.notice) {
+						t.Fatalf("pushed %d times, %q", pushes.Load(), tt.Texts())
+					}
+				}
 				return
 			}
 			if tc.name == "changed before retry" && !tt.HasText("non-fast-forward") {

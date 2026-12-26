@@ -225,6 +225,7 @@ func (a *App) artGRefresh(s *artState, fetch bool) {
 	st.statusBusy = true
 	st.statusAt = time.Now().Add(artGitPoll)
 	worktree := st.worktree
+	unpushed := st.unpushed
 	a.artGGo(s, func(c *api.Client, ws string) func() {
 		g, err := c.ArtGitStatus(a.ctx, ws, fetch)
 		var rb *api.ArtRebaseStatus
@@ -251,6 +252,11 @@ func (a *App) artGRefresh(s *artState, fetch bool) {
 				}
 				st.unpushed = nil
 				st.lastBranch = b
+			}
+			// Pushed from somewhere else. A status asked for before the
+			// commit doesn't know of it yet.
+			if st.unpushed == unpushed && artGStr(g.Upstream) != "" && g.Ahead == 0 {
+				st.unpushed = nil
 			}
 		}
 	})

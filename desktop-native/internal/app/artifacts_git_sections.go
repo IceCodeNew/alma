@@ -41,7 +41,7 @@ func (a *App) artGCommitBox(c *ui.Context, p *theme.Palette, s *artState) {
 				switch {
 				case failure != nil && failure.Message == "The commit was saved locally, but Git could not read it back.":
 					st.unpushed = nil
-					st.commitErr = i18n.T("artifactsUi.commitReadFailed", "Committed locally. Check Git history before pushing.")
+					st.commitErr = artGCheckHistory()
 				case err != nil:
 					st.commitErr = errText(err, i18n.T("artifactsUi.failedCreateCommit", "Failed to create commit"))
 					return
