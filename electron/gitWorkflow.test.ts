@@ -5,7 +5,18 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildCommitMessageInstructions } from './commitMessagePrompt';
 import { gitPrefs, gitSettingsError } from './gitPrefs';
-import { commit, createBranch, createWorktree, fetchAndGetLatestRef, generatedBranch, getStatus, push, renameBranch, withoutCredentials } from './gitService';
+import {
+    branchRemote,
+    commit,
+    createBranch,
+    createWorktree,
+    fetchAndGetLatestRef,
+    generatedBranch,
+    getStatus,
+    push,
+    renameBranch,
+    withoutCredentials,
+} from './gitService';
 import { hasUnpushedCommits, pushBranch } from './githubService';
 
 const prefs = gitPrefs({ git: { defaultRemote: ' fork ', defaultBaseBranch: 'release', branchPrefix: 'team/', pushAfterCommit: true } });
@@ -191,6 +202,21 @@ describe('local Git workflows', () => {
         await expect(push(repo, '--force')).rejects.toThrow('Invalid git argument');
         await expect(push(repo, 'origin', '+main')).rejects.toThrow('Force push');
         await expect(fetchAndGetLatestRef(repo, '--orphan', prefs)).rejects.toThrow('Invalid base');
+    });
+
+    it('compares with, and opens a PR from, the remote push takes the branch to', async () => {
+        remote('origin');
+        const fork = remote('fork');
+        git(repo, 'push', '-q', '-u', 'origin', 'main');
+        git(repo, 'push', '-q', 'fork', 'main');
+        stage('change');
+        const saved = await commit(repo, 'save', prefs, true);
+        expect(saved.pushed).toBe(true);
+        expect(git(fork, 'rev-parse', 'main')).toBe(saved.parentHashes[0]);
+        expect(await getStatus(repo, 'fork')).toMatchObject({ upstream: 'origin/main', ahead: 0 });
+        expect(await branchRemote(repo, 'main', 'fork')).toBe('origin');
+        expect(await branchRemote(repo, 'topic', 'fork')).toBe('fork');
+        expect(await branchRemote(repo, 'main', '')).toBeNull();
     });
 
     it('checks and pushes the PR branch on the same remote', async () => {

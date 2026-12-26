@@ -399,7 +399,7 @@ function parseStatusChar(char: string): GitFileStatus {
 }
 
 // Get git status
-export async function getStatus(workspacePath: string, preferredRemote?: string): Promise<GitStatus> {
+export async function getStatus(workspacePath: string, remoteSetting?: string): Promise<GitStatus> {
     const isRepo = await isGitRepo(workspacePath);
     if (!isRepo) {
         return {
@@ -465,7 +465,10 @@ export async function getStatus(workspacePath: string, preferredRemote?: string)
         // Priority: 1) origin/<branch> if it exists (for PR push status)
         //           2) upstream as fallback (for non-pushed branches)
         let remoteRef: string | null = null;
-        const defaultRemote = branch ? await getDefaultRemote(workspacePath, preferredRemote) : null;
+        // With the remote setting on, compare with where push takes the branch.
+        const defaultRemote = branch
+            ? ((await branchRemote(workspacePath, branch, remoteSetting).catch(() => null)) ?? (await getDefaultRemote(workspacePath, remoteSetting)))
+            : null;
 
         // First, try to use origin/<branch> - this is what we care about for push status
         if (branch && defaultRemote) {
@@ -581,15 +584,17 @@ export async function commit(
     // Older clients cannot display a push failure and only asked for a commit.
     const shouldPush = usePushAfterCommitSetting === true && prefs?.pushAfterCommit === true;
     const deadline = Date.now() + 45_000;
-    const ref = shouldPush ? await currentBranchRef(workspacePath) : '';
+    // null: the branch could not be read, which is not a detached HEAD.
+    const ref = shouldPush ? await currentBranchRef(workspacePath).catch(() => null) : '';
     await runGit(workspacePath, ['commit', '-m', message]);
 
     // A post-commit hook (or another checkout) can move HEAD. Read the original
     // branch and never let a failed push turn this into a retry of the commit.
-    const [result] = await getLog(workspacePath, 1, 0, ref).catch(() => []);
+    const [result] = await getLog(workspacePath, 1, 0, ref ?? '').catch(() => []);
     if (!result) throw new Error('The commit was saved locally, but Git could not read it back.');
     if (!shouldPush) return result;
     try {
+        if (ref === null) throw new Error('Could not read the current branch');
         if (!ref || ref !== (await currentBranchRef(workspacePath))) {
             return { ...result, pushed: false, pushError: 'No branch is checked out or the branch changed during the commit.' };
         }
@@ -801,22 +806,36 @@ function checkGitArgs(...values: (string | undefined)[]): void {
     }
 }
 
+// '' on a detached HEAD (exit 1). A lookup that failed throws: the branch may
+// well be there.
 async function currentBranchRef(cwd: string): Promise<string> {
-    const ref = await runGit(cwd, ['symbolic-ref', '--quiet', 'HEAD'], 3000).catch(() => '');
+    const ref = await runGitWithAllowedExitCodes(cwd, ['symbolic-ref', '--quiet', 'HEAD'], [0, 1], 3000);
     return ref.startsWith('refs/heads/') ? ref.replace(/\r?\n$/, '') : '';
+}
+
+// The branch's own remote; '' without one.
+async function pushRemote(cwd: string, ref: string): Promise<string> {
+    const name = ref.slice('refs/heads/'.length);
+    const config = async (key: string) => (await runGitWithAllowedExitCodes(cwd, ['config', '--get', key], [0, 1], 3000)).trim();
+    const remote = (await config(`branch.${name}.pushRemote`)) || (await config('remote.pushDefault'));
+    if (remote || (await config(`branch.${name}.merge`)) !== ref) return remote;
+    const upstream = await config(`branch.${name}.remote`);
+    return upstream === '.' ? '' : upstream;
+}
+
+// Where push takes the branch with the remote setting on: the branch's own
+// remote, else the setting's. null is the setting off, or a repository
+// without that remote.
+export async function branchRemote(cwd: string, branch: string, preferred?: string): Promise<string | null> {
+    const remote = await preferredRemote(cwd, preferred);
+    return remote && ((await pushRemote(cwd, `refs/heads/${branch}`)) || remote);
 }
 
 // A worktree can track origin/main. Even with push.default=upstream, push
 // its own branch, never the base. Explicit repository settings take priority.
 async function pushArgs(cwd: string, ref: string, preferred?: string): Promise<string[] | null> {
     if (!ref) throw new Error('No branch is checked out, so there is nothing to push.');
-    const name = ref.slice('refs/heads/'.length);
-    const config = async (key: string) => (await runGitWithAllowedExitCodes(cwd, ['config', '--get', key], [0, 1], 3000)).trim();
-    let remote = (await config(`branch.${name}.pushRemote`)) || (await config('remote.pushDefault'));
-    if (!remote && (await config(`branch.${name}.merge`)) === ref) {
-        const upstream = await config(`branch.${name}.remote`);
-        if (upstream !== '.') remote = upstream;
-    }
+    const remote = await pushRemote(cwd, ref);
     const target = remote || (await selectRemote(cwd, preferred));
     if (!target) return null;
     checkGitArgs(target);

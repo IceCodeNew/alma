@@ -298,6 +298,78 @@ func TestGitWorkflowPushRemote(t *testing.T) {
 	}
 }
 
+// The panel counts commits against the remote Push takes the branch to, not
+// the setting's when the branch has its own.
+func TestGitWorkflowStatusRemote(t *testing.T) {
+	repo, _, r := workflowRepo(t)
+	workflowRemote(t, repo, "origin")
+	workflowRemote(t, repo, "upstream")
+	gitAt(t, repo, "branch", "--set-upstream-to=origin/main", "main")
+	routetest.Want(t, r, "PUT", "/api/settings", `{"git":{"pushAfterCommit":true,"defaultRemote":"upstream"}}`, 200)
+	if result := workflowCommit(t, repo, r); result.Val("pushed") != true {
+		t.Fatalf("push: %s", jsonx.MarshalString(result))
+	}
+	st := routetest.Obj(t, r, "GET", workflowGit+"status", "", 200)
+	if got := jsonx.MarshalString(obj("upstream", st.Val("upstream"), "ahead", st.Val("ahead"))); got != `{"upstream":"origin/main","ahead":0}` {
+		t.Errorf("status after the push: %s", got)
+	}
+}
+
+// A branch that could not be read is a failed push, which can be tried
+// again, not a branch that changed.
+func TestGitWorkflowUnreadBranch(t *testing.T) {
+	repo, _, _ := workflowRepo(t)
+	workflowRemote(t, repo, "origin")
+	g := &git{cwd: repo, deadline: time.Now().Add(-time.Second)}
+	if ref, err := g.currentBranchRef(); err == nil {
+		t.Fatalf("read %q past the deadline", ref)
+	}
+	for _, lookup := range []error{nil, os.ErrDeadlineExceeded} {
+		commit := obj()
+		g.pushCommit(commit, "refs/heads/main", lookup)
+		if msg, _ := commit.Val("pushError").(string); !strings.Contains(msg, "failed") {
+			t.Errorf("pushError %q", msg)
+		}
+	}
+	gitAt(t, repo, "checkout", "-q", "--detach")
+	if ref, err := (&git{cwd: repo}).currentBranchRef(); ref != "" || err != nil {
+		t.Errorf("detached: %q %v", ref, err)
+	}
+}
+
+// Create PR publishes the branch where Push does, and shows no credentials.
+func TestGitWorkflowPullRequest(t *testing.T) {
+	repo, db, r := workflowRepo(t)
+	origin := workflowRemote(t, repo, "origin")
+	upstream := workflowRemote(t, repo, "upstream")
+	gitAt(t, repo, "config", "remote.pushDefault", "origin")
+	gitAt(t, repo, "checkout", "-q", "-b", "topic")
+	gitAt(t, repo, "commit", "-q", "--allow-empty", "-m", "topic")
+	routetest.Want(t, r, "PUT", "/api/settings", `{"git":{"defaultRemote":"upstream"}}`, 200)
+	if _, err := db.Exec(`UPDATE workspaces SET is_worktree = 1, worktree_branch = 'topic' WHERE id = 'w'`); err != nil {
+		t.Fatal(err)
+	}
+	hook := filepath.Join(origin, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho https://user:pw@example.invalid >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := routetest.Obj(t, r, "POST", "/api/workspaces/w/github/pr", `{"title":"T"}`, 500)
+	if msg, _ := o.Val("error").(string); !strings.Contains(msg, "https://example.invalid") || strings.Contains(msg, "user:") {
+		t.Errorf("refused: %q", msg)
+	}
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	g309Tool(t, bin, "gh")
+	t.Setenv("ALMA_G309_FAKE", filepath.Join(t.TempDir(), "calls"))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	routetest.Obj(t, r, "POST", "/api/workspaces/w/github/pr", `{"title":"T"}`, 200)
+	if gitAt(t, origin, "rev-parse", "topic") != gitAt(t, repo, "rev-parse", "topic") || gitAt(t, upstream, "branch", "--list", "topic") != "" {
+		t.Error("the branch did not go where Push takes it")
+	}
+}
+
 func TestGitWorkflowRetry(t *testing.T) {
 	for _, branch := range []string{"main", "topic"} {
 		t.Run(branch, func(t *testing.T) {

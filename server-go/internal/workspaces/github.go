@@ -604,7 +604,11 @@ func (s *Service) createPR(w http.ResponseWriter, r *http.Request, raw []byte, o
 		return nil
 	}
 	// A failing rev-list also covers a branch that has not been pushed yet.
-	remote := prRemote(ctx, db, g.dir)
+	remote, err := prRemote(ctx, db, g.dir, branch)
+	if err != nil {
+		httpx.Error(w, r, 500, withoutCredentials(err.Error()))
+		return nil
+	}
 	p, err := spawnIn(g.dir, os.Environ(), 0, git, "rev-list", "--count", remote+"/"+branch+".."+branch)
 	if err != nil {
 		return errDefer

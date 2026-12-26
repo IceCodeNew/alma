@@ -46,10 +46,28 @@ func (g *git) remoteOr(def string) string {
 	return def
 }
 
-// prRemote is where the branch of a new pull request goes: the remote
-// setting's where the repository at dir has it, else origin.
-func prRemote(ctx context.Context, db *sql.DB, dir string) string {
-	return (&git{cwd: dir, prefs: storedPrefs(ctx, db)}).remoteOr("origin")
+// branchRemote is where Push takes the branch ref with the remote setting
+// on: the branch's own remote, else the setting's. "" is the setting off, or
+// a repository without that remote.
+func (g *git) branchRemote(ref string) (string, error) {
+	want := g.remoteOr("")
+	if want == "" {
+		return "", nil
+	}
+	if own, err := g.pushRemote(ref); err != nil || own != "" {
+		return own, err
+	}
+	return want, nil
+}
+
+// prRemote is where the branch of a new pull request goes: where Push takes
+// it, or origin with the remote setting off.
+func prRemote(ctx context.Context, db *sql.DB, dir, branch string) (string, error) {
+	remote, err := (&git{cwd: dir, prefs: storedPrefs(ctx, db)}).branchRemote("refs/heads/" + branch)
+	if err == nil && remote == "" {
+		remote = "origin"
+	}
+	return remote, err
 }
 
 // settingBase is the ref the base branch setting names here.
@@ -116,13 +134,15 @@ func GeneratedBranch(ctx context.Context, db *sql.DB, dir, name string) string {
 	return (&git{cwd: dir, prefs: storedPrefs(ctx, db)}).newBranch(name)
 }
 
-func (g *git) currentBranchRef() string {
-	out, err := g.runTimeout(3*time.Second, "symbolic-ref", "--quiet", "HEAD")
+// currentBranchRef is "" on a detached HEAD (exit 1). A lookup that failed is
+// an error: the branch may well be there.
+func (g *git) currentBranchRef() (string, error) {
+	out, err := g.runAllowed([]int{0, 1}, 3*time.Second, "symbolic-ref", "--quiet", "HEAD")
 	ref := strings.TrimRight(out, "\r\n")
 	if err != nil || !strings.HasPrefix(ref, "refs/heads/") {
-		return ""
+		return "", err
 	}
-	return ref
+	return ref, nil
 }
 
 func (g *git) config(key string) (string, error) {
@@ -175,14 +195,22 @@ func (g *git) pushArgs(ref string) ([]string, error) {
 const commitPushTimeout = 45 * time.Second
 
 // Never propagate a push error to the commit handler: it could replay a
-// successful commit. Git's stderr can also contain credentials.
-func (g *git) pushCommit(commit *jsonx.Object, ref string) {
+// successful commit. Git's stderr can also contain credentials. err is a
+// failed lookup of ref before the commit.
+func (g *git) pushCommit(commit *jsonx.Object, ref string, err error) {
 	commit.Set("pushed", false)
-	if ref == "" || ref != g.currentBranchRef() {
+	now := ref
+	if err == nil {
+		now, err = g.currentBranchRef()
+	}
+	if err == nil && (ref == "" || ref != now) {
 		commit.Set("pushError", "No branch is checked out or the branch changed during the commit.")
 		return
 	}
-	args, err := g.pushArgs(ref)
+	var args []string
+	if err == nil {
+		args, err = g.pushArgs(ref)
+	}
 	if err == nil && args != nil {
 		_, err = g.run(args...)
 	}

@@ -41789,7 +41789,7 @@ ${memoryList}`;
             }
 
             // Check if there are unpushed commits
-            const remote = (await gitService.preferredRemote(workspace.path, storedGitPrefs().defaultRemote)) ?? 'origin';
+            const remote = (await gitService.branchRemote(workspace.path, workspace.worktreeBranch, storedGitPrefs().defaultRemote)) ?? 'origin';
             const hasUnpushed = await githubService.hasUnpushedCommits(workspace.path, workspace.worktreeBranch, remote);
             if (hasUnpushed) {
                 // Push the branch first

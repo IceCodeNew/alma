@@ -359,10 +359,11 @@ func (s *Service) gitCommit(w http.ResponseWriter, r *http.Request, raw []byte, 
 	// Older clients only request a commit and cannot report a push failure.
 	push := b.Val("usePushAfterCommitSetting") == true && g.settings().PushAfterCommit
 	var ref string
+	var refErr error
 	var deadline time.Time
 	if push {
 		deadline = time.Now().Add(commitPushTimeout)
-		ref = g.currentBranchRef()
+		ref, refErr = g.currentBranchRef()
 	}
 	if _, err := g.run("commit", "-m", msg); err != nil {
 		return fail(w, r, "", err)
@@ -376,7 +377,7 @@ func (s *Service) gitCommit(w http.ResponseWriter, r *http.Request, raw []byte, 
 	commit := log[0].(*jsonx.Object)
 	if push {
 		g.deadline = deadline
-		g.pushCommit(commit, ref)
+		g.pushCommit(commit, ref, refErr)
 	}
 	httpx.JSON(w, r, 200, commit)
 	return nil
@@ -586,8 +587,11 @@ func (s *Service) gitPush(w http.ResponseWriter, r *http.Request, raw []byte, ov
 			return nil, &gitError{"Force push is not supported."}
 		}
 		if remote == "" && branch == "" && (g.settings().PushAfterCommit || g.remoteOr("") != "") {
-			g.deadline = time.Now().Add(commitPushTimeout)
-			args, err := g.pushArgs(g.currentBranchRef())
+			ref, err := g.currentBranchRef()
+			if err != nil {
+				return nil, err
+			}
+			args, err := g.pushArgs(ref)
 			if err != nil || args != nil {
 				return args, err
 			}

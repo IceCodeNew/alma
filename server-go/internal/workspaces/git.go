@@ -425,9 +425,15 @@ func (g *git) status() (*jsonx.Object, error) {
 	}
 	var remoteRef any = upstream
 	if br, ok := branch.(string); ok {
-		remote, err := g.defaultRemote()
-		if err != nil {
+		// Compare with where Push takes the branch.
+		remote, err := g.branchRemote("refs/heads/" + br)
+		if errors.Is(err, errSpawn) {
 			return nil, err
+		}
+		if err != nil || remote == "" {
+			if remote, err = g.defaultRemote(); err != nil {
+				return nil, err
+			}
 		}
 		if remote != "" {
 			ref := remote + "/" + br
