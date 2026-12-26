@@ -613,7 +613,7 @@ import { NotifyingMap, logPluginGate, pluginsInTurn } from './go-turn-entry';
 import { compareGoHead, type GoPrepareHead, type GoPreparePiece } from './go-prepare';
 import { createAutoWorktreeInGo, useGoWorktree } from './go-worktree';
 import { generateImageInGo, useGoImageGen, type GoImageBranch } from './go-image-gen';
-import { gateSkillTool, searchableBuiltins } from './turn-skill-gate';
+import { autoSkills, gateSkillTool, searchableBuiltins } from './turn-skill-gate';
 import { goSkillAnalysisOn, useGoSkillAnalysis } from './go-skill-analysis';
 import { goMemoryRetrievalOn, retrieveMemoriesInGo, useGoMemoryRetrieval, type MemoryRetrievalProgress } from './go-memory-retrieval';
 import { formatMcpMemories, mcpMemorySearch, mcpMemoryServer, threadProjectFolder } from './mcpMemory';
@@ -1068,7 +1068,6 @@ function unknownBrowserEnvError(env: string | undefined): string | null {
 }
 
 const AUTO_TOOL_SELECTION = '__auto__';
-const AUTO_SKILL_SELECTION = '__auto_skill__';
 
 // Official mobile relay + the community web app that signs users in and mints
 // relay tokens (see relay-server/README.md, "Community-account gate").
@@ -29079,8 +29078,7 @@ ${memoryList}`;
                 // Use default if parsing fails
             }
         }
-        let useAutoSkillSelection =
-            threadSkillIds === AUTO_SKILL_SELECTION || ((threadSkillIds === undefined || threadSkillIds === null) && defaultSkillSelection === 'auto');
+        let useAutoSkillSelection = autoSkills(threadSkillIds, defaultSkillSelection);
 
         // Disable auto tool/skill analysis for cron threads to prevent token explosion
         if (threadForAnalysis && isCronThread(threadForAnalysis)) {

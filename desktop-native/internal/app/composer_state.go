@@ -21,8 +21,13 @@ import (
 	"github.com/yetone/alma/desktop-native/internal/sidecar"
 )
 
-// cmpAuto is AUTO_TOOL_SELECTION / AUTO_SKILL_SELECTION.
-const cmpAuto = "__auto__"
+// cmpAuto is AUTO_TOOL_SELECTION, the tools' marker for auto. cmpSkillAuto
+// is AUTO_SKILL_SELECTION, the skills' own: the server picks skills for a
+// chat only when it finds this one (postmortem 576).
+const (
+	cmpAuto      = "__auto__"
+	cmpSkillAuto = "__auto_skill__"
+)
 
 // cmpState is everything the composer keeps between frames. Selections
 // are keyed by thread id, "" being the new-chat composer on home, as
@@ -518,7 +523,8 @@ func cmpParseSel(raw json.RawMessage) *cmpSel {
 	}
 	var str string
 	if json.Unmarshal(raw, &str) == nil {
-		if str == cmpAuto {
+		// Chats made before the skills' marker was right hold the tools' one.
+		if str == cmpAuto || str == cmpSkillAuto {
 			return &cmpSel{auto: true}
 		}
 		return nil
@@ -602,6 +608,24 @@ func cmpSelJSON(s cmpSel) any {
 	return s.ids
 }
 
+// cmpSkillSelJSON is a skills selection as a thread's skillIds holds it.
+func cmpSkillSelJSON(s cmpSel) any {
+	if s.auto {
+		return cmpSkillAuto
+	}
+	return cmpSelJSON(s)
+}
+
+// cmpNewChatSkillIDs is the skillIds a new chat starts with. ok is false
+// when it takes none: under the "all" default nothing was chosen, and the
+// server goes by the setting.
+func (a *App) cmpNewChatSkillIDs() (ids any, ok bool) {
+	if a.cmp.skills[""] == nil && a.settingAt("chat.defaultSkillSelection") == "all" {
+		return nil, false
+	}
+	return cmpSkillSelJSON(a.cmpSkills("")), true
+}
+
 func (a *App) cmpSetTools(key string, s cmpSel) {
 	if !s.auto {
 		var builtIn, mcp []string
@@ -620,7 +644,7 @@ func (a *App) cmpSetTools(key string, s cmpSel) {
 
 func (a *App) cmpSetSkills(key string, s cmpSel) {
 	a.cmp.skills[key] = &s
-	a.cmpPatchThread(key, map[string]any{"skillIds": cmpSelJSON(s)})
+	a.cmpPatchThread(key, map[string]any{"skillIds": cmpSkillSelJSON(s)})
 }
 
 func (a *App) cmpSetCompactView(key string, v bool) {
@@ -1232,10 +1256,12 @@ func (a *App) cmpCreateAndSend(text string, atts []*cmpAtt) {
 	m := a.cmpModel(model)
 	patch := map[string]any{
 		"isIncognito":      a.incognito,
-		"skillIds":         cmpSelJSON(a.cmpSkills("")),
 		"tools":            cmpSelJSON(a.cmpTools("")),
 		"toolsCompactView": a.cmpCompactView(""),
 		"reasoningEffort":  a.cmpEffort("", m),
+	}
+	if ids, ok := a.cmpNewChatSkillIDs(); ok {
+		patch["skillIds"] = ids
 	}
 	if v := a.cmpFastSet(""); v != nil {
 		patch["fastMode"] = *v
