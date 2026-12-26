@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import me.yetone.alma.chat.PromptInfo
 import me.yetone.alma.chat.SkillInfo
 import me.yetone.alma.chat.SlashMenu
 import org.junit.Assert.assertEquals
@@ -51,6 +52,21 @@ class SlashListTest {
         rule.waitForIdle()
         assertEquals(1, rows())
         assertTrue("one row makes a one-row list", rule.onRoot().fetchSemanticsNode().children.first().boundsInRoot.height < with(rule.density) { 80.dp.toPx() })
+    }
+
+    /** The computer's prompts are read after the commands show. */
+    @Test fun promptsLeadTheCommands() {
+        val prompts = mutableStateOf(emptyList<PromptInfo>())
+        var picked = ""
+        rule.setContent { Box(Modifier.fillMaxSize()) { SlashCommandList(all, prompts = prompts.value, pickPrompt = { picked = it.name }) {} } }
+        rule.onNodeWithText("COMMANDS", useUnmergedTree = true).assertDoesNotExist()
+        prompts.value = listOf(PromptInfo("p1", "Clean branch", "Clean {{branch}}"))
+        rule.waitForIdle()
+        fun top(text: String) = rule.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        assertTrue(top("Clean branch") < top("COMMANDS"))
+        assertTrue(top("COMMANDS") < top("/commit-0"))
+        rule.onNodeWithText("Clean branch", useUnmergedTree = true).performClick()
+        assertEquals("Clean branch", picked)
     }
 
     @Test fun theChatsMenuToo() {

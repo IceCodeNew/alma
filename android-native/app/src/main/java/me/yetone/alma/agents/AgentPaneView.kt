@@ -4345,6 +4345,13 @@ internal fun SlashCommandList(
             .floatingChrome(RoundedCornerShape(22.dp)),
         contentPadding = PaddingValues(vertical = 4.dp),
     ) {
+        // First: an agent's own commands alone fill the panel, and prompts
+        // after them are out of sight.
+        if (prompts.isNotEmpty()) {
+            item { PickerSectionHeader("Prompts") }
+            items(prompts) { p -> PickerRow("text.quote", p.name, p.content) { pickPrompt(p) } }
+            if (commands.isNotEmpty()) item { PickerSectionHeader("Commands") }
+        }
         items(commands.size) { i ->
             val command = commands[i]
             Row(
@@ -4361,10 +4368,6 @@ internal fun SlashCommandList(
                 )
                 T(command.description, IosFont.footnote, Theme.Text.secondary, Modifier.weight(1f), maxLines = 1, align = TextAlign.Start)
             }
-        }
-        if (prompts.isNotEmpty()) {
-            item { PickerSectionHeader("Prompts") }
-            items(prompts) { p -> PickerRow("text.quote", p.name, p.content) { pickPrompt(p) } }
         }
     }
 }
