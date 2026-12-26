@@ -235,6 +235,36 @@ private struct PickerPanel<Content: View>: View {
     }
 }
 
+/// A picker's rows. A hundred skills are common, and every letter typed goes
+/// through them: past a panelful only the rows in sight are made
+/// (postmortem/571). `most` is the panel's height then, as a lazy stack asked
+/// for its own would have to guess it.
+struct PickerScroll<Rows: View>: View {
+    let rows: Int
+    let most: CGFloat
+    var top: CGFloat = 0
+    var bottom: CGFloat = 6
+    @ViewBuilder let content: Rows
+
+    /// The least a row takes is 32 points: this many always fill the panel.
+    private var long: Bool { CGFloat(rows) * 32 > most }
+
+    var body: some View {
+        ScrollView {
+            Group {
+                if long {
+                    LazyVStack(alignment: .leading, spacing: 0) { content }
+                } else {
+                    VStack(alignment: .leading, spacing: 0) { content }
+                }
+            }
+            .padding(.top, top)
+            .padding(.bottom, bottom)
+        }
+        .frame(idealHeight: long ? most : nil)
+    }
+}
+
 private struct PickerSectionHeader: View {
     let title: String
     var detail: String? = nil
@@ -353,50 +383,47 @@ struct SlashMenu: View {
     private var showCompact: Bool { canCompact && "compact".hasPrefix(q) }
     private var showNew: Bool { canNew && "new".hasPrefix(q) }
     private var loading: Bool { skills == nil || prompts == nil || plugins == nil }
-    private var isEmpty: Bool { !showCompact && !showNew && matchedSkills.isEmpty && matchedPrompts.isEmpty && matchedPlugins.isEmpty }
 
     var body: some View {
+        let prompts = matchedPrompts, plugins = matchedPlugins, skills = matchedSkills
         PickerPanel(maxHeight: 300) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if showNew || showCompact {
-                        PickerSectionHeader(title: String(localized: "Commands"))
-                    }
-                    if showNew {
-                        PickerRow(symbol: "square.and.pencil", title: "/new", subtitle: String(localized: "Start over with this bot in a new chat; this one is archived"), action: onNew)
-                    }
-                    if showCompact {
-                        PickerRow(symbol: "rectangle.compress.vertical", title: "/compact", subtitle: String(localized: "Fold older turns into a summary"), action: onCompact)
-                    }
-                    if !matchedPrompts.isEmpty {
-                        PickerSectionHeader(title: String(localized: "Prompts"))
-                        ForEach(matchedPrompts) { p in
-                            PickerRow(symbol: "text.quote", title: p.name, subtitle: p.content) { onPrompt(p) }
-                        }
-                    }
-                    if !matchedPlugins.isEmpty {
-                        PickerSectionHeader(title: String(localized: "Plugins"))
-                        ForEach(matchedPlugins) { c in
-                            PickerRow(symbol: "puzzlepiece.extension", title: "/" + c.id, subtitle: c.subtitle) { onPlugin(c) }
-                        }
-                    }
-                    if !matchedSkills.isEmpty {
-                        PickerSectionHeader(title: String(localized: "Skills"))
-                        ForEach(matchedSkills) { s in
-                            PickerRow(symbol: "wand.and.rays", title: s.name, subtitle: s.description.isEmpty ? nil : s.description, selected: selectedSkillIds.contains(s.id)) { onSkill(s) }
-                        }
-                    }
-                    if isEmpty {
-                        if loading {
-                            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Loading…") }
-                                .font(.caption).foregroundStyle(Theme.Text.secondary)
-                                .frame(maxWidth: .infinity).padding(.vertical, 18)
-                        } else {
-                            PickerEmpty(text: String(localized: "No matches for /\(query)"))
-                        }
+            PickerScroll(rows: prompts.count + plugins.count + skills.count, most: 300) {
+                if showNew || showCompact {
+                    PickerSectionHeader(title: String(localized: "Commands"))
+                }
+                if showNew {
+                    PickerRow(symbol: "square.and.pencil", title: "/new", subtitle: String(localized: "Start over with this bot in a new chat; this one is archived"), action: onNew)
+                }
+                if showCompact {
+                    PickerRow(symbol: "rectangle.compress.vertical", title: "/compact", subtitle: String(localized: "Fold older turns into a summary"), action: onCompact)
+                }
+                if !prompts.isEmpty {
+                    PickerSectionHeader(title: String(localized: "Prompts"))
+                    ForEach(prompts) { p in
+                        PickerRow(symbol: "text.quote", title: p.name, subtitle: p.content) { onPrompt(p) }
                     }
                 }
-                .padding(.bottom, 6)
+                if !plugins.isEmpty {
+                    PickerSectionHeader(title: String(localized: "Plugins"))
+                    ForEach(plugins) { c in
+                        PickerRow(symbol: "puzzlepiece.extension", title: "/" + c.id, subtitle: c.subtitle) { onPlugin(c) }
+                    }
+                }
+                if !skills.isEmpty {
+                    PickerSectionHeader(title: String(localized: "Skills"))
+                    ForEach(skills) { s in
+                        PickerRow(symbol: "wand.and.rays", title: s.name, subtitle: s.description.isEmpty ? nil : s.description, selected: selectedSkillIds.contains(s.id)) { onSkill(s) }
+                    }
+                }
+                if !showCompact && !showNew && prompts.isEmpty && plugins.isEmpty && skills.isEmpty {
+                    if loading {
+                        HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Loading…") }
+                            .font(.caption).foregroundStyle(Theme.Text.secondary)
+                            .frame(maxWidth: .infinity).padding(.vertical, 18)
+                    } else {
+                        PickerEmpty(text: String(localized: "No matches for /\(query)"))
+                    }
+                }
             }
         }
     }
@@ -469,35 +496,31 @@ struct ReferencePanel: View {
                         .padding(.top, 10)
                     }
                 }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if grouped {
-                            ForEach(groups, id: \.kind.kind) { g in
-                                // The active kind already names itself in the panel's header.
-                                if activeKind == nil {
-                                    PickerSectionHeader(title: g.kind.localizedLabel, detail: g.kind.scopeLabel)
-                                }
-                                ForEach(g.items) { c in
-                                    PickerRow(symbol: g.kind.symbol, title: c.title, subtitle: c.subtitle) { onPick(c) }
-                                }
+                PickerScroll(rows: results.count, most: 320, top: grouped ? 0 : 6) {
+                    if grouped {
+                        ForEach(groups, id: \.kind.kind) { g in
+                            // The active kind already names itself in the panel's header.
+                            if activeKind == nil {
+                                PickerSectionHeader(title: g.kind.localizedLabel, detail: g.kind.scopeLabel)
                             }
-                        } else {
-                            ForEach(results) { c in
-                                PickerRow(symbol: ReferenceKindInfo.symbol(for: c.kind), title: c.title, subtitle: c.subtitle) { onPick(c) }
+                            ForEach(g.items) { c in
+                                PickerRow(symbol: g.kind.symbol, title: c.title, subtitle: c.subtitle) { onPick(c) }
                             }
-                            .padding(.top, 6)
                         }
-                        if results.isEmpty && visibleKindPills.isEmpty {
-                            if searching {
-                                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Searching…") }
-                                    .font(.caption).foregroundStyle(Theme.Text.secondary)
-                                    .frame(maxWidth: .infinity).padding(.vertical, 18)
-                            } else {
-                                PickerEmpty(text: query.isEmpty ? String(localized: "Type to search, or pick a kind") : String(localized: "Nothing matches “\(query)”"))
-                            }
+                    } else {
+                        ForEach(results) { c in
+                            PickerRow(symbol: ReferenceKindInfo.symbol(for: c.kind), title: c.title, subtitle: c.subtitle) { onPick(c) }
                         }
                     }
-                    .padding(.bottom, 6)
+                    if results.isEmpty && visibleKindPills.isEmpty {
+                        if searching {
+                            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Searching…") }
+                                .font(.caption).foregroundStyle(Theme.Text.secondary)
+                                .frame(maxWidth: .infinity).padding(.vertical, 18)
+                        } else {
+                            PickerEmpty(text: query.isEmpty ? String(localized: "Type to search, or pick a kind") : String(localized: "Nothing matches “\(query)”"))
+                        }
+                    }
                 }
             }
         }

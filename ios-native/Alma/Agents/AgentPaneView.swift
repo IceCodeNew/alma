@@ -6020,29 +6020,26 @@ struct SlashCommandList: View {
 
     var body: some View {
         if !commands.isEmpty {
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(commands) { command in
-                        Button { pick(command) } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Text(verbatim: sigil + command.name)
-                                    .font(.subheadline.weight(.semibold).monospaced())
-                                    .foregroundStyle(Theme.Text.primary)
-                                    .fixedSize()
-                                Text(command.description)
-                                    .font(.footnote)
-                                    .foregroundStyle(Theme.Text.secondary)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .contentShape(Rectangle())
+            PickerScroll(rows: commands.count, most: 240, top: 4, bottom: 4) {
+                ForEach(commands) { command in
+                    Button { pick(command) } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(verbatim: sigil + command.name)
+                                .font(.subheadline.weight(.semibold).monospaced())
+                                .foregroundStyle(Theme.Text.primary)
+                                .fixedSize()
+                            Text(command.description)
+                                .font(.footnote)
+                                .foregroundStyle(Theme.Text.secondary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
-                .padding(.vertical, 4)
             }
             .scrollBounceBehavior(.basedOnSize)
             // Scrolling the list keeps the keyboard up: putting it away

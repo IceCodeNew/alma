@@ -5,6 +5,7 @@
 package me.yetone.alma.agents
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.layout.PaddingValues
 import me.yetone.alma.chat.Christmas
 import me.yetone.alma.chat.ChristmasGreetingStocking
 import me.yetone.alma.chat.ChristmasSnow
@@ -4297,33 +4298,34 @@ class RestoredPrompt(val text: String, val notice: String? = null, val error: St
 /** A draft put aside while a sent message is edited, and its chat's. */
 private class ComposerStash(val paneID: String, val text: String, val attachments: List<ComposerAttachment>)
 
-/** The agent's slash commands above the field, narrowing as the name is typed. */
+/** The agent's slash commands above the field, narrowing as the name is typed.
+ *  A hundred skills are common, so only the rows in sight are made; they have
+ *  no keys, or a letter that moves a row down would scroll the list after it
+ *  (postmortem/571). */
 @Composable
 internal fun SlashCommandList(commands: List<AgentCommand>, sigil: String = "/", pick: (AgentCommand) -> Unit) {
     if (commands.isEmpty()) return
-    Column(
+    LazyColumn(
         Modifier.padding(horizontal = Theme.Spacing.gutter).fillMaxWidth()
             .heightIn(max = 240.dp)
-            .floatingChrome(RoundedCornerShape(22.dp))
-            .verticalScroll(rememberScrollState())
-            .padding(vertical = 4.dp),
+            .floatingChrome(RoundedCornerShape(22.dp)),
+        contentPadding = PaddingValues(vertical = 4.dp),
     ) {
-        commands.forEach { command ->
-            key(command.name) {
-                Row(
-                    Modifier.fillMaxWidth().pressable { pick(command) }
-                        .semantics(mergeDescendants = true) {}
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    T(
-                        sigil + command.name,
-                        IosFont.subheadline.copy(fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace),
-                        Theme.Text.primary, maxLines = 1,
-                    )
-                    T(command.description, IosFont.footnote, Theme.Text.secondary, Modifier.weight(1f), maxLines = 1, align = TextAlign.Start)
-                }
+        items(commands.size) { i ->
+            val command = commands[i]
+            Row(
+                Modifier.fillMaxWidth().pressable { pick(command) }
+                    .semantics(mergeDescendants = true) {}
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                T(
+                    sigil + command.name,
+                    IosFont.subheadline.copy(fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace),
+                    Theme.Text.primary, maxLines = 1,
+                )
+                T(command.description, IosFont.footnote, Theme.Text.secondary, Modifier.weight(1f), maxLines = 1, align = TextAlign.Start)
             }
         }
     }

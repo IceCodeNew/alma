@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 
 /// One model GET /api/herdr/models?agent= lists: its id (what the agent's
@@ -194,7 +195,22 @@ struct AgentLaunch: Equatable, Sendable {
     /// The Claude version a model's id or a list's name says
     /// ("claude-sonnet-5-6", "Sonnet 5.6"), its 1M context aside; nil when
     /// it says none ("Sonnet", "Sonnet · glm-4.6").
+    ///
+    /// The composer asks for every listed model again with each letter
+    /// typed, so what a name says is kept (postmortem/571).
     static func claudeVersion(_ s: String) -> String? {
+        if let kept = versions.withLock({ $0[s] }) { return kept }
+        let said = readVersion(s)
+        versions.withLock { all in
+            if all.count >= 500 { all.removeAll() }
+            all[s] = .some(said)
+        }
+        return said
+    }
+
+    private static let versions = OSAllocatedUnfairLock(initialState: [String: String?]())
+
+    private static func readVersion(_ s: String) -> String? {
         let low = s.trimmingCharacters(in: .whitespaces).lowercased()
         if let m = low.firstMatch(of: /claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?!\d))?/) {
             return "\(m.output.1) \(m.output.2)" + (m.output.3.map { ".\($0)" } ?? "")
