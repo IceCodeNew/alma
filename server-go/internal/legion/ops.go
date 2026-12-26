@@ -1138,7 +1138,7 @@ func (s *Service) Spawn(ctx context.Context, b *jsonx.Object) (any, error) {
 		return nil, lerr(409, "the briefing is not confirmed yet: file the plan (alma legion plan) and wait for the user’s go")
 	case m.Ref != "" && slices.Contains(liveStates, m.State):
 		n := strconv.Itoa(m.N)
-		return nil, lerr(409, T+" is already at work as #"+n+"; send it more with alma lead send #"+n)
+		return nil, lerr(409, T+" is already at work as #"+n+"; send it more with alma lead send "+n)
 	}
 	x := s.squadOf(op)
 	what := str(b.Val("title"))

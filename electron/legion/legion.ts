@@ -1210,7 +1210,7 @@ export class LegionService {
         if (op.paused) throw new LegionError(409, 'the user paused the squad; wait for resume');
         if (op.phase === 'briefing' && m.role !== 'sco') throw new LegionError(409, 'the briefing is not confirmed yet: file the plan (alma legion plan) and wait for the user’s go');
         if (m.ref && ['starting', 'working', 'needs_you'].includes(m.state))
-            throw new LegionError(409, `${titleCase(m.callsign)} is already at work as #${m.n}; send it more with alma lead send #${m.n}`);
+            throw new LegionError(409, `${titleCase(m.callsign)} is already at work as #${m.n}; send it more with alma lead send ${m.n}`);
         const s = this.store.squads.find(x => x.id === op.squadId);
         const u = this.unit(m.unitId);
         const what = (str(b.title) ?? text.split('\n')[0]).slice(0, 120);

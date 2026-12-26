@@ -7963,7 +7963,7 @@ Without --squad: the squad of the project this folder is in.`;
                 process.exit(1);
             }
             const o = await call('POST', '/api/legion/spawn', { ...r, callsign, text, title });
-            console.log(json ? JSON.stringify(o, null, 2) : `${cap(o.callsign)} started as #${o.n} (${o.ref}). Send it more with \`alma lead send #${o.n} "<text>"\`.`);
+            console.log(json ? JSON.stringify(o, null, 2) : `${cap(o.callsign)} started as #${o.n} (${o.ref}). Send it more with \`alma lead send ${o.n} "<text>"\`.`);
             return;
         }
         if (sub === 'scout') {
@@ -8204,7 +8204,7 @@ Without --squad: the squad of the project this folder is in.`;
   handoff [--to alma|claude|codex|pi|omp|amp|opencode|devin|hermes|agy|grok] [--computer NAME] [--workspace WS] [--cwd DIR] [--new-workspace] [--model M] [--effort E] ["<note>"]
                                                   continue this conversation in another agent
   all                                             every lead
-<thread> is #n, or a ref: alma:<threadId>, herdr:<pane>, herdr:<computerId>/<pane>.
+<thread> is its number (2, or "#2" in quotes: a shell drops a bare #2), or a ref: alma:<threadId>, herdr:<pane>, herdr:<computerId>/<pane>.
 --lead <ref> names the lead when this is not run in it.`;
         if (!sub || sub === 'help' || sub === '--help' || sub === '-h') {
             console.log(usage);

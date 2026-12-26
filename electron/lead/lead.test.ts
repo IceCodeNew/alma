@@ -63,6 +63,16 @@ describe('lead core', () => {
         expect(leadBashRefusal('alma run "make it"')).not.toBeNull();
     });
 
+    // A shell script reads an unquoted `#2` as a comment, so the command
+    // went out with no thread at all (Discord: Been).
+    it('writes thread numbers in commands without a #', () => {
+        const texts = [reportText([{ n: 2, title: 'Tests', agent: 'codex', computer: null, state: 'done', lastReply: 'ok' }], 0), LEAD_SKILL_BODY];
+        for (const text of texts) {
+            expect(text).toMatch(/alma lead read <n>/);
+            expect(text).not.toMatch(/alma lead \w+ \[?#/);
+        }
+    });
+
     it('writes the report and the lead context', () => {
         const r = reportText([{ n: 2, title: 'Tests', agent: 'codex', computer: 'mac1', state: 'done', lastReply: 'All green.' }], 1);
         expect(r).toContain('#2 "Tests" (Codex on mac1) finished.');
