@@ -33,7 +33,9 @@ object LiveUpdate {
     /** The mark in the chip, tinted by the system to one colour. Phone
      *  makers draw the chip as a black island with white ink, where a mark
      *  made for dark ink is a negative: white hair round a black face. There
-     *  it is the launcher's drawing, white with dark lines. A Pixel's chip is
+     *  it is mascot_still, white with dark lines: her shirt is white, so the
+     *  shoulders show too (the launcher's black dress is lost on the island
+     *  and leaves a head without a body). A Pixel's chip is
      *  light with dark ink. */
     internal fun mark(maker: String): Int =
         if (maker.equals("Google", ignoreCase = true)) R.drawable.ic_stat_alma else R.drawable.ic_stat_alma_live
