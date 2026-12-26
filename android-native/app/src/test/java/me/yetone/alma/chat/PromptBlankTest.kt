@@ -2,9 +2,7 @@ package me.yetone.alma.chat
 
 import androidx.compose.ui.text.TextRange
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** A picked prompt with a {{blank}} waits in the field with the first one
@@ -36,8 +34,33 @@ class PromptBlankTest {
         assertNull(PromptBlank.first("{{a}}", "something else"))
     }
 
-    @Test fun onlyAPromptWithoutABlankIsSentWhenPicked() {
-        assertTrue(PromptInfo("1", "n", "review {{file}}").hasBlank)
-        assertFalse(PromptInfo("2", "n", "review the diff").hasBlank)
+    @Test fun aPickedPromptTakesTheRunsPlace() {
+        val at = ComposerTrigger.detect("please /rev")!!
+        val waits = PickedPrompt(PromptInfo("1", "n", "review {{file}}"), "please /rev now", at)
+        assertEquals("please review {{file}} now", waits.text)
+        assertEquals(TextRange(14, 22), waits.blank?.range)
+        val twice = PickedPrompt(PromptInfo("1", "n", "review {{file}}"), "/rev review {{file}}", ComposerTrigger.Slash("rev", 0))
+        assertEquals("the one just picked", TextRange(7, 15), twice.blank?.range)
+        val sent = PickedPrompt(PromptInfo("2", "n", "review the diff"), "please /rev", at)
+        assertEquals("please review the diff", sent.text)
+        assertNull("without a blank it is sent", sent.blank)
+    }
+
+    /** Its references are chips; the selection is for the text with them. */
+    @Test fun aPickedPromptsReferences() {
+        val picked = PickedPrompt(PromptInfo("1", "n", "Compare @[main.go](alma://file/m) with {{file}}"), "/", ComposerTrigger.Slash("", 0))
+        assertEquals("Compare @main.go with {{file}}", picked.text)
+        assertEquals(listOf("main.go"), picked.references.map { it.label })
+        assertEquals("{{file}}", picked.text.substring(picked.blank!!.range.start, picked.blank!!.range.end))
+    }
+
+    /** As on the desktop (cmpSlashJoinTail). */
+    @Test fun whatFollowsAPickStays() {
+        assertEquals("ask " to " briefly", ComposerTrigger.At("no", 4).around("ask @no briefly"))
+        assertEquals("a b", ComposerTrigger.join("a ", " b"))
+        assertEquals("a b", ComposerTrigger.join("a", "b"))
+        assertEquals("a\nb", ComposerTrigger.join("a", "\nb"))
+        assertEquals("b", ComposerTrigger.join("", "b"))
+        assertEquals("a ", ComposerTrigger.join("a ", ""))
     }
 }

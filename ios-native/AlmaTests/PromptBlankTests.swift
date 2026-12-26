@@ -38,9 +38,60 @@ final class PromptBlankTests: XCTestCase {
         XCTAssertNil(PromptBlank.first(of: "{{a}}", in: "something else"))
     }
 
-    func testOnlyAPromptWithoutABlankIsSentWhenPicked() throws {
-        XCTAssertTrue(try prompt("review {{file}}").hasBlank)
-        XCTAssertFalse(try prompt("review the diff").hasBlank)
+    func testAPickedPromptTakesTheRunsPlace() throws {
+        let at = try XCTUnwrap(ComposerTrigger.detect(in: "👍 please /rev"))
+        let waits = PickedPrompt(try prompt("review {{file}}"), in: "👍 please /rev now", at: at)
+        XCTAssertEqual(waits.text, "👍 please review {{file}} now")
+        XCTAssertEqual(waits.blank?.range, NSRange(location: 17, length: 8))
+        let twice = PickedPrompt(try prompt("review {{file}}"), in: "/rev review {{file}}", at: .slash(query: "rev", start: 0))
+        XCTAssertEqual(twice.blank?.range, NSRange(location: 7, length: 8), "the one just picked")
+        let sent = PickedPrompt(try prompt("review the diff"), in: "👍 please /rev", at: at)
+        XCTAssertEqual(sent.text, "👍 please review the diff")
+        XCTAssertNil(sent.blank, "without a blank it is sent")
+    }
+
+    /// Its references are chips; the selection is for the text with them.
+    func testAPickedPromptsReferences() throws {
+        let picked = PickedPrompt(try prompt("Compare @[main.go](alma://file/m) with {{file}}"), in: "/", at: .slash(query: "", start: 0))
+        XCTAssertEqual(picked.text, "Compare @main.go with {{file}}")
+        XCTAssertEqual(picked.references.map(\.label), ["main.go"])
+        XCTAssertEqual((picked.text as NSString).substring(with: try XCTUnwrap(picked.blank).range), "{{file}}")
+    }
+
+    /// As on the desktop (cmpSlashJoinTail).
+    func testWhatFollowsAPickStays() {
+        let (head, tail) = ComposerTrigger.at(query: "no", start: 4).around("ask @no briefly")
+        XCTAssertEqual(head, "ask "); XCTAssertEqual(tail, " briefly")
+        XCTAssertEqual(ComposerTrigger.join("a ", " b"), "a b")
+        XCTAssertEqual(ComposerTrigger.join("a", "b"), "a b")
+        XCTAssertEqual(ComposerTrigger.join("a", "\nb"), "a\nb")
+        XCTAssertEqual(ComposerTrigger.join("", "b"), "b")
+        XCTAssertEqual(ComposerTrigger.join("a ", ""), "a ")
+    }
+
+    /// A mention typed over the blank is looked for by itself, not with the
+    /// rest of the prompt; the selected blank opens no list.
+    func testAMentionInTheBlankIsReadUpToTheCaret() throws {
+        let page = Page(), caret = FieldCaret()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: ChatHost(page: page, caret: caret))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        spin(0.3)
+        let field = try XCTUnwrap(find(window))
+        XCTAssertTrue(field.becomeFirstResponder())
+        XCTAssertEqual(caret.head(of: "not in the field", pending: nil), "not in the field")
+        page.text = "Ask @{{person}} about 👍"
+        page.selection = FieldSelection(blankOf: page.text, in: page.text)
+        XCTAssertNil(caret.head(of: page.text, pending: page.selection), "before the field has it")
+        spin { field.selectedRange.length == 10 }
+        XCTAssertNil(caret.head(of: page.text, pending: page.selection))
+        field.insertText("@")
+        spin { page.text == "Ask @@ about 👍" }
+        XCTAssertEqual(caret.head(of: page.text, pending: page.selection), "Ask @@")
+        let between = FieldSelection(text: page.text, range: NSRange(location: 4, length: 0))
+        XCTAssertEqual(caret.head(of: page.text, pending: between), "Ask ", "where the caret is about to go")
     }
 
     private final class Page: ObservableObject {
@@ -51,8 +102,9 @@ final class PromptBlankTests: XCTestCase {
 
     private struct ChatHost: View {
         @ObservedObject var page: Page
+        var caret: FieldCaret?
         var body: some View {
-            ChatComposerField(text: $page.text, accessibilityLabel: "Message \(page.tick)", selection: page.selection, onPastePayloads: { _ in })
+            ChatComposerField(text: $page.text, accessibilityLabel: "Message \(page.tick)", selection: page.selection, caret: caret, onPastePayloads: { _ in })
         }
     }
 

@@ -42,6 +42,45 @@ struct FieldSelection: Equatable {
     }
 }
 
+/// A saved prompt put into the draft in place of the "/" run.
+struct PickedPrompt {
+    let text: String
+    let references: [ComposerReferenceToken]
+    /// The blank to fill in first. Without one the prompt is sent.
+    let blank: FieldSelection?
+
+    init(_ prompt: PromptInfo, in draft: String, at trigger: ComposerTrigger) {
+        let (head, tail) = trigger.around(draft)
+        // References become chips here, not in the composer's `textChanged`:
+        // that would change the text again, away from the one the selection
+        // is for.
+        let (plain, refs) = prompt.hasBlank ? ComposerReferences.unmaterialize(prompt.content) : (prompt.content, [])
+        let joined = ComposerTrigger.join(head + plain, tail)
+        text = joined
+        references = refs
+        // Not in `tail`: the same prompt may be there already.
+        blank = PromptBlank.first(of: plain, in: head + plain).map { FieldSelection(text: joined, range: $0) }
+    }
+}
+
+/// Where the caret is in the composer's field. Read when the text changes,
+/// not kept as state: a caret moved alone must not redraw the composer.
+@MainActor
+final class FieldCaret {
+    weak var view: UITextView?
+
+    /// The part of `text` before the caret; nil while a blank is selected,
+    /// which is no place to look for a "/" or "@". `pending` is where the
+    /// caret is about to go. Text the field doesn't hold yet ends with it.
+    func head(of text: String, pending: FieldSelection?) -> String? {
+        if let pending, pending.text == text {
+            return pending.range.length > 0 ? nil : (text as NSString).substring(to: pending.range.location)
+        }
+        guard let view, view.text == text else { return text }
+        return (text as NSString).substring(to: min(NSMaxRange(view.selectedRange), text.utf16.count))
+    }
+}
+
 /// Makes a `FieldSelection` in a field once. Setting a text view's text puts
 /// the caret at its end, and the text can land an update later than the
 /// request (TypedText), so it waits for its own text; an update after that

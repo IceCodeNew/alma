@@ -8,9 +8,9 @@ import SwiftUI
 // MARK: - Trigger detection
 
 enum ComposerTrigger: Equatable {
-    /// `/query` at the end of the text (no whitespace inside).
+    /// `/query` up to the caret (no whitespace inside).
     case slash(query: String, start: Int)
-    /// `@query` at the end of the text; single spaces are allowed so a
+    /// `@query` up to the caret; single spaces are allowed so a
     /// two-word title can be typed, a double space or a newline ends it.
     case at(query: String, start: Int)
 
@@ -20,9 +20,26 @@ enum ComposerTrigger: Equatable {
         }
     }
 
-    /// The trigger the caret sits in, if any. The caret is taken to be at
-    /// the end of the text: the phone composer has no caret API, and the
-    /// common case is typing at the end.
+    /// `text` without the run: what is before it, and what follows it. A
+    /// blank filled in with a mention has the rest of its prompt after it.
+    func around(_ text: String) -> (head: String, tail: String) {
+        let count = switch self {
+        case .slash(let q, _), .at(let q, _): q.count + 1
+        }
+        let chars = Array(text)
+        let from = min(start, chars.count), to = min(from + count, chars.count)
+        return (String(chars[..<from]), String(chars[to...]))
+    }
+
+    /// Puts what followed the run back after a pick, a space between them
+    /// unless one is there. The desktop's rule (cmpSlashJoinTail).
+    static func join(_ head: String, _ tail: String) -> String {
+        guard let last = head.last, let first = tail.first else { return head + tail }
+        if last == " ", first.isWhitespace { return head.dropLast() + tail }
+        return last.isWhitespace || first.isWhitespace ? head + tail : head + " " + tail
+    }
+
+    /// The trigger the caret sits in, if any: `text` is what is before it.
     static func detect(in text: String) -> ComposerTrigger? {
         let chars = Array(text)
         guard let last = chars.last, !last.isNewline else { return nil }

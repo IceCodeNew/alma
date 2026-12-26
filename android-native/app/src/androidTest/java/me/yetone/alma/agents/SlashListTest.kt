@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import me.yetone.alma.chat.PromptInfo
 import me.yetone.alma.chat.SkillInfo
 import me.yetone.alma.chat.SlashMenu
 import org.junit.Assert.assertEquals
@@ -51,6 +52,20 @@ class SlashListTest {
         rule.waitForIdle()
         assertEquals(1, rows())
         assertTrue("one row makes a one-row list", rule.onRoot().fetchSemanticsNode().children.first().boundsInRoot.height < with(rule.density) { 80.dp.toPx() })
+    }
+
+    @Test fun promptsAreListedWithTheCommands() {
+        var command = ""
+        var prompt = ""
+        rule.setContent {
+            Box(Modifier.fillMaxSize()) {
+                SlashCommandList(all.take(1), prompts = listOf(PromptInfo("p", "Tidy up", "Tidy {{file}}")), pickPrompt = { prompt = it.id }) { command = it.name }
+            }
+        }
+        rule.onNodeWithText("/commit-0", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Tidy up", useUnmergedTree = true).assertIsDisplayed().performClick()
+        assertEquals("p", prompt)
+        assertEquals("", command)
     }
 
     @Test fun theChatsMenuToo() {

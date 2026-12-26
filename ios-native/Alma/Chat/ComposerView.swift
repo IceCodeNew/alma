@@ -49,8 +49,10 @@ struct ComposerView: View {
     /// `UITextViewDelegate` (`editing`), since `@FocusState` does not track a
     /// field inside `safeAreaBar` on iOS 26.1+.
     @State private var focusRequest = 0
-    /// The blank of a prompt just picked, for the field to select.
-    @State private var blankSelection: FieldSelection?
+    /// The blank of a prompt just picked, for the field to select, or where
+    /// the caret goes after a pick with text behind it.
+    @State private var pickSelection: FieldSelection?
+    @State private var fieldCaret = FieldCaret()
     @State private var editing = false
     /// Text on the clipboard: with the keyboard up, holding the empty field
     /// is the text view's own long press, which offers Paste; holding talked
@@ -488,7 +490,8 @@ struct ComposerView: View {
                     accessibilityLabel: model.editing != nil ? String(localized: "Edit message") : String(localized: "Message Alma"),
                     accessibilityIdentifier: "composerField",
                     focusRequest: focusRequest,
-                    selection: blankSelection,
+                    selection: pickSelection,
+                    caret: fieldCaret,
                     onBeginEditing: { editing = true },
                     onEndEditing: { editing = false },
                     onReturn: {
@@ -1666,7 +1669,9 @@ struct ComposerView: View {
             return
         }
         tokens = ComposerReferences.prune(tokens, in: new)
-        let opened = ComposerTrigger.open(in: new, closedSlash: dismissedSlashStart)
+        let head = fieldCaret.head(of: new, pending: pickSelection)
+        if let s = pickSelection, s.text != new { pickSelection = nil }
+        let opened = ComposerTrigger.open(in: head ?? "", closedSlash: dismissedSlashStart)
         dismissedSlashStart = opened.closedSlash
         var next = opened.trigger
         if case .at(_, let start) = next, start == dismissedAtStart { next = nil }
@@ -1702,12 +1707,17 @@ struct ComposerView: View {
         searching = false
     }
 
-    /// Replace the run the trigger covers (from its `/` or `@` to the end).
+    /// Replace the run the trigger covers (from its `/` or `@` to the caret).
     private func replaceRun(with replacement: String) {
         guard let trigger else { return }
-        let chars = Array(text)
-        let head = String(chars[..<min(trigger.start, chars.count)])
-        setText(head + replacement)
+        let (head, tail) = trigger.around(text)
+        setText(head + replacement, before: tail)
+    }
+
+    /// A pick with text behind it: the caret goes between the two.
+    private func setText(_ head: String, before tail: String) {
+        setText(ComposerTrigger.join(head, tail))
+        if !tail.isEmpty { pickSelection = FieldSelection(text: text, range: NSRange(location: head.utf16.count, length: 0)) }
     }
 
     private func loadCatalog() {
@@ -1750,15 +1760,12 @@ struct ComposerView: View {
 
     private func pickSkill(_ skill: SkillInfo) {
         Haptics.selection()
-        let base = { () -> String in
-            guard let trigger else { return text }
-            return String(Array(text)[..<min(trigger.start, text.count)])
-        }()
+        let (base, tail) = trigger?.around(text) ?? (text, "")
         if ComposerSkills.contains(base, skill: skill) {
-            setText(ComposerSkills.remove(base, skill: skill))
+            setText(ComposerSkills.remove(base, skill: skill), before: tail)
         } else {
             let sep = base.isEmpty || base.last!.isWhitespace ? "" : " "
-            setText(base + sep + ComposerSkills.token(for: skill) + " ")
+            setText(base + sep + ComposerSkills.token(for: skill) + " ", before: tail)
         }
         Task { await model.toggleSkill(skill.id) }
     }
@@ -1767,20 +1774,16 @@ struct ComposerView: View {
     /// the field, its first blank selected to type over, as on the desktop
     /// (Discord: IceCodeNew).
     private func pickPrompt(_ prompt: PromptInfo) {
+        // The list closes with the pick; a second tap while it slides away
+        // would send the draft with its blank unfilled.
+        guard let run = trigger else { return }
         Haptics.selection()
-        guard prompt.hasBlank else {
-            replaceRun(with: prompt.content)
-            trigger = nil
-            primaryAction()
-            return
-        }
-        // Its references become chips here, not in `textChanged`: that would
-        // change the text again, away from the one the selection is for.
-        let (plain, refs) = ComposerReferences.unmaterialize(prompt.content)
-        for r in refs where !tokens.contains(r) { tokens.append(r) }
-        replaceRun(with: plain)
+        let picked = PickedPrompt(prompt, in: text, at: run)
+        for r in picked.references where !tokens.contains(r) { tokens.append(r) }
+        setText(picked.text)
         trigger = nil
-        blankSelection = FieldSelection(blankOf: plain, in: text)
+        guard let blank = picked.blank else { return primaryAction() }
+        pickSelection = blank
         requestFocus()
     }
 

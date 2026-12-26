@@ -237,6 +237,7 @@ struct ChatComposerField: UIViewRepresentable {
     var focusRequest = 0
     /// Selected once `text` is the text it is for.
     var selection: FieldSelection? = nil
+    var caret: FieldCaret? = nil
     var onBeginEditing: (() -> Void)? = nil
     var onEndEditing: (() -> Void)? = nil
     /// Return on a hardware keyboard; Shift-Return still breaks the line.
@@ -268,6 +269,7 @@ struct ChatComposerField: UIViewRepresentable {
         view.marks.pieces = pieces
         view.text = text
         context.coordinator.attach(view)
+        caret?.view = view
         applyCustomActions(to: view)
         return view
     }
