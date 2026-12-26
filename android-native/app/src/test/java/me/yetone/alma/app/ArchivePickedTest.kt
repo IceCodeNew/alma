@@ -11,6 +11,6 @@ class ArchivePickedTest {
         val tree = listOf(chat("g", "k"), chat("k", "l"), chat("l"), chat("x"))
         assertEquals(listOf("l", "g"), leadsFirst(tree, setOf("g", "l"))); assertEquals(listOf("l", "k", "g"), leadsFirst(tree, setOf("g", "k", "l")))
         assertEquals(listOf("k", "x"), leadsFirst(tree, setOf("x", "k", "gone"))); assertEquals(2, leadsFirst(listOf(chat("a", "b"), chat("b", "a")), setOf("a", "b")).size)
-        val app = AppModel(); assertTrue(app.canArchive(chat("ok"))); assertFalse(app.canArchive(chat("arc", status = "archived"))); assertFalse(app.canArchive(chat("busy", gen = true)))
+        assertTrue(archivable(chat("ok"), false)); assertFalse(archivable(chat("ok"), true)); assertFalse(archivable(chat("arc", status = "archived"), false)); assertFalse(archivable(chat("busy", gen = true), false))
     }
 }
