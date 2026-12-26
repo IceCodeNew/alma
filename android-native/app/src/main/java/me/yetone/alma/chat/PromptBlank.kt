@@ -35,3 +35,23 @@ class FieldSelection(val text: String, val range: TextRange) {
             PromptBlank.first(prompt, text)?.let { FieldSelection(text, it) }
     }
 }
+
+/** A saved [prompt] put into the [draft] in place of the "/" run. */
+class PickedPrompt(prompt: PromptInfo, draft: String, trigger: ComposerTrigger) {
+    val text: String
+    val references: List<ComposerReferenceToken>
+
+    /** The blank to fill in first. Without one the prompt is sent. */
+    val blank: FieldSelection?
+
+    init {
+        val (head, tail) = trigger.around(draft)
+        // References become chips here, not in the composer's textChanged:
+        // that would change the text again, and the caret would go to its end.
+        val (plain, refs) = if (prompt.hasBlank) ComposerReferences.unmaterialize(prompt.content) else prompt.content to emptyList()
+        text = ComposerTrigger.join(head + plain, tail)
+        references = refs
+        // Not in the tail: the same prompt may be there already.
+        blank = PromptBlank.first(plain, head + plain)?.let { FieldSelection(text, it) }
+    }
+}

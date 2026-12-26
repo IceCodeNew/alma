@@ -69,6 +69,20 @@ class SlashListTest {
         assertEquals("Clean branch", picked)
     }
 
+    @Test fun promptsAreListedWithTheCommands() {
+        var command = ""
+        var prompt = ""
+        rule.setContent {
+            Box(Modifier.fillMaxSize()) {
+                SlashCommandList(all.take(1), prompts = listOf(PromptInfo("p", "Tidy up", "Tidy {{file}}")), pickPrompt = { prompt = it.id }) { command = it.name }
+            }
+        }
+        rule.onNodeWithText("/commit-0", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Tidy up", useUnmergedTree = true).assertIsDisplayed().performClick()
+        assertEquals("p", prompt)
+        assertEquals("", command)
+    }
+
     @Test fun theChatsMenuToo() {
         val typed = mutableStateOf("")
         val skills = all.map { SkillInfo(it.name, it.name, it.description, true) }

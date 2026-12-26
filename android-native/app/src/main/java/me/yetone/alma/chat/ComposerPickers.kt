@@ -59,21 +59,40 @@ import java.text.NumberFormat
 sealed class ComposerTrigger {
     abstract val start: Int
 
-    /** `/query` at the end of the text (no whitespace inside). */
+    /** `/query` up to the caret (no whitespace inside). */
     data class Slash(val query: String, override val start: Int) : ComposerTrigger()
 
     /**
-     * `@query` at the end of the text; single spaces are allowed so a
+     * `@query` up to the caret; single spaces are allowed so a
      * two-word title can be typed, a double space or a newline ends it.
      */
     data class At(val query: String, override val start: Int) : ComposerTrigger()
 
+    /** [text] without the run: what is before it, and what follows it. A
+     *  blank filled in with a mention has the rest of its prompt after it. */
+    fun around(text: String): Pair<String, String> {
+        val count = when (this) {
+            is Slash -> query.length + 1
+            is At -> query.length + 1
+        }
+        val from = minOf(start, text.length)
+        return text.substring(0, from) to text.substring(minOf(from + count, text.length))
+    }
+
     companion object {
+        /** Puts what followed the run back after a pick, a space between them
+         *  unless one is there. The desktop's rule (cmpSlashJoinTail). */
+        fun join(head: String, tail: String): String = when {
+            head.isEmpty() || tail.isEmpty() -> head + tail
+            head.last() == ' ' && tail.first().isWhitespace() -> head.dropLast(1) + tail
+            head.last().isWhitespace() || tail.first().isWhitespace() -> head + tail
+            else -> "$head $tail"
+        }
+
         private fun isNewline(c: Char) = c == '\n' || c == '\r' || c == ' ' || c == ' ' || c == '\u0085' || c == '\u000B' || c == '\u000C'
 
         /**
-         * The trigger the caret sits in, if any. The caret is taken to be at
-         * the end of the text: the common case is typing at the end.
+         * The trigger the caret sits in, if any: `text` is what is before it.
          */
         fun detect(text: String): ComposerTrigger? {
             val last = text.lastOrNull() ?: return null
