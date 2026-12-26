@@ -1073,6 +1073,20 @@ internal class TerminalHostView(context: Context, cols: Int, rows: Int) : View(c
             val w = max(1, WcWidth.width(cp))
             val insideCursor = blockCursor && (cursorX == column || (w == 2 && cursorX == column + 1))
             val insideSelection = selX1 >= 0 && column in selX1..selX2
+            if (cp == KITTY_PLACEHOLDER) {
+                // A cell of a picture sent the Kitty way (agy's avatars). The
+                // emulator doesn't draw those, and no font has the
+                // character: an empty cell, not a box with a "?".
+                if (runStartCol >= 0) drawRun(canvas, line, runStartIndex, index - runStartIndex, runStartCol, column - runStartCol, runMeasured, y, runStyle, runCursor, runSelected)
+                runStartCol = -1
+                drawRun(canvas, line, index, 0, column, w, 0f, y, style, insideCursor, insideSelection)
+                column += w
+                index += charCount
+                while (index < used && WcWidth.width(line, index) <= 0) {
+                    index += if (Character.isHighSurrogate(line[index])) 2 else 1
+                }
+                continue
+            }
             val measured = widths.of(cp, line, index, charCount)
             val mismatch = abs(measured / cellW - w) > 0.01f
             if (runStartCol < 0 || style != runStyle || insideCursor != runCursor || insideSelection != runSelected || mismatch || runMismatch) {
@@ -1537,6 +1551,9 @@ internal class TerminalHostView(context: Context, cols: Int, rows: Int) : View(c
     }
 
     private companion object {
+        /** Kitty's Unicode placeholder: the cell shows a piece of a picture. */
+        const val KITTY_PLACEHOLDER = 0x10EEEE
+
         const val KeyCharacterMapCombining = android.view.KeyCharacterMap.COMBINING_ACCENT
     }
 }
