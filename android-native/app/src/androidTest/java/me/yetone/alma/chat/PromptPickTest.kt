@@ -50,7 +50,7 @@ class PromptPickTest {
                     {"id":"3","name":"Tidy","content":"Tidy the diff"}]"""
                 "/api/skills" -> """{"skills":[]}"""
                 "/api/plugins/commands" -> "[]"
-                "/api/refs/kinds" -> """{"kinds":[]}"""
+                "/api/refs/kinds" -> """{"kinds":[{"kind":"file","label":"Files"}]}"""
                 "/api/refs/search" -> {
                     searched += Regex("[?&]q=([^&]*)").find(path)?.groupValues?.get(1).orEmpty()
                     """{"results":[{"uri":"alma://file/notes","kind":"file","title":"notes.md"}]}"""
