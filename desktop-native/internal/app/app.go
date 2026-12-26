@@ -141,6 +141,10 @@ type App struct {
 	routed string
 	cv     cvState // chat view chrome: routes, title meta, gauge, timeline (chatview_*.go)
 
+	// cvPane is the pane whose state is in cv now, nil for the routed chat
+	// (cvSplitSwap).
+	cvPane *cvSplitPane
+
 	crew cvCrewState // agent crew pill + panel (chatview_crew.go)
 
 	trash trashState // Recently Deleted (trash.go)

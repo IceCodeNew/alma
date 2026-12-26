@@ -142,6 +142,7 @@ func (a *App) syncProvidersChanged(client *api.Client) {
 		// in Settings → Providers is the gauge's denominator, and until a
 		// thread or model switch it kept the old one (Discord: Blues).
 		a.ctxKey = ""
+		a.cvPanesAsk("")
 	})
 }
 

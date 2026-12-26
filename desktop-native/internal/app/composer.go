@@ -405,8 +405,10 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 					a.cmpImageAspect(c, p, key, m, busy)
 				}
 				a.cmpModelChip(c, p, key, cur, showLabel)
+				if !home && !qc {
+					a.contextGauge(c, p) // a side chat has it too (Discord: Kayphoon)
+				}
 				if !home && !qc && !sideDock {
-					a.contextGauge(c, p)
 					a.qwPlStatusBar(c, p) // PluginStatusBarInline (qw_pl_statusbar.go)
 				}
 			})
