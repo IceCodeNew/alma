@@ -114,6 +114,29 @@ import java.util.UUID
 
 // MARK: - Table Extraction & Export Helpers
 
+/**
+ * Columns whose words need more than there is [room] for: the widest give way
+ * first, down to one width they share, until the table fits. None gets
+ * narrower than [least]; a table that needs more even then scrolls sideways.
+ * Cells had one line each before, so a sentence in a cell made the table many
+ * screens wide (Discord: 许浩然).
+ */
+internal fun fitTableColumns(widths: IntArray, room: Int, least: Int) {
+    if (room <= 0 || widths.sum() <= room) return
+    val sorted = widths.sorted()
+    var left = room
+    var cap = least
+    for (i in sorted.indices) {
+        val share = left / (sorted.size - i)
+        if (sorted[i] > share) {
+            cap = maxOf(least, share)
+            break
+        }
+        left -= sorted[i]
+    }
+    for (c in widths.indices) widths[c] = minOf(widths[c], cap)
+}
+
 internal fun extractTableRows(table: TableBlock): List<List<TableCell>> {
     val rows = mutableListOf<List<TableCell>>()
     fun collect(n: Node) {
@@ -448,6 +471,7 @@ internal fun MarkdownTableCard(table: TableBlock) {
                 val c = i % cols
                 widths[c] = maxOf(widths[c], m.maxIntrinsicWidth(Constraints.Infinity))
             }
+            fitTableColumns(widths, minTotalW, 180.dp.roundToPx())
             val naturalW = widths.sum()
             if (naturalW in 1 until minTotalW) {
                 val extra = minTotalW - naturalW

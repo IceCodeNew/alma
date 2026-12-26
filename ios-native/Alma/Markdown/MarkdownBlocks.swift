@@ -1000,7 +1000,10 @@ struct ScrollsIfWide<Content: View>: View {
     /// widest cell's text and the 12 pt padding either side. A cell with a
     /// link, an image, math or HTML counts as empty; a table with an escape
     /// (`\|` splits no cell) is not measured.
-    nonisolated static func table(_ markdown: String, typeSize: DynamicTypeSize) -> CGFloat {
+    ///
+    /// A column wraps from `narrowest` on (PlainTableLayout).
+    nonisolated static func table(_ markdown: String, typeSize: DynamicTypeSize,
+                                  narrowest: CGFloat = PlainTableLayout.narrowest) -> CGFloat {
         guard !markdown.contains("\\") else { return 0 }
         let size = round(typeSize.markdownBody * 15 / 17)
         let body = UIFont.systemFont(ofSize: size)
@@ -1026,7 +1029,7 @@ struct ScrollsIfWide<Content: View>: View {
                         w += (text as NSString).size(withAttributes: [.font: j % 2 == 1 ? code : body]).width
                     }
                 }
-                let col = max(72, w.isFinite ? w * 0.95 + 24 : 0)
+                let col = min(narrowest, max(72, w.isFinite ? w * 0.95 + 24 : 0))
                 if i < widths.count { widths[i] = max(widths[i], col) } else { widths.append(col) }
             }
         }

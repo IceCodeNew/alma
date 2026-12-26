@@ -156,12 +156,24 @@ struct PlainTableView: View {
     let table: PlainTable
     /// Only the first ones, of a table built a few rows at a time.
     var rows: Int?
+    var narrowest: CGFloat = PlainTableLayout.narrowest
 
     var body: some View {
         let shown = min(rows ?? .max, table.rows.count), columns = table.alignments.count
-        PlainTableLayout(columns: columns, rows: shown, alignments: table.alignments) {
-            ForEach(0..<shown * columns, id: \.self) { i in Text(table.rows[i / columns][i % columns]) }
+        PlainTableLayout(columns: columns, rows: shown, alignments: table.alignments, narrowest: narrowest) {
+            ForEach(0..<shown * columns, id: \.self) { i in cell(table.rows[i / columns][i % columns], table.alignments[i % columns]) }
             ForEach(0..<max(0, shown - 1), id: \.self) { _ in Theme.Surface.separator }
+        }
+    }
+
+    /// The lines of a cell that wraps are where its column is. A few
+    /// characters never wrap, and are drawn where they always were: aligned,
+    /// they'd move by a part of a pixel.
+    @ViewBuilder private func cell(_ words: AttributedString, _ alignment: MarkdownTableModel.ColumnAlignment) -> some View {
+        if alignment != .leading, words.characters.count > 10 {
+            Text(words).multilineTextAlignment(alignment == .center ? .center : .trailing)
+        } else {
+            Text(words)
         }
     }
 }
@@ -171,56 +183,112 @@ struct PlainTableView: View {
 /// rows, as wide as the table. A Grid says the same, for half as much again
 /// as the words themselves take (PM-461). Its views: the cells, a row after
 /// another, then the lines.
+///
+/// A table that needs more than there is wraps its cells: the widest columns
+/// give way first, down to one width they share, until it fits. None gets
+/// under `narrowest`; what needs more even then says so (its ideal width),
+/// and scrolls sideways (ScrollsIfWide). Cells had one line each before, so
+/// a sentence in one made the table many screens wide (Discord: 许浩然).
 struct PlainTableLayout: Layout {
     let columns: Int, rows: Int
     let alignments: [MarkdownTableModel.ColumnAlignment]
+    var narrowest = Self.narrowest
     /// Round the words of a cell, and how narrow it may be with it.
     static let padding = CGSize(width: 12, height: 8), least: CGFloat = 72
+    /// How narrow a column of words that wrap may get.
+    static let narrowest: CGFloat = 180
+
+    /// The table with its cells in so much width.
+    struct Fit {
+        var words: [CGSize]
+        var widths: [CGFloat]
+        var heights: [CGFloat]
+    }
 
     struct Cache {
-        var words: [CGSize] = []
-        var widths: [CGFloat] = []
-        var heights: [CGFloat] = []
+        /// Every cell on a line of its own.
+        var natural: Fit
+        /// The last one asked for that wraps, and the widest its columns are.
+        var wrapped: (cap: CGFloat, fit: Fit)?
     }
 
     func makeCache(subviews: Subviews) -> Cache {
-        var cache = Cache(widths: Array(repeating: Self.least, count: columns), heights: Array(repeating: 0, count: rows))
-        cache.words.reserveCapacity(columns * rows)
+        var fit = Fit(words: [], widths: Array(repeating: Self.least, count: columns), heights: Array(repeating: 0, count: rows))
+        fit.words.reserveCapacity(columns * rows)
         for i in 0..<min(columns * rows, subviews.count) {
             let size = subviews[i].sizeThatFits(.unspecified)
-            cache.words.append(size)
-            cache.widths[i % columns] = max(cache.widths[i % columns], size.width + 2 * Self.padding.width)
-            cache.heights[i / columns] = max(cache.heights[i / columns], size.height + 2 * Self.padding.height)
+            fit.words.append(size)
+            fit.widths[i % columns] = max(fit.widths[i % columns], size.width + 2 * Self.padding.width)
+            fit.heights[i / columns] = max(fit.heights[i / columns], size.height + 2 * Self.padding.height)
         }
-        return cache
+        return Cache(natural: fit)
     }
 
     func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = makeCache(subviews: subviews) }
 
+    /// The widest a column may be for the table to fit in `room`, or as near
+    /// to it as `narrowest` lets it. Nil: every column has what it needs.
+    static func cap(_ widths: [CGFloat], room: CGFloat, narrowest: CGFloat) -> CGFloat? {
+        var left = room - CGFloat(widths.count + 1)
+        for (i, width) in widths.sorted().enumerated() {
+            let share = left / CGFloat(widths.count - i)
+            // Not for the last bit of a sum.
+            if width > share + 0.01 {
+                let cap = max(narrowest, share.rounded(.down))
+                return widths.contains { $0 > cap } ? cap : nil
+            }
+            left -= width
+        }
+        return nil
+    }
+
+    /// `room` nil: as narrow as the table gets.
+    private func fit(_ room: CGFloat?, subviews: Subviews, cache: inout Cache) -> Fit {
+        guard let cap = Self.cap(cache.natural.widths, room: room ?? 0, narrowest: narrowest) else { return cache.natural }
+        if let wrapped = cache.wrapped, wrapped.cap == cap { return wrapped.fit }
+        var fit = cache.natural
+        fit.widths = fit.widths.map { min($0, cap) }
+        fit.heights = Array(repeating: 0, count: rows)
+        let inside = cap - 2 * Self.padding.width
+        for i in 0..<fit.words.count {
+            if fit.words[i].width > inside {
+                fit.words[i] = subviews[i].sizeThatFits(ProposedViewSize(width: inside, height: nil))
+            }
+            fit.heights[i / columns] = max(fit.heights[i / columns], fit.words[i].height + 2 * Self.padding.height)
+        }
+        cache.wrapped = (cap, fit)
+        return fit
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-        CGSize(width: cache.widths.reduce(0, +) + CGFloat(columns + 1), height: cache.heights.reduce(0, +) + CGFloat(rows + 1))
+        let fit = fit(proposal.width, subviews: subviews, cache: &cache)
+        return CGSize(width: fit.widths.reduce(0, +) + CGFloat(columns + 1), height: fit.heights.reduce(0, +) + CGFloat(rows + 1))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let fit = fit(proposal.width, subviews: subviews, cache: &cache)
         // Half a pixel goes up or down by the last bit of a sum: added up in
         // this order, here and above, it goes where a Grid has it.
         var y: CGFloat = 0
         for r in 0..<rows {
             var x: CGFloat = 0
-            for c in 0..<columns where r * columns + c < cache.words.count {
-                let words = cache.words[r * columns + c], cell = max(Self.least, words.width + 2 * Self.padding.width)
+            for c in 0..<columns where r * columns + c < fit.words.count {
+                let i = r * columns + c
+                let words = fit.words[i], cell = max(Self.least, words.width + 2 * Self.padding.width)
                 let aside: CGFloat = switch alignments[c] {
                 case .leading: 0
-                case .center: (cache.widths[c] - cell) / 2
-                case .trailing: cache.widths[c] - cell
+                case .center: (fit.widths[c] - cell) / 2
+                case .trailing: fit.widths[c] - cell
                 }
-                let down = (cache.heights[r] - (words.height + 2 * Self.padding.height)) / 2
-                subviews[r * columns + c].place(at: CGPoint(x: bounds.minX + 1 + x + aside + Self.padding.width, y: bounds.minY + 1 + y + down + Self.padding.height),
-                                                proposal: .unspecified)
-                x += cache.widths[c]
+                // Beside words that wrap, a short cell is at their first line.
+                let down = fit.heights[r] == cache.natural.heights[r] ? (fit.heights[r] - (words.height + 2 * Self.padding.height)) / 2 : 0
+                let wraps = cache.natural.words[i] != words
+                subviews[i].place(at: CGPoint(x: bounds.minX + 1 + x + aside + Self.padding.width, y: bounds.minY + 1 + y + down + Self.padding.height),
+                                  proposal: wraps ? ProposedViewSize(width: fit.widths[c] - 2 * Self.padding.width, height: nil) : .unspecified)
+                x += fit.widths[c]
                 x += 1
             }
-            y += cache.heights[r]
+            y += fit.heights[r]
             let line = columns * rows + r
             if r < rows - 1, line < subviews.count {
                 subviews[line].place(at: CGPoint(x: bounds.minX, y: bounds.minY + 1 + y), proposal: ProposedViewSize(width: bounds.width, height: 1))
