@@ -1537,20 +1537,8 @@ private struct ToolDetail: View {
             }
             let isTodoTool = tool.name == "TodoWrite" || tool.name == "todo_write" || tool.name == "todowrite" || tool.name == "update_plan" || tool.name == "update_steps"
             if let result = tool.result, !result.isEmpty, (!isTodoTool || tool.isError) {
-                let text = Text(CodeURL.linked(result, color: tool.isError ? Theme.Text.destructive : Theme.Text.secondary))
-                    .font(.terminalFace(size: 12))
-                    .foregroundStyle(tool.isError ? Theme.Text.destructive : Theme.Text.secondary)
-                    .modifier(SelectableUnlessLinked(linked: !CodeURL.words(in: result).isEmpty))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                // Short output takes its own height; a ScrollView alone
-                // would always take the whole 260pt and leave a gap.
-                ViewThatFits(in: .vertical) {
-                    text.fixedSize(horizontal: false, vertical: true)
-                    ScrollView(.vertical) { text }.frame(height: 260)
-                }
-                .frame(maxHeight: 260)
-                .fixedSize(horizontal: false, vertical: true)
-                .modifier(LoopbackOpensOnComputer())
+                ToolOutput(text: result, color: tool.isError ? Theme.Text.destructive : Theme.Text.secondary)
+                    .modifier(LoopbackOpensOnComputer())
             }
         }
     }
