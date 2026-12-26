@@ -484,6 +484,7 @@ final class BuiltRowView: UIView, UIContentView {
             content.topAnchor.constraint(equalTo: topAnchor),
             content.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        CodeSheet.landed()
     }
 
     /// Another cell may have the row by now.
