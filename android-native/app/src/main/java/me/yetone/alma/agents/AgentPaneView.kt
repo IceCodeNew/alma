@@ -4481,17 +4481,19 @@ internal fun EditPreview(tool: HerdrToolCall) {
             T(name, IosFont.caption.semibold, Theme.Text.secondary, maxLines = 1)
             T(folder, IosFont.caption, Theme.Text.tertiary, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.StartEllipsis)
         }
-        Column(
-            Modifier.fillMaxWidth().heightIn(max = 170.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        val edits = remember(tool.name, tool.input) {
             when (tool.name) {
-                "Write" -> EditDiff("", tool.string("content") ?: "")
-                "MultiEdit" -> (tool.input["edits"]?.array ?: emptyList()).forEach { e ->
-                    EditDiff(e["old_string"]?.string ?: "", e["new_string"]?.string ?: "")
+                "Write" -> listOf(editPage("", tool.string("content") ?: ""))
+                "MultiEdit" -> (tool.input["edits"]?.array ?: emptyList()).map { e ->
+                    editPage(e["old_string"]?.string ?: "", e["new_string"]?.string ?: "")
                 }
-                else -> EditDiff(tool.string("old_string") ?: "", tool.string("new_string") ?: "")
+                else -> listOf(editPage(tool.string("old_string") ?: "", tool.string("new_string") ?: ""))
             }
+        }
+        val look = rememberEditLook()
+        val scrolls = edits.indices.map { androidx.compose.runtime.key(it) { rememberScrollState() } }
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 170.dp)) {
+            edits.forEachIndexed { i, page -> editItems(i, page, look, scrolls[i], if (i == 0) 0.dp else 6.dp) }
         }
     }
 }

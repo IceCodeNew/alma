@@ -1510,49 +1510,6 @@ private fun ToolDetail(tool: HerdrToolCall, modifier: Modifier = Modifier) {
     }
 }
 
-/** Removed lines in red, added lines in green, trimmed to what changed. */
-@Composable
-internal fun EditDiff(old: String, new: String) {
-    val lines = remember(old, new) { EditDiffLines.diff(old, new) }
-    val minus = Color.Red.copy(alpha = 0.08f)
-    val plus = Color.Green.copy(alpha = 0.09f)
-    Box(Modifier.fillMaxWidth().background(Theme.Surface.code, RoundedCornerShape(8.dp))) {
-        Column(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp).width(IntrinsicSize.Max)) {
-            lines.forEach { line ->
-                T(
-                    line.prefix + line.text,
-                    IosFont.caption.monospaced,
-                    if (line.prefix == " ") Theme.Text.secondary else Theme.Text.primary,
-                    Modifier.fillMaxWidth()
-                        .background(if (line.prefix == "-") minus else if (line.prefix == "+") plus else Color.Transparent)
-                        .padding(horizontal = 8.dp),
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-private object EditDiffLines {
-    class Line(val prefix: String, val text: String)
-
-    /** A line diff with the common head and tail kept as context. */
-    fun diff(old: String, new: String): List<Line> {
-        val a = old.split("\n")
-        val b = new.split("\n")
-        var head = 0
-        while (head < a.size && head < b.size && a[head] == b[head]) head += 1
-        var tail = 0
-        while (tail < a.size - head && tail < b.size - head && a[a.size - 1 - tail] == b[b.size - 1 - tail]) tail += 1
-        val out = ArrayList<Line>()
-        out += a.subList(maxOf(0, head - 2), head).map { Line(" ", it) }
-        out += a.subList(head, a.size - tail).map { Line("-", it) }
-        out += b.subList(head, b.size - tail).map { Line("+", it) }
-        out += a.subList(a.size - tail, minOf(a.size, a.size - tail + 2)).map { Line(" ", it) }
-        return out
-    }
-}
-
 @Composable
 private fun TodoList(steps: List<AgentPlan.Step>) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
