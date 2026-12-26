@@ -10,6 +10,9 @@
 
 package me.yetone.alma.app
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
@@ -39,4 +42,21 @@ object LiveUpdate {
      *  light with dark ink. */
     internal fun mark(maker: String): Int =
         if (maker.equals("Google", ignoreCase = true)) R.drawable.ic_stat_alma else R.drawable.ic_stat_alma_live
+
+    /** The picture beside the card's words: the app icon the user chose.
+     *  Only on Xiaomi's island, which puts the small mark there when there is
+     *  none, and cuts it off (Discord: jwaitq). Others show the app's icon by
+     *  themselves and would have it twice. */
+    fun face(c: Context, maker: String = Build.MANUFACTURER): Bitmap? {
+        if (!maker.equals("Xiaomi", ignoreCase = true)) return null
+        val res = AppIconManager.current.pickerDrawableRes
+        face?.let { (of, picture) -> if (of == res) return picture }
+        return runCatching {
+            val full = BitmapFactory.decodeResource(c.resources, res, BitmapFactory.Options().apply { inScaled = false; inSampleSize = 2 })
+            Bitmap.createScaledBitmap(full, FACE_PX, FACE_PX, true)
+        }.getOrNull()?.also { face = res to it }
+    }
+
+    private const val FACE_PX = 192
+    @Volatile private var face: Pair<Int, Bitmap>? = null
 }

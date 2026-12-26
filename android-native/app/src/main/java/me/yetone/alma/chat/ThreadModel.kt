@@ -902,6 +902,9 @@ class ThreadModel private constructor(
 
     val hasPendingWork: Boolean get() = isGenerating || hasUnsent
 
+    /** The newest message didn't get away and waits to be sent again. */
+    val sendFailed: Boolean get() = pendingSend != null
+
     /** A message of the user's the computer has not said it has. */
     val hasUnsent: Boolean get() = unacked.isNotEmpty() || pendingSend != null
 
