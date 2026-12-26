@@ -10656,7 +10656,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     return res.status(403).json({ error: 'forbidden path' });
                 }
                 if (!fs.existsSync(resolved)) return res.status(404).json({ error: 'not found' });
-                res.sendFile(resolved);
+                res.sendFile(resolved, { dotfiles: 'allow' });
             } catch (err: unknown) {
                 res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
             }

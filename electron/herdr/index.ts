@@ -6550,7 +6550,8 @@ export function registerHerdrRoutes(app: Application, options: HerdrOptions): vo
         const file = svc.images.file(String(req.params.name));
         if (!file || !fs.existsSync(file)) return res.status(404).end();
         res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
-        res.sendFile(file);
+        // The data folder may be below a dot folder (~/.local/share/alma).
+        res.sendFile(file, { dotfiles: 'allow' });
     });
 
     // The subfolders of a folder on this computer, for choosing where a new

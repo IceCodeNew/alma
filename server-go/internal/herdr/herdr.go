@@ -264,16 +264,6 @@ var imageName = lazyre.New(`^[0-9a-f]{32}\.(png|jpg|gif|webp)$`)
 
 var imageTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
-// containsDotFile is send's check on the file's path parts.
-func containsDotFile(p string) bool {
-	for _, part := range strings.Split(filepath.ToSlash(p), "/") {
-		if len(part) > 1 && part[0] == '.' {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Service) image(w http.ResponseWriter, r *http.Request, _ []byte, _ bool) error {
 	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || s.DataDir == "" {
 		return httpx.ErrDefer
@@ -289,9 +279,9 @@ func (s *Service) image(w http.ResponseWriter, r *http.Request, _ []byte, _ bool
 		end(w, http.StatusNotFound)
 		return nil
 	}
-	// send ignores a path with a dot-folder in it (a 404 page from
-	// Express's final handler), and a folder goes on to the next route.
-	if err != nil || !st.Mode().IsRegular() || containsDotFile(file) {
+	// The data folder may be below a dot folder (~/.local/share/alma), so the
+	// path isn't checked for one: the name is, above.
+	if err != nil || !st.Mode().IsRegular() {
 		return httpx.ErrDefer
 	}
 	f, err := os.Open(file)
