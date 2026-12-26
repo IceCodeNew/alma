@@ -267,7 +267,7 @@ func (w *SleepSweep) Sweep() int {
 		Keep: func(p *jsonx.Object) bool {
 			id, _ := p.Val("pane_id").(string)
 			return FollowKeepsAwake(w.follow(id), now) ||
-				c.Router.remoteAddress(id) != "" ||
+				c.Router.elsewhere(id) != "" ||
 				has(w.Viewed, id) ||
 				has(w.Closing, id) ||
 				c.Waking(id) ||
