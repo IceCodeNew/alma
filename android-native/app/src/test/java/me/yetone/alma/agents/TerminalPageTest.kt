@@ -9,7 +9,7 @@ import org.junit.Test
 import kotlin.random.Random
 
 /** The screen is drawn a row at a time, only the rows near it: each must look
- *  as it did when the whole text was one (postmortem/556). */
+ *  as it did when the whole text was one (postmortem/557). */
 class TerminalPageTest {
     private val e = "\u001b"
     private val r = Random(7)

@@ -150,7 +150,7 @@ internal class TerminalRowFace(
  *  All rows are one height, so where each belongs is known without making it,
  *  and only those near the screen are made. Each line of a history was a Text
  *  of its own: 2,000 of them held the page up for a third of a second when
- *  they came, and reading on ran the app out of memory (postmortem/556). */
+ *  they came, and reading on ran the app out of memory (postmortem/557). */
 @Composable
 fun TerminalGrid(page: TerminalPage, fontSize: Float, columns: Int, scroll: ScrollState, inset: Dp, selectable: Boolean = true) {
     val measurer = rememberTextMeasurer()
