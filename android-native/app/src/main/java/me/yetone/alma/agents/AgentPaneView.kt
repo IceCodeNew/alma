@@ -803,7 +803,13 @@ private fun AgentChatView(
                 } catch (e: Throwable) {
                     HerdrSendOutcome.of(e)
                 }
-                if (outcome is HerdrSendOutcome.NotSent) model.unsend(shown) else model.sent(shown, pageScope)
+                if (outcome is HerdrSendOutcome.NotSent) {
+                    model.unsend(shown)
+                    Haptics.notify(Haptics.Notify.Error)
+                    AgentUnsent.giveBack(agents.pairingId, latestPane.id, AgentUnsent.Message(text, reason = outcome.reason))
+                } else {
+                    model.sent(shown, pageScope)
+                }
             }
         }
     }
@@ -836,7 +842,7 @@ private fun AgentChatView(
                 throw e
             } catch (e: Throwable) {
                 Haptics.notify(Haptics.Notify.Error)
-                restoredPrompt = RestoredPrompt("", replace = true, error = HerdrResend.errorText(e))
+                restoredPrompt = RestoredPrompt("", error = HerdrResend.errorText(e))
             } finally {
                 branching = false
             }
@@ -866,13 +872,14 @@ private fun AgentChatView(
                     if (edited != null && HerdrResend.gone(e)) {
                         // Nothing left to put it in place of: the words go
                         // back to the field, to send as a new message.
-                        restoredPrompt = RestoredPrompt(edited, error = L10n.tr(HerdrResend.EDIT_GONE))
+                        Haptics.notify(Haptics.Notify.Error)
+                        AgentUnsent.giveBack(agents.pairingId, p.id, AgentUnsent.Message(edited, reason = L10n.tr(HerdrResend.EDIT_GONE), focuses = true))
                         return@launch
                     }
                     // The message is still in the chat: an edit goes back
                     // to being one, its words in the field.
                     if (edited != null) editing = HerdrEdit(messageID, edited)
-                    restoredPrompt = RestoredPrompt("", replace = true, error = HerdrResend.errorText(e))
+                    restoredPrompt = RestoredPrompt("", error = HerdrResend.errorText(e))
                     return@launch
                 }
                 // The agent goes on in a session cut before the message:
@@ -893,10 +900,11 @@ private fun AgentChatView(
                     // The chat went back to before it: the message waits in
                     // the field (before anything typed since), to send again.
                     model.unsend(shown)
-                    restoredPrompt = RestoredPrompt(message, error = outcome.reason)
+                    Haptics.notify(Haptics.Notify.Error)
+                    AgentUnsent.giveBack(agents.pairingId, p.id, AgentUnsent.Message(message, reason = outcome.reason, focuses = true))
                 } else {
                     model.sent(shown, sendScope)
-                    outcome.notice?.let { restoredPrompt = RestoredPrompt("", replace = true, notice = it) }
+                    outcome.notice?.let { restoredPrompt = RestoredPrompt("", notice = it) }
                 }
             } finally {
                 HerdrResend.end(p.id)
@@ -966,12 +974,12 @@ private fun AgentChatView(
             // an agent that ignored it can be stopped again.
             launch { delay(8_000); stopping = false }
             try {
-                agents.stop(pane, sent)?.let { restoredPrompt = RestoredPrompt(it) }
+                agents.stop(pane, sent)?.let { AgentUnsent.giveBack(agents.pairingId, pane.id, AgentUnsent.Message(it, focuses = true)) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 stopping = false
-                restoredPrompt = RestoredPrompt("", replace = true, error = L10n.tr("Couldn't stop the agent") + ": " + HerdrResend.errorText(e))
+                restoredPrompt = RestoredPrompt("", error = L10n.tr("Couldn't stop the agent") + ": " + HerdrResend.errorText(e))
             }
         }
     }
@@ -1573,12 +1581,12 @@ private fun AgentChatView(
     AgentRewindSheet(rewind) { mode, done ->
         val notice = HerdrRewind.doneText(mode, done.files)
         if (mode == HerdrRewind.CODE) {
-            restoredPrompt = RestoredPrompt("", replace = true, notice = notice)
+            restoredPrompt = RestoredPrompt("", notice = notice)
         } else {
             // The agent goes on in a session cut before the message: the
             // chat is read again from it, and the message is back to edit.
             model.startOver()
-            restoredPrompt = RestoredPrompt(done.text, replace = true, notice = notice)
+            restoredPrompt = RestoredPrompt(done.text, notice = notice)
         }
     }
 }
@@ -3338,7 +3346,7 @@ private fun AgentComposer(
     /** The turn is over and the agent can be asked to ship it. */
     ships: Boolean = false,
     focusRequest: Int = 0,
-    /** A prompt the agent gave back when stopped. */
+    /** A rewind's message, or a word under the field. */
     restoredPrompt: RestoredPrompt? = null,
     /** The passages the message quotes; they go on top as blockquotes. */
     quotes: List<AgentQuote> = emptyList(),
@@ -3425,11 +3433,19 @@ private fun AgentComposer(
         imeWasUp = imeUp
     }
     BackHandler(enabled = listShown) { slashClosed = true }
+    fun say(message: AgentUnsent.Message?) {
+        val reason = message?.reason ?: return
+        notice = null
+        error = reason
+        if (message.blocked) blockedError = reason
+    }
     // What was typed and attached here before, back as it was left.
     LaunchedEffect(pane.id) {
         val draft = AgentComposerDrafts.load(agents.pairingId, pane.id)
         if (text.isEmpty()) text = draft.first
         if (attachments.isEmpty()) attachments.addAll(draft.second)
+        // What came back while the chat was closed is in the draft; this says why.
+        say(AgentUnsent.take(agents.pairingId, pane.id).lastOrNull())
     }
     /** The draft put aside while a sent message is edited: back once the
      *  edit is sent or given up. */
@@ -3458,18 +3474,35 @@ private fun AgentComposer(
         val prompt = restoredPrompt ?: return@LaunchedEffect
         prompt.notice?.let { error = null; notice = it }
         prompt.error?.let { notice = null; error = it; Haptics.notify(Haptics.Notify.Error) }
-        if (prompt.replace) {
-            // A rewind's message: the field is what the chat went back to.
-            if (prompt.text.isNotEmpty()) text = prompt.text
-        } else {
-            // In front of anything typed meanwhile: it was written first.
-            val typed = text.trim()
-            text = if (typed.isEmpty()) prompt.text else prompt.text + "\n" + typed
+        // A rewind's message: the field is what the chat went back to.
+        if (prompt.text.isNotEmpty()) {
+            text = prompt.text
+            draftFocus += 1
         }
-        if (prompt.text.isNotEmpty()) draftFocus += 1
     }
     val latestText by rememberUpdatedState(text)
     val latestQuotes by rememberUpdatedState(quotes)
+    // Words the agent never got, in front of what the field holds now; of
+    // the draft put aside, while a sent message is being edited. Those a
+    // closed chat missed came with the draft, above.
+    val unsent = AgentUnsent.waiting(agents.pairingId, pane.id)
+    LaunchedEffect(unsent) {
+        val back = AgentUnsent.take(agents.pairingId, pane.id)
+        for (message in back) {
+            val aside = stash
+            if (aside != null) {
+                stash = ComposerStash(aside.paneID, AgentUnsent.inFront(message.words, aside.text), message.attachments + aside.attachments)
+            } else {
+                text = AgentUnsent.inFront(message.text, text)
+                attachments.addAll(0, message.attachments)
+                val cards = message.quotes.filter { q -> latestQuotes.none { it.id == q.id } }
+                if (cards.isNotEmpty()) onQuotes(cards + latestQuotes)
+            }
+        }
+        val last = back.lastOrNull() ?: return@LaunchedEffect
+        say(last)
+        if (last.focuses && stash == null) draftFocus += 1
+    }
     val latestStash by rememberUpdatedState(stash)
     DisposableEffect(pane.id) {
         onDispose {
@@ -3670,14 +3703,16 @@ private fun AgentComposer(
         val shows = !pane.commandShowsOnScreen(message)
         // Plain words fly to their bubble; the row claims the flight in the
         // turn it goes in, so it is never drawn before they hide it.
-        if (shows && quoted == null && attached.isEmpty() && !reduceMotion && herdrSendFlies(message)) {
+        if (shows && quoted.isEmpty() && attached.isEmpty() && !reduceMotion && herdrSendFlies(message)) {
             chat?.flight?.start(message, wordsOrigin.rect)
         }
         val shown = if (shows) chat?.send(message) else null
         if (shown != null) chat?.flight?.claim(shown, message)
         Haptics.notify(Haptics.Notify.Success)
         onSent(message)
+        val pairingId = agents.pairingId
         sendScope.launch {
+            var blocked = false
             try {
                 val screen = agents.screenBeforeSwitch(pane, message)
                 val outcome = try {
@@ -3690,9 +3725,8 @@ private fun AgentComposer(
                         // and where to answer; the question comes up over
                         // the field.
                         onBlocked()
-                        val reason = "${pane.agentName} is waiting for you to confirm an action. Answer it above first."
-                        blockedError = reason
-                        HerdrSendOutcome.NotSent(reason)
+                        blocked = true
+                        HerdrSendOutcome.NotSent("${pane.agentName} is waiting for you to confirm an action. Answer it above first.")
                     } else {
                         HerdrSendOutcome.of(e)
                     }
@@ -3701,15 +3735,11 @@ private fun AgentComposer(
                 }
                 if (outcome is HerdrSendOutcome.NotSent) {
                     if (shown != null) chat?.unsend(shown)
-                    // Whatever was typed since stays; the message comes back
-                    // only into an empty field.
-                    if (text.isEmpty() && attachments.isEmpty()) {
-                        text = typed.ifEmpty { message }
-                        attachments.addAll(attached)
-                        if (latestQuotes.isEmpty() && quoted.isNotEmpty()) onQuotes(quoted)
-                    }
                     Haptics.notify(Haptics.Notify.Error)
-                    error = outcome.reason
+                    AgentUnsent.giveBack(
+                        pairingId, pane.id,
+                        AgentUnsent.Message(typed.ifEmpty { message }, attached, quoted, outcome.reason, blocked = blocked),
+                    )
                 } else {
                     // Delivered, or may have been: it stays sent, so it is
                     // never sent, and run, twice.
@@ -4259,11 +4289,10 @@ private fun AgentComposer(
     }
 }
 
-/** A prompt the agent gave back when stopped. Each is its own, so the
- *  same words stopped twice still land. A rewind's message [replace]s the
- *  field, with a quiet [notice] under it (alone, when the code went back
- *  and the chat didn't). */
-class RestoredPrompt(val text: String, val replace: Boolean = false, val notice: String? = null, val error: String? = null)
+/** A rewind's message for the field, in place of what it held, and a quiet
+ *  [notice] or an [error] under it (alone, when only the code went back, or
+ *  nothing did). Each is its own, so the same words twice still land. */
+class RestoredPrompt(val text: String, val notice: String? = null, val error: String? = null)
 
 /** A draft put aside while a sent message is edited, and its chat's. */
 private class ComposerStash(val paneID: String, val text: String, val attachments: List<ComposerAttachment>)
