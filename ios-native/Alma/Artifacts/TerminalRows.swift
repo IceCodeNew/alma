@@ -236,7 +236,7 @@ struct TerminalRowShape: Equatable {
 }
 
 /// Moves and changes at once: a layer of its own fades and slides.
-private class StillLayer: CALayer {
+class StillLayer: CALayer {
     override func action(forKey event: String) -> (any CAAction)? { NSNull() }
 }
 
