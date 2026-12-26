@@ -276,7 +276,8 @@ for name in $names; do
   for d in "$@"; do
     i=$((i+1))
     (
-      if out=$(git -C "$d" worktree add --quiet -b "$branch" "$made/$d" "$(cat "$tmp/$i")" 2>&1 </dev/null); then : >"$tmp/$i.ok"
+      if out=$(git -C "$d" branch --quiet "$branch" "$(cat "$tmp/$i")" 2>&1 </dev/null) && : >"$tmp/$i.new" &&
+        out=$(git -C "$d" worktree add --quiet "$made/$d" "$branch" 2>&1 </dev/null); then : >"$tmp/$i.ok"
       else printf '%s: %s ' "$d" "$out" >"$tmp/$i.err"; fi
     ) >/dev/null 2>&1 &
   done
@@ -290,9 +291,9 @@ for name in $names; do
     i=0
     for d in "$@"; do
       i=$((i+1))
-      if [ -e "$tmp/$i.ok" ]; then
-        git -C "$d" worktree remove --force "$made/$d" && git -C "$d" branch -D "$branch"
-      fi
+      [ -e "$tmp/$i.new" ] || continue
+      git -C "$d" worktree remove --force "$made/$d"
+      git -C "$d" branch -D "$branch"
     done >/dev/null 2>&1
     rmdir "$made" 2>/dev/null
     fail git_failed "$err"
