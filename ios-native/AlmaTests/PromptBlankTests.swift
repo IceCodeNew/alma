@@ -67,6 +67,13 @@ final class PromptBlankTests: XCTestCase {
 
     private func spin(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
 
+    /// The first keyboard on a new simulator can hold the main thread past a
+    /// short fixed wait.
+    private func spin(until done: () -> Bool) {
+        let end = Date().addingTimeInterval(10)
+        while !done(), Date() < end { spin(0.02) }
+    }
+
     private func check(_ page: Page, _ root: some View) throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
@@ -77,10 +84,10 @@ final class PromptBlankTests: XCTestCase {
         let field = try XCTUnwrap(find(window))
         XCTAssertTrue(field.becomeFirstResponder())
         field.insertText("/re")
-        spin(0.3)
+        spin { page.text == "/re" }
         page.text = "😀 fix {{file}} on {{branch}}"
         page.selection = FieldSelection(blankOf: "fix {{file}} on {{branch}}", in: page.text)
-        spin(0.3)
+        spin { field.selectedRange.length == 8 }
         XCTAssertEqual(field.selectedRange, NSRange(location: 7, length: 8))
 
         // Moved by the reader, it stays where it was put.
@@ -90,10 +97,10 @@ final class PromptBlankTests: XCTestCase {
         XCTAssertEqual(field.selectedRange, NSRange(location: 0, length: 0), "selected once")
 
         page.selection = FieldSelection(blankOf: page.text, in: page.text)
-        spin(0.3)
+        spin { field.selectedRange.length == 8 }
         XCTAssertEqual(field.selectedRange, NSRange(location: 7, length: 8), "picked again, the text the same")
         field.insertText("a.swift")
-        spin(0.3)
+        spin { page.text.contains("a.swift") }
         XCTAssertEqual(page.text, "😀 fix a.swift on {{branch}}")
         XCTAssertEqual(field.selectedRange, NSRange(location: 14, length: 0))
     }
