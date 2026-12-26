@@ -823,7 +823,7 @@ func isTruncationSummary(summary string) bool {
 func compactionIndicatorText(count int, orig, comp float64, truncated bool) string {
 	what := strconv.Itoa(count) + " earlier messages were summarized to save context space."
 	if truncated {
-		what = strconv.Itoa(count) + " earlier messages were removed without an AI summary (the summary model failed) to save context space."
+		what = strconv.Itoa(count) + " earlier messages were removed without an AI summary to save context space."
 	}
 	return "---\n\n🗜️ **Context Compacted**\n\n" + what + "\nTokens: " + localeNumber(orig) + " → " + localeNumber(comp) +
 		" (saved ~" + localeNumber(orig-comp) + ")\n\n---"
