@@ -660,7 +660,7 @@ func (a *App) lgFight(c *ui.Context, p *theme.Palette, v *api.LegionOpView) {
 			lgBoardLegend(c, p, op.Board)
 		}
 		// The members.
-		ui.Row(c.Key("lg-f-members")).FillWidth().Wrap().GapX(6).GapY(6).Children(func() {
+		ui.Row(c.Key("lg-f-members")).FillWidth().Wrap().GapX(6).GapY(6).AlignItems(ui.Stretch).Children(func() {
 			for _, m := range op.Members {
 				a.lgMemberCard(c, p, v, u, m)
 			}
@@ -736,7 +736,7 @@ func (a *App) lgMemberCard(c *ui.Context, p *theme.Palette, v *api.LegionOpView,
 	st := a.lgb()
 	dim := m.State == "withdrawn" || m.State == "pending"
 	b := ui.ButtonBase(c.Key("mc-"+m.Callsign)).Width(132).Grow(1).MaxWidth(200).Padding(8, 10, 7, 10).Radius(8).Gap(3).
-		Column().AlignItems(ui.Stretch).Label(lgCallsign(m.Callsign))
+		Column().AlignItems(ui.Stretch).Justify(ui.Start).Label(lgCallsign(m.Callsign))
 	border := p.Border
 	if m.State == "needs_you" {
 		border = p.Primary.Alpha(.6)

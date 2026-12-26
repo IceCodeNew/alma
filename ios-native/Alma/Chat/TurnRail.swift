@@ -14,7 +14,8 @@ struct TurnRailMark: Identifiable, Equatable {
 
     init(id: String, text: String) {
         self.id = id
-        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // A lead's report or an operation's words go by their title.
+        let line = RelayNote.shown(text).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         self.text = line.isEmpty ? String(localized: "Attachment") : String(line.prefix(400))
     }
 }

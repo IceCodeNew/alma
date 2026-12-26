@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 
 	"github.com/yetone/alma/server-go/internal/jsonx"
@@ -32,6 +33,7 @@ func isLocalBase(s string) bool {
 	t := jsonx.TrimJS(s)
 	return strings.EqualFold(t, "local") || strings.EqualFold(t, "this") || strings.EqualFold(t, "here")
 }
+
 var roleLabels = map[string]string{"cmd": "commander", "eng": "engineer", "rev": "reviewer", "sco": "scout"}
 var formationOf = map[string]string{"standard": "pincer", "light": "cover", "assault": "race"}
 
@@ -376,13 +378,16 @@ func nextCallsign(taken []string) string {
 	}
 }
 
-var callsignRE = lazyre.New(`^[a-z][a-z0-9-]{0,23}$`)
+// callsignRE: letters of any language (a callsign is the user's to choose),
+// but no space, slash or colon: it goes into commands, folder and branch
+// names, and conflict choices (choiceRE).
+var callsignRE = lazyre.New(`^\p{L}[\p{L}\p{M}\p{N}-]{0,23}$`)
 
 func titleCase(s string) string {
-	b := []byte(s)
+	b := []rune(s)
 	for i, c := range b {
-		if c >= 'a' && c <= 'z' && (i == 0 || b[i-1] == '-') {
-			b[i] = c - 32
+		if i == 0 || b[i-1] == '-' {
+			b[i] = unicode.ToUpper(c)
 		}
 	}
 	return string(b)

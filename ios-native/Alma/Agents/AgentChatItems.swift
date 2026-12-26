@@ -13,7 +13,13 @@ struct AgentChatItemView: View, Equatable {
     @ViewBuilder
     private var content: some View {
         switch item.kind {
-        case .user: UserBubble(item: item)
+        case .user:
+            // A lead's report or an operation's words: Alma's, not the user's (RelayNote.swift).
+            if let note = RelayNote.of(AgentQueuedStack.display(item.text ?? "")) {
+                RelayNoteRow(note: note)
+            } else {
+                UserBubble(item: item)
+            }
         case .assistant: AssistantText(id: item.id, text: item.text ?? "")
         case .thinking: ThinkingView(text: item.text ?? "")
         case .tool:

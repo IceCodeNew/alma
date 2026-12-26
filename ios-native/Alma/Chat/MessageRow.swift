@@ -60,6 +60,9 @@ struct MessageRow: View, Equatable {
             if recoveryRepeat { EmptyView() } else { RecoveryRow() }
         } else if message.metadata.isCompactionIndicator {
             if compactionInlined { EmptyView() } else { CompactionRow(message: message) }
+        } else if let note = RelayNote.of(message) {
+            // A lead's report or an operation's words: Alma's, not the user's (RelayNote.swift).
+            RelayMessageRow(message: message, note: note, turnFold: turnFold)
         } else {
             switch message.role {
             case .user: UserRow(message: message, generating: generating, turnFold: turnFold, steerState: steerState)
@@ -377,6 +380,34 @@ private struct SteerDeliveryBadge: View {
             }
         }
         .padding(.trailing, 4)
+    }
+}
+
+/// A lead's report or an operation's words in an Alma chat: the chip, and
+/// the turn's fold-all button under it as under any message that began one.
+private struct RelayMessageRow: View {
+    let message: ChatMessage
+    let note: RelayNote
+    let turnFold: [TurnFold.Segment]
+    @Environment(ThreadModel.self) private var thread: ThreadModel?
+
+    var body: some View {
+        VStack(spacing: 6) {
+            RelayNoteRow(note: note)
+                .environment(\.rowFoldKey, message.id)
+            if let thread, TurnFold.shows(turnFold) {
+                TurnFoldButton(control: TurnFold.Control(anyOpen: TurnFold.anyOpen(turnFold, choices: thread.segmentFold, defaultOpen: DevFlags.expandAll)) {
+                    var t = Transaction()
+                    t.disablesAnimations = true
+                    withTransaction(t) {
+                        thread.segmentFold = TurnFold.toggled(turnFold, choices: thread.segmentFold, defaultOpen: DevFlags.expandAll)
+                    }
+                })
+                .padding(.vertical, -6)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, Theme.Spacing.gutter)
     }
 }
 

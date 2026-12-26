@@ -1084,7 +1084,7 @@ func (s *Service) Recruit(b *jsonx.Object) (any, error) {
 		callsign = nextCallsign(taken)
 	}
 	if !callsignRE.MatchString(callsign) {
-		return nil, lerr(400, "a callsign is lowercase letters, digits and dashes")
+		return nil, lerr(400, "a callsign is up to 24 letters, digits and dashes, starting with a letter")
 	}
 	if slices.Contains(taken, callsign) {
 		return nil, lerr(409, titleCase(callsign)+" is already on the roster")
@@ -1177,7 +1177,7 @@ func (s *Service) UpdateUnit(b *jsonx.Object) (any, error) {
 	}
 	if c := strings.ToLower(str(b.Val("callsign"))); c != "" {
 		if !callsignRE.MatchString(c) {
-			return nil, lerr(400, "a callsign is lowercase letters, digits and dashes")
+			return nil, lerr(400, "a callsign is up to 24 letters, digits and dashes, starting with a letter")
 		}
 		for _, x := range s.st.Units {
 			if x.ID != u.ID && x.Callsign == c {

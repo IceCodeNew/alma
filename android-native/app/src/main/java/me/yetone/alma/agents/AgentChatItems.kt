@@ -67,7 +67,11 @@ import me.yetone.alma.support.RemoteImage
 @Composable
 fun AgentChatItemView(item: HerdrChatItem, run: Int = 1) {
     when (item.kind) {
-        HerdrChatItem.Kind.User -> UserBubble(item)
+        HerdrChatItem.Kind.User -> {
+            // A lead's report or an operation's words: Alma's, not the user's (RelayNote.kt).
+            val note = remember(item.text) { me.yetone.alma.chat.RelayNote.of(AgentQueued.display(item.text ?: "")) }
+            if (note != null) me.yetone.alma.chat.RelayNoteRow(note) else UserBubble(item)
+        }
         HerdrChatItem.Kind.Assistant -> AssistantText(item.text ?: "", item.id)
         HerdrChatItem.Kind.Thinking -> ThinkingView(item.text ?: "")
         HerdrChatItem.Kind.Tool -> item.tool?.let { tool ->

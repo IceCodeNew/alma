@@ -7870,6 +7870,11 @@
         "downloadTable": "Download table"
     },
     "lead": {
+        "note": {
+            "threads_one": "{{count}} thread reported",
+            "threads_other": "{{count}} threads reported",
+            "report": "Thread report"
+        },
         "title": "Lead",
         "openPanel": "Open the lead",
         "mode": "Lead mode",
@@ -7946,6 +7951,10 @@
         }
     },
     "legion": {
+        "note": {
+            "brief": "Operation brief",
+            "update": "Operation update"
+        },
         "title": "Legion",
         "unavailable": "Legion needs a newer Alma server",
         "empty": {

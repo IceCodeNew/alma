@@ -194,12 +194,13 @@ object HerdrRewind {
 
     /** The message as its row shows it: what was typed, its first line. */
     fun summary(text: String): String {
-        val t = BoardContext.split(AgentQueued.display(text)).first.trim()
+        val t = quoted(text)
         return t.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: t
     }
 
     /** The message as the sheet quotes it. */
-    fun quoted(text: String): String = BoardContext.split(AgentQueued.display(text)).first.trim()
+    fun quoted(text: String): String =
+        me.yetone.alma.chat.RelayNote.shown(BoardContext.split(AgentQueued.display(text)).first.trim())
 
     /** A failed request worth sending again with its key: the answer didn't
      *  come back in time, or the link dropped under it. The computer runs

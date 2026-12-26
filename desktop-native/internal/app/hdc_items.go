@@ -55,6 +55,7 @@ type hdcMd struct {
 	user      markdown.Options
 	dialogRes markdown.Options
 	think     markdown.Options
+	relayOp   markdown.Options // relay_note.go
 	// codeURLs are the addresses code links to (codeurl.go).
 	codeURLs sync.Map
 }
@@ -152,10 +153,13 @@ func (a *App) hdcMarkdown(p *theme.Palette) *hdcMd {
 	// The thinking reads as Alma's does (s.think): Markdown, muted, its
 	// bold a shade up ("Reasoning 内容没有Markdown渲染": its **headings**
 	// showed their asterisks). Written for a terminal, as a reply is.
-	derive(&m.think, 12.5, 1.625, p.MutedForeground)
-	m.think.Theme.BlockSpacing = 6.5 / 12.5
-	m.think.Theme.Strong = p.Foreground.Alpha(.78)
-	m.think.HardBreaks = true
+	for _, o := range []*markdown.Options{&m.think, &m.relayOp} {
+		derive(o, 12.5, 1.625, p.MutedForeground)
+		o.Theme.BlockSpacing = 6.5 / 12.5
+		o.Theme.Strong = p.Foreground.Alpha(.78)
+		o.HardBreaks = true
+	}
+	m.relayOp.Extensions = parser.GFM // typed text: no math, as in user
 	ufg := p.Foreground
 	if w3On() {
 		ufg = w3UserFg(p) // the retro bubble is a light field
@@ -564,6 +568,10 @@ func (a *App) hdcItemView(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, it *he
 }
 
 func (a *App) hdcUserBubble(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, it *herdr.ChatItem) {
+	if n := relayNoteOf(it.Text); n != nil && len(it.Images) == 0 { // relay_note.go: Alma's words, not the user's
+		a.relayNoteRow(c, p, ps.key+":"+it.ID, n)
+		return
+	}
 	var images []string
 	for _, im := range it.Images {
 		images = append(images, im.URL)

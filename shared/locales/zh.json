@@ -7846,6 +7846,11 @@
         "downloadTable": "下载表格"
     },
     "lead": {
+        "note": {
+            "threads_one": "{{count}} 个线程有了结果",
+            "threads_other": "{{count}} 个线程有了结果",
+            "report": "线程回报"
+        },
         "title": "统筹",
         "openPanel": "打开统筹",
         "mode": "统筹模式",
@@ -7922,6 +7927,10 @@
         }
     },
     "legion": {
+        "note": {
+            "brief": "作战简报",
+            "update": "行动通知"
+        },
         "title": "军团",
         "unavailable": "军团需要更新版本的 Alma 服务端",
         "empty": {

@@ -454,7 +454,7 @@ func parsePlan(raw any, callsigns []string) (*parsedPlan, error) {
 	return out, nil
 }
 
-var choiceRE = lazyre.New(`^(owner|first):([a-z0-9-]+)$`)
+var choiceRE = lazyre.New(`^(owner|first):([\p{L}\p{M}\p{N}-]+)$`)
 
 func isConflictChoice(v any, c *Conflict) bool {
 	if v == "ignore" {

@@ -1706,6 +1706,10 @@
 "lead.untitled" = "未命名";
 "lead.thread.one" = "1 个线程";
 "lead.threads" = "%lld 个线程";
+"relay.threads" = "%lld 个线程有了结果";
+"relay.report" = "线程回报";
+"relay.brief" = "作战简报";
+"relay.update" = "行动通知";
 "lead.nNeedsYou" = "%lld 个等你回复";
 "lead.nReview" = "%lld 个待审";
 "lead.ago.now" = "刚刚";

@@ -274,9 +274,12 @@ export function nextCallsign(taken: Iterable<string>): string {
     }
 }
 
-export const CALLSIGN_RE = /^[a-z][a-z0-9-]{0,23}$/;
+// Letters of any language (a callsign is the user's to choose), but no space,
+// slash or colon: it goes into commands, folder and branch names, and
+// conflict choices.
+export const CALLSIGN_RE = /^\p{L}[\p{L}\p{M}\p{N}-]{0,23}$/u;
 
-export const titleCase = (s: string) => s.replace(/(^|-)([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase());
+export const titleCase = (s: string) => s.replace(/(^|-)(\p{Ll})/gu, (_, a: string, b: string) => a + b.toUpperCase());
 
 // ── Scanning a project ───────────────────────────────────────────────
 

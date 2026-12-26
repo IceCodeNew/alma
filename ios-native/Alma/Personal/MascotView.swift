@@ -472,7 +472,7 @@ struct MascotBadge: View {
             // What you just said: praise makes her shy, a snap makes her cross.
             linger = nil
             guard let model, model.sendTick > 0,
-                  let text = model.messages.last(where: { $0.role == .user && !$0.isRecoveryInjected })?.plainText,
+                  let text = model.messages.last(where: { $0.role == .user && !$0.isRecoveryInjected && RelayNote.of($0) == nil })?.plainText,
                   let f = MascotCue.feeling(in: text) else { return }
             show(f == .happy ? .shy : f, for: 2.6)
         }

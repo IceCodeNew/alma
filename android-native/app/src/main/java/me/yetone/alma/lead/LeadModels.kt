@@ -405,6 +405,12 @@ object LeadL {
         else -> id
     }
 
+    // What Alma writes to a lead or a commander (RelayNote.kt).
+    val noteReport get() = p("Thread report", "线程回报", "スレッドの報告")
+    val noteBrief get() = p("Operation brief", "作战简报", "作戦ブリーフ")
+    val noteUpdate get() = p("Operation update", "行动通知", "作戦の連絡")
+    fun noteThreads(n: Int) = p("$n threads reported", "$n 个线程有了结果", "$n 件のスレッドから報告")
+
     fun state(s: String) = when (s) {
         "starting" -> p("Starting", "启动中", "起動中")
         "working" -> p("Working", "进行中", "作業中")
