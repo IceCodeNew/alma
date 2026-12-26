@@ -600,16 +600,29 @@ func (a *App) hdsLazySubmit(cr *hdsCreating, sel hdsSel) {
 	a.hdsCreate(cr, cr.worktree)
 }
 
-func hdsWtFromText(cr *hdsCreating) string {
+// hdsWtSettingBase: the Default base branch setting is on. Its branch isn't
+// named: a repository without it starts from its own default.
+func (a *App) hdsWtSettingBase() bool {
+	b, _ := a.settingAt("git.defaultBaseBranch").(string)
+	return b != ""
+}
+
+func (a *App) hdsWtFromText(cr *hdsCreating) string {
 	if b := strings.TrimSpace(cr.ws.Worktree.Base); b != "" {
 		return i18n.T("herdr.worktree.fromBase", "From {{base}}", "base", b)
+	}
+	if a.hdsWtSettingBase() {
+		return i18n.T("herdr.worktree.fromSetting", "From the base branch")
 	}
 	return i18n.T("herdr.worktree.fromDefault", "From the default branch")
 }
 
-func hdsWtReadyDetail(cr *hdsCreating) string {
+func (a *App) hdsWtReadyDetail(cr *hdsCreating) string {
 	if b := strings.TrimSpace(cr.ws.Worktree.Base); b != "" {
 		return i18n.T("herdr.worktree.readyBase", "A fresh worktree from {{base}} will be created when you send your first message.", "base", b)
+	}
+	if a.hdsWtSettingBase() {
+		return i18n.T("herdr.worktree.readySetting", "A fresh worktree from the base branch will be created when you send your first message.")
 	}
 	return i18n.T("herdr.worktree.readyDefault", "A fresh worktree from the default branch will be created when you send your first message.")
 }
@@ -656,7 +669,7 @@ func (a *App) hdsCreatingPage(c *ui.Context, p *theme.Palette, sel hdsSel, cr *h
 			if cr.err == "" {
 				ui.Icon(c, hdciGitBranch).Size(19.5, 19.5).TextColor(p.MutedForeground.Alpha(0.7))
 				ui.Text(c, i18n.T("herdr.worktree.creating", "Creating worktree…")).FontSize(14).FontWeight(500).LineHeight(1.4).TextColor(p.Foreground).TextAlign(ui.Center)
-				ui.Text(c, hdsWtFromText(cr)).MaxWidth(320).FontSize(12.5).LineHeight(1.4).TextColor(p.MutedForeground).TextAlign(ui.Center).MaxLines(1).Ellipsis("…")
+				ui.Text(c, a.hdsWtFromText(cr)).MaxWidth(320).FontSize(12.5).LineHeight(1.4).TextColor(p.MutedForeground).TextAlign(ui.Center).MaxLines(1).Ellipsis("…")
 				hdsCreatingBar(c, p, 160)
 				hdsCreatingLogRows(c, p, cr, hdsWtLogRows, hdsWtLogW, true, false)
 				return
@@ -700,7 +713,7 @@ func (a *App) hdsLazyPage(c *ui.Context, p *theme.Palette, sel hdsSel, cr *hdsCr
 						if cr.worktree {
 							ui.Icon(c, hdciGitBranch).Size(18, 18).TextColor(p.MutedForeground.Alpha(0.6))
 							ui.Text(c, i18n.T("herdr.worktree.ready", "New worktree chat")).FontSize(14).FontWeight(500).LineHeight(1.4).TextColor(p.Foreground).TextAlign(ui.Center)
-							ui.Text(c, hdsWtReadyDetail(cr)).MaxWidth(340).FontSize(12.5).LineHeight(1.45).TextColor(p.MutedForeground).TextAlign(ui.Center)
+							ui.Text(c, a.hdsWtReadyDetail(cr)).MaxWidth(340).FontSize(12.5).LineHeight(1.45).TextColor(p.MutedForeground).TextAlign(ui.Center)
 							return
 						}
 						ui.Text(c, i18n.T("herdr.launch.ready", "New {{name}} chat", "name", pane.AgentName())).FontSize(14).FontWeight(500).LineHeight(1.4).TextColor(p.Foreground).TextAlign(ui.Center)
@@ -755,7 +768,7 @@ func (a *App) hdsLazyHeader(c *ui.Context, p *theme.Palette, cr *hdsCreating, pa
 			if tag == "" {
 				tag = i18n.T("herdr.worktree.hint", "worktree")
 			}
-			z6Title(c, p, ui.Row(c.Key("hdc-branch")).AlignItems(ui.Center).Gap(3.25).MinWidth(39).Shrink(2), hdsWtFromText(cr)).Children(func() {
+			z6Title(c, p, ui.Row(c.Key("hdc-branch")).AlignItems(ui.Center).Gap(3.25).MinWidth(39).Shrink(2), a.hdsWtFromText(cr)).Children(func() {
 				ui.Icon(c, hdciGitBranch).Size(9.75, 9.75).TextColor(p.MutedForeground).Shrink(0)
 				ui.Text(c, tag).FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
@@ -782,7 +795,7 @@ func (a *App) hdsLazyCard(c *ui.Context, p *theme.Palette, cr *hdsCreating, pane
 			}
 			ui.Text(c.Key("title"), title).Shrink(1).MinWidth(0).FontSize(13).FontWeight(500).LineHeight(1.35).TextColor(p.Foreground).SingleLine().Ellipsis("…")
 			if cr.worktree {
-				ui.Text(c.Key("from"), hdsWtFromText(cr)).Shrink(2).MinWidth(0).FontSize(12).LineHeight(1.35).TextColor(p.MutedForeground.Alpha(0.6)).SingleLine().Ellipsis("…")
+				ui.Text(c.Key("from"), a.hdsWtFromText(cr)).Shrink(2).MinWidth(0).FontSize(12).LineHeight(1.35).TextColor(p.MutedForeground.Alpha(0.6)).SingleLine().Ellipsis("…")
 			}
 			ui.Spacer(c.Key("sp")).Grow(1)
 			if el := hdsWtElapsed(cr.started); el != "" && !failed {
