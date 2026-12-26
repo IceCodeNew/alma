@@ -1,4 +1,4 @@
-# 574: a squad's names had one alphabet, and its reports read like code
+# 575: a squad's names had one alphabet, and its reports read like code
 
 2026-12-26 · X: @KoKoQwQ46 · Legion on desktop, iOS and Android, lead reports
 
