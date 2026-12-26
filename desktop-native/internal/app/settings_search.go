@@ -302,7 +302,7 @@ var settingsExtra = []struct {
 	{"chat", "settings-chat-compact-threshold", "settings.chat.autoCompact.threshold", "Compaction Threshold", "compact threshold context", ""},
 	{"chat", "settings-chat-compact-keep", "settings.chat.autoCompact.keepRecentMessages", "Keep Recent Turns", "compact keep recent turns", ""},
 	{"chat", "settings-chat-compact-model", "settings.chat.autoCompact.summaryModel", "Compaction model", "compact summary model", ""},
-	{"chat", "settings-chat-live-mode", "liveTranslate.mode.title", "Agent replies", "live translation translate bilingual original agent replies 实时翻译 翻译 双语 译文 原文", ""},
+	{"chat", "settings-chat-live-mode", "liveTranslate.mode.title", "Agent replies", "live translation translate bilingual original agent replies 实时翻译 翻译 双语 译文 原文 emphasize highlight fade 突出 强调 变淡", ""},
 	{"chat", "settings-chat-live-lang", "liveTranslate.languages", "Languages", "live translation language source target translate from into auto detect 实时翻译 源语言 目标语言 自动检测 语言", ""},
 	{"chat", "settings-chat-live-model", "liveTranslate.model", "Live translation model", "live translation model 翻译 模型", ""},
 	{"whisper", "settings-whisper-enabled", "settings.whisper.enableWhisper", "Enable Speech Input", "speech voice input microphone whisper", ""},

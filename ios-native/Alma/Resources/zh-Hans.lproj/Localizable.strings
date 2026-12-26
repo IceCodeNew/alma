@@ -1517,6 +1517,7 @@
 "Original" = "原文";
 "Translation" = "译文";
 "Bilingual" = "双语对照";
+"Emphasize" = "突出显示";
 "Translate from" = "源语言";
 "Translate into" = "目标语言";
 "Auto-detect" = "自动检测";

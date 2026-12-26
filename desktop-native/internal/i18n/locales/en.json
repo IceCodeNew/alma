@@ -7826,6 +7826,7 @@
             "translation": "Translation",
             "bilingual": "Bilingual"
         },
+        "emphasis": "Emphasize",
         "languages": "Languages",
         "source": "Translate from",
         "target": "Translate into",

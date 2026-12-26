@@ -7753,6 +7753,7 @@
             "translation": "訳文",
             "bilingual": "対訳"
         },
+        "emphasis": "強調表示",
         "languages": "言語",
         "source": "翻訳元",
         "target": "翻訳先",

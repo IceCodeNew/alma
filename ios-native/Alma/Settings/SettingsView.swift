@@ -377,6 +377,7 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("settings.liveTranslate")
+                    LiveEmphasisRow()
                     LiveLanguageRows()
                     if app.pairing != nil { BackgroundModelRow(kind: .translation) }
                 } header: {
@@ -685,6 +686,20 @@ extension Bundle {
         let v = infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let b = infoDictionary?["CFBundleVersion"] as? String ?? "?"
         return "\(v) (\(b))"
+    }
+}
+
+/// Settings → Live translation, bilingual: which of the two stands out.
+private struct LiveEmphasisRow: View {
+    var body: some View {
+        let lt = LiveTranslator.shared
+        if lt.mode == .bilingual {
+            Picker("Emphasize", selection: Bindable(lt).translationFirst) {
+                Text("Original").tag(false)
+                Text("Translation").tag(true)
+            }
+            .accessibilityIdentifier("settings.liveTranslate.emphasis")
+        }
     }
 }
 

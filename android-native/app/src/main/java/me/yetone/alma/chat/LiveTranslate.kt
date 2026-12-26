@@ -243,6 +243,7 @@ data class LiveModelInfo(val model: String?, val from: String?) {
  */
 object LiveTranslator {
     const val MODE_KEY = "liveTranslation.mode"
+    const val EMPHASIS_KEY = "liveTranslation.emphasis"
     const val SOURCE_KEY = "liveTranslation.source"
     const val TARGET_KEY = "liveTranslation.target"
     private const val MAX_BATCH = 12
@@ -252,6 +253,14 @@ object LiveTranslator {
 
     // Set by choose; the unit tests set it directly (no Defaults there).
     var mode by sharedStateOf(LiveMode.of(runCatching { Defaults.string(MODE_KEY) }.getOrNull()))
+        internal set
+
+    /**
+     * Bilingual: the translation is the text to read and the original the
+     * faded one, instead of the other way round (X: @Tinwung11). This
+     * phone's, as the mode is.
+     */
+    var translationFirst by sharedStateOf(runCatching { Defaults.string(EMPHASIS_KEY) }.getOrNull() == "translation")
         internal set
 
     /**
@@ -312,6 +321,11 @@ object LiveTranslator {
         Defaults.set(MODE_KEY, m.name.lowercase())
         if (m == LiveMode.Original) dropAll()
         Log.translate.info("mode → ${m.name.lowercase()}")
+    }
+
+    fun emphasize(translation: Boolean) {
+        translationFirst = translation
+        Defaults.set(EMPHASIS_KEY, if (translation) "translation" else "original")
     }
 
     fun attach(b: Backend?) {
@@ -552,8 +566,13 @@ fun LiveProse(text: String, live: Boolean, render: @Composable (String, Boolean)
     // waits out the batch delay and a quick cached answer, as on desktop, so
     // a fast translation never flashes; the band only runs over dimmed text.
     val translating = wanted.any { LiveTranslator.isTranslating(it) }
+    // Faded for good once there is a translation to read instead: it goes on
+    // from the dim of the wait. Not a list with items in the target language
+    // already: they have no translation, the original is where they are read.
+    val swap = mode == LiveMode.Bilingual && LiveTranslator.translationFirst
+    val faded = swap && got.isNotEmpty() && wanted.none { LiveTranslator.isSkipped(it) }
     val rest by animateFloatAsState(
-        if (translating) TRANSLATING_REST else 1f,
+        if (translating || faded) TRANSLATING_REST else 1f,
         if (translating) tween(250, delayMillis = 450, easing = Motion.enter) else tween(150, easing = Motion.enter),
         label = "liveRest",
     )
@@ -561,7 +580,8 @@ fun LiveProse(text: String, live: Boolean, render: @Composable (String, Boolean)
         Box(Modifier.shimmer(translating && rest < 0.999f, rest)) { original() }
         if (mode == LiveMode.Bilingual && got.isNotEmpty()) {
             LiveFadeIn(fresh) {
-                Row(Modifier.height(IntrinsicSize.Min)) {
+                if (swap) render(LiveCompose.joined(blocks, got), false)
+                else Row(Modifier.height(IntrinsicSize.Min)) {
                     Box(Modifier.width(2.dp).fillMaxHeight().background(me.yetone.alma.design.Sys.secondaryLabel.copy(alpha = 0.25f), RoundedCornerShape(1.dp)))
                     Box(Modifier.padding(start = 10.dp)) { render(LiveCompose.joined(blocks, got), true) }
                 }

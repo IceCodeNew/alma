@@ -293,6 +293,7 @@ export interface AppSettings {
     // mode 'original' (default) is off: no requests at all.
     liveTranslation?: {
         mode?: 'original' | 'translation' | 'bilingual';
+        emphasis?: 'original' | 'translation'; // bilingual: the one that stands out (default 'original'); the other is faded
         source?: string; // 'auto' (default) or a language code: only blocks detected in it are translated
         target?: string; // 'zh-Hans' (default), 'zh-Hant', 'ja', 'ko', 'en', …
         model?: string; // providerId:modelId; empty = the tool model
