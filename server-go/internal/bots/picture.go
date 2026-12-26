@@ -36,6 +36,38 @@ const (
 
 var botPictureID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
+// botPictureToken is an avatar with a picture: "f:<shape>:<expr>:<id>". The
+// id may be cut short, see wholePicture.
+var botPictureToken = regexp.MustCompile(`^(f:[a-z]+:[a-z]+:)([0-9a-f]{6,32})$`)
+
+// avatarToken is raw as a bot keeps it: at most 32 characters, which is
+// plenty for emoji and faces, but a picture's id is 32 by itself.
+func avatarToken(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if m := botPictureToken.FindStringSubmatch(raw); m != nil && len(m[2]) == 32 {
+		return raw
+	}
+	return truncateUTF8(raw, 32)
+}
+
+// wholePicture gives an avatar saved by 0.4.3072 to 0.4.3083 its picture
+// back: those cut the whole token at 32 characters, the picture's id with it
+// (postmortem 577). The picture itself was kept.
+func (r *Registry) wholePicture(avatar string) string {
+	if len(avatar) != 32 {
+		return avatar
+	}
+	m := botPictureToken.FindStringSubmatch(avatar)
+	if m == nil {
+		return avatar
+	}
+	found, _ := filepath.Glob(filepath.Join(r.pictureDir(), m[2]+"*"))
+	if len(found) != 1 || !botPictureID.MatchString(filepath.Base(found[0])) {
+		return avatar
+	}
+	return m[1] + filepath.Base(found[0])
+}
+
 func (r *Registry) pictureDir() string { return filepath.Join(r.configDir, "bot-pictures") }
 
 // SavePicture keeps raw as an avatar and returns its id.
