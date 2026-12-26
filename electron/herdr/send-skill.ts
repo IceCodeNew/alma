@@ -84,12 +84,30 @@ export function installSendSkill(dirs = agentSkillDirs()): string[] {
 }
 
 /**
+ * The skills folders Antigravity (agy) has of its own, those that exist. It finds Alma's skills in
+ * ~/.agents/skills, so nothing is written here; but a folder linked to Claude Code's, or a copy agy's own
+ * migration made, brought Alma's swarm in beside agy's.
+ */
+export function agySkillDirs(home = os.homedir()): string[] {
+    return [['skills'], ['config', 'skills'], ['antigravity-cli', 'skills']].map(sub => path.join(home, '.gemini', ...sub)).filter(dir => fs.existsSync(dir));
+}
+
+/** dir is one of agySkillDirs. */
+function isAgyDir(dir: string): boolean {
+    if (path.basename(dir) !== 'skills') return false;
+    let up = path.dirname(dir);
+    if (['config', 'antigravity-cli'].includes(path.basename(up))) up = path.dirname(up);
+    return path.basename(up) === '.gemini';
+}
+
+/**
  * Alma's swarm stays out of ~/.agents/skills. Antigravity (agy) reads that folder and has a /swarm of its own,
- * so with Alma's there too a /swarm ran one or the other (X: @blankrezzz). Claude Code, Codex, pi and omp have
- * it in their own folders. 'alma-swarm' is SWARM_SKILL_NAME (electron/swarm/skill.ts).
+ * so with Alma's there too a /swarm ran one or the other (X: @blankrezzz). The same goes for agy's own folders
+ * (agySkillDirs). Claude Code, Codex, pi and omp have it in their own folders. 'alma-swarm' is SWARM_SKILL_NAME
+ * (electron/swarm/skill.ts).
  */
 export function skillStaysOut(name: string, dir: string): boolean {
-    return name === 'alma-swarm' && path.basename(dir) === 'skills' && path.basename(path.dirname(dir)) === '.agents';
+    return name === 'alma-swarm' && (isAgyDir(dir) || (path.basename(dir) === 'skills' && path.basename(path.dirname(dir)) === '.agents'));
 }
 
 /**
@@ -198,8 +216,10 @@ export function installManagedSkill(name: string, text: string, dirs = agentSkil
     for (const dir of [...dirs.filter(isAgentsDir), ...dirs.filter(d => !isAgentsDir(d))]) {
         if (skillStaysOut(name, dir)) {
             removeManagedSkill(name, [dir]);
+            if (isAgyDir(dir)) removeManagedSkill('swarm', [dir]); // copied in under its own name
             continue;
         }
+        if (isAgyDir(dir)) continue; // agy has it from ~/.agents/skills
         if (out.length === 0 && inAgentsDir(name, dirs) && hasInAgentsDir(name, dir, dirs)) {
             removeManagedSkill(name, [dir]);
             continue;

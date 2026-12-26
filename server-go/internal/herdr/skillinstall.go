@@ -66,6 +66,40 @@ func AgentSkillDirs(home string, env func(string) string) []string {
 	return dirs
 }
 
+// AgySkillDirs is agySkillDirs(home): the skills folders Antigravity (agy)
+// has of its own, those that exist. It finds Alma's skills in
+// ~/.agents/skills, so nothing is written here; but a folder linked to
+// Claude Code's, or a copy agy's own migration made, brought Alma's swarm in
+// beside agy's.
+func AgySkillDirs(home string) []string {
+	var dirs []string
+	for _, sub := range [][]string{{"skills"}, {"config", "skills"}, {"antigravity-cli", "skills"}} {
+		dir := filepath.Join(append([]string{home, ".gemini"}, sub...)...)
+		if _, err := os.Stat(dir); err == nil {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// BootSkillDirs is every folder Alma keeps in order: the agents'
+// (AgentSkillDirs), and agy's own, for what must not be there.
+func BootSkillDirs(home string, env func(string) string) []string {
+	return append(AgentSkillDirs(home, env), AgySkillDirs(home)...)
+}
+
+// isAgyDir: dir is one of AgySkillDirs.
+func isAgyDir(dir string) bool {
+	if filepath.Base(dir) != "skills" {
+		return false
+	}
+	up := filepath.Dir(dir)
+	if b := filepath.Base(up); b == "config" || b == "antigravity-cli" {
+		up = filepath.Dir(up)
+	}
+	return filepath.Base(up) == ".gemini"
+}
+
 // skillWrite: the file installManagedSkill writes for name in dir, ok=false
 // when it is current, the user's own, or unreadable (a folder, say).
 func skillWrite(dir, name, text string) (string, bool) {
@@ -87,9 +121,10 @@ func skillWrite(dir, name, text string) (string, bool) {
 // SkillStaysOut is send-skill.ts skillStaysOut: Alma's swarm stays out of
 // ~/.agents/skills. Antigravity (agy) reads that folder and has a /swarm of
 // its own, so with Alma's there too a /swarm ran one or the other (X:
-// @blankrezzz). Claude Code, Codex, pi and omp have it in their own folders.
+// @blankrezzz). The same goes for agy's own folders (AgySkillDirs). Claude
+// Code, Codex, pi and omp have it in their own folders.
 func SkillStaysOut(name, dir string) bool {
-	return name == SwarmSkillName && filepath.Base(dir) == "skills" && filepath.Base(filepath.Dir(dir)) == ".agents"
+	return name == SwarmSkillName && (isAgyDir(dir) || filepath.Base(dir) == "skills" && filepath.Base(filepath.Dir(dir)) == ".agents")
 }
 
 // RealPlace is send-skill.ts realPlace: where a path really is, its links
@@ -194,7 +229,13 @@ func InstallManagedSkill(name, text string, dirs []string) []string {
 	for _, dir := range skills.AgentsDirFirst(dirs) {
 		if SkillStaysOut(name, dir) {
 			RemoveManagedSkill(name, []string{dir})
+			if isAgyDir(dir) {
+				RemoveManagedSkill("swarm", []string{dir}) // copied in under its own name
+			}
 			continue
+		}
+		if isAgyDir(dir) {
+			continue // agy has it from ~/.agents/skills
 		}
 		if len(out) == 0 && skills.InAgentsDir(name, dirs) != "" && skills.HasInAgentsDir(name, dir, dirs) {
 			RemoveManagedSkill(name, []string{dir})
@@ -266,7 +307,7 @@ func skillOff(name string, off []string) bool {
 
 // InstallBootSkills installs the skills not in off into AgentSkillDirs(home, env).
 func InstallBootSkills(home string, env func(string) string, off []string) []string {
-	dirs := AgentSkillDirs(home, env)
+	dirs := BootSkillDirs(home, env)
 	var out []string
 	for _, s := range bootSkills() {
 		if !skillOff(s[0], off) {
@@ -279,8 +320,11 @@ func InstallBootSkills(home string, env func(string) string, off []string) []str
 // BootSkillsPending lists the files InstallBootSkills would write.
 func BootSkillsPending(home string, env func(string) string, off []string) []string {
 	var out []string
-	dirs := AgentSkillDirs(home, env)
+	dirs := BootSkillDirs(home, env)
 	for _, dir := range dirs {
+		if isAgyDir(dir) {
+			continue
+		}
 		for _, s := range bootSkills() {
 			if SkillStaysOut(s[0], dir) || skillOff(s[0], off) {
 				continue
