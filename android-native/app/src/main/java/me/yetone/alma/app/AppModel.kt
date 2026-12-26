@@ -1954,7 +1954,7 @@ class AppModel {
     /** Archive a chat (same `gtdStatus = "archived"` + `archivedFrom` as desktop). */
     suspend fun archiveThread(id: String) = setThreadStatus(id, "archived")
 
-    fun canArchive(t: ChatThread): Boolean = archivable(t, hasActiveSubagent(t.id))
+    fun canArchive(t: ChatThread): Boolean = archivable(t, isThreadWorking(t))
 
     /** Archives picked chats Leads-first so cascade and Unarchive preserve original statuses. */
     suspend fun archiveThreads(ids: Set<String>) {
@@ -2696,7 +2696,7 @@ internal fun isHerdrFollowUp(thread: JsonValue): Boolean {
 internal fun listed(list: List<ChatThread>): List<ChatThread> =
     list.filter { !it.isHidden }.sortedByDescending { it.updatedAt }
 
-internal fun archivable(t: ChatThread, activeSubagent: Boolean): Boolean = !t.isArchived && !t.isGenerating && !activeSubagent
+internal fun archivable(t: ChatThread, working: Boolean): Boolean = !t.isArchived && !t.isGenerating && !working
 
 internal fun leadsFirst(threads: List<ChatThread>, ids: Set<String>): List<String> {
     val parents = threads.associate { it.id to it.leadParentId }

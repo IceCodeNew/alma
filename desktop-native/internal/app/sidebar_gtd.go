@@ -813,7 +813,7 @@ func (a *App) sbGtdRow(c *ui.Context, p *theme.Palette, it *sbGtdItem, t *api.Th
 			a.w8ThreadDrag(row, id, title) // w8_dnd.go: threadDragProps
 		}
 		hovered := row.Hovered()
-		canArchive := (hovered || menuOpen) && !sel && !renaming && !a.sbBusy(id) && a.ux38CanArchive(t)
+		canArchive := (hovered || menuOpen) && !sel && !renaming && a.ux38CanArchive(t)
 		unread := a.threadUnread(id) && !ux38Archived(t) // as the counts have it (lead_unread.go)
 		if !sel && a.sbGtdDropOn(row, it.sec) {
 			row.Shadow(0, 0, 0, 1.5, p.Primary.Alpha(0.5))

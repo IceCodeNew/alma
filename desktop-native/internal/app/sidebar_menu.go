@@ -4,6 +4,7 @@ import (
 	"iter"
 	"math"
 	"runtime"
+	"slices"
 	"strconv"
 	"time"
 
@@ -567,6 +568,15 @@ func (a *App) sbEnterSelect(id string, key any) {
 	a.ux21OwnMove()
 	a.selectMode, a.selected = true, map[string]bool{id: true}
 	a.sb.selAnchor, a.sb.selFromAt = key, time.Time{}
+	// Select Mode hides the rows above the projects. One of those can be
+	// folded away in its project, where the tick would be out of sight.
+	if a.sidebarMode == "project" && !slices.ContainsFunc(a.sb.projItems, func(it sbProjItem) bool {
+		t := a.sbThread(it.ti)
+		return it.kind == sbPKRow && t != nil && t.ID == id
+	}) {
+		a.sb.revealID = id
+		a.sb.proj.rev++
+	}
 }
 
 func (a *App) sbLeaveSelect() {

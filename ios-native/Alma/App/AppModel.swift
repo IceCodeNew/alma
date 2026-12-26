@@ -1782,7 +1782,7 @@ final class AppModel {
         await setThreadStatus(id, to: "archived")
     }
 
-    func canArchive(_ t: ChatThread) -> Bool { !t.isArchived && !t.isGenerating && !hasActiveSubagent(t.id) }
+    func canArchive(_ t: ChatThread) -> Bool { !t.isArchived && !isThreadWorking(t) }
 
     /// Archives picked chats Leads-first so cascade and Undo preserve original statuses.
     func archiveThreads(_ ids: Set<String>) async -> (undo: [String], count: Int) {

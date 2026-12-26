@@ -130,7 +130,7 @@ func ux38Archived(t *api.Thread) bool { return sbThreadMeta(t).GtdStatus == "arc
 func (a *App) ux38Hides() bool { return a.sidebarMode != "gtd" }
 
 func (a *App) ux38CanArchive(t *api.Thread) bool {
-	return t != nil && !sbIsCron(t) && !ux38Archived(t) && !a.generating[t.ID] && !a.msgSubHasRunning(t.ID)
+	return t != nil && !sbIsCron(t) && !ux38Archived(t) && !a.sbBusy(t.ID)
 }
 
 // ux38Archive archives id.
@@ -148,8 +148,8 @@ func (a *App) ux38Archive(id string) {
 
 // ux38ArchiveMany archives several threads at once (Select Mode's Archive
 // Selected, a project's Archive All Conversations): one toast, whose Undo
-// brings them all back. A thread still generating, a scheduled one, or one
-// already archived is left as it is.
+// brings them all back. A thread still working (itself, or a chat it
+// leads), a scheduled one, or one already archived is left as it is.
 func (a *App) ux38ArchiveMany(ids []string) int {
 	var can []string
 	for _, id := range ids {

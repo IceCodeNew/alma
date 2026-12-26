@@ -18,12 +18,24 @@ final class ArchivePickedTests: XCTestCase {
         for id in done.undo { await app.unarchiveThread(id) }
         for (id, was) in ["g": "done", "k": "in_progress", "l": "todo", "loose": "inbox", "old": "archived"] { XCTAssertEqual(app.threads.first { $0.id == id }?.gtdStatus, was, id) }
     }
+
+    /// A Lead whose chats still work stays: the chats it leads would go with it.
+    func testAWorkingLeadStays() async {
+        let backend = ArchiveBackend(leads: #"{"leads":[{"ref":"alma:l","active":true,"counts":{"total":1,"working":1}},{"ref":"alma:idle","active":true,"counts":{"total":1}}]}"#)
+        let app = AppModel(); app.useBackendForTesting(backend)
+        app.seedThreadsForTesting([chat("l"), chat("idle")])
+        await app.refreshActiveLeads()
+        XCTAssertFalse(app.canArchive(chat("l"))); XCTAssertTrue(app.canArchive(chat("idle")))
+        let done = await app.archiveThreads(["l", "idle"])
+        XCTAssertEqual(done.undo, ["idle"]); XCTAssertEqual(backend.puts, ["/api/threads/idle"])
+    }
 }
 private final class ArchiveBackend: Backend, @unchecked Sendable {
-    private let lock = NSLock(); private var sent: [String] = []; private let refused: String?
+    private let lock = NSLock(); private var sent: [String] = []; private let refused: String?; private let leads: String?
     var puts: [String] { lock.withLock { sent } }; var displayName: String { "Test" }; var isEncrypted: Bool { false }
-    init(refuses: String? = nil) { refused = refuses }
+    init(refuses: String? = nil, leads: String? = nil) { refused = refuses; self.leads = leads }
     func request(_ m: String, _ p: String, headers: [String: String], body: Data?) async throws -> HTTPResponse {
+        if m == "GET", p == "/api/lead/all", let leads { return HTTPResponse(status: 200, headers: ["content-type": "application/json"], body: Data(leads.utf8)) }
         guard m == "PUT", p != refused else { throw URLError(.timedOut) }; lock.withLock { sent.append(p) }
         return HTTPResponse(status: 200, headers: ["content-type": "application/json"], body: Data("{}".utf8))
     }

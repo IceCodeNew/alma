@@ -91,6 +91,65 @@ func TestUx38RowArchiveButton(t *testing.T) {
 	}
 }
 
+// sbRowsOf is one rect for each row titled title: FindAll gives a row twice,
+// by its text and by its label.
+func sbRowsOf(tt *ui.Tester, title string) []ui.Rect {
+	rows := tt.FindAll(title)
+	mid := func(r ui.Rect) float32 { return r.Y + r.H/2 }
+	slices.SortFunc(rows, func(x, y ui.Rect) int { return cmp.Compare(mid(x), mid(y)) })
+	return slices.CompactFunc(rows, func(x, y ui.Rect) bool { return abs32f(mid(y)-mid(x)) < 4 })
+}
+
+// A Lead whose chats still work is not archived, alone or in a batch: the
+// chats it leads would go with it.
+func TestUx38WorkingLeadStays(t *testing.T) {
+	a, tt := sbStatusApp(t)
+	h := a.leadHub()
+	h.all = map[string]api.LeadSummary{"alma:c5": {Ref: "alma:c5", Active: true, Counts: api.LeadCounts{Working: 1}}}
+	h.allVer++
+	a.sbTouch()
+	sbStatusFrames(tt)
+	if _, ok := tt.Find("Running"); !ok {
+		t.Fatal("the Lead is not under Running")
+	}
+	rows := sbRowsOf(tt, "Chat 5")
+	if len(rows) != 2 {
+		t.Fatalf("%d rows of the Lead, want one under Running and one in its project", len(rows))
+	}
+	for i, r := range rows {
+		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		sbStatusFrames(tt)
+		if b := tt.FindAll("Archive"); len(b) != 0 {
+			t.Errorf("row %d offers Archive", i)
+		}
+	}
+	if n := a.ux38ArchiveMany([]string{"c5", "c6"}); n != 1 || ux38Archived(a.threadByID("c5")) || !ux38Archived(a.threadByID("c6")) {
+		t.Errorf("the batch archived %d, the Lead %v", n, ux38Archived(a.threadByID("c5")))
+	}
+}
+
+// Select Mode hides the rows above the projects: a chat picked there shows
+// its tick in its project, which opens when it was closed.
+func TestSbSelectShowsThePickedRow(t *testing.T) {
+	a, tt := sbStatusApp(t)
+	a.sb.projCollapsed = map[string]bool{"p2": true}
+	a.unread = map[string]bool{"c5": true}
+	a.sbTouch()
+	sbStatusFrames(tt)
+	r := sbRowsOf(tt, "Chat 5")
+	if len(r) != 1 {
+		t.Fatalf("%d rows of Chat 5 with its project closed, want the one under Unread", len(r))
+	}
+	tt.ClickAtWith(ui.Cmd, r[0].X+r[0].W/2, r[0].Y+r[0].H/2)
+	sbStatusFrames(tt)
+	if !a.selectMode || !a.selected["c5"] || a.current != "c0" {
+		t.Fatalf("select %v, picked %v, open %s", a.selectMode, a.selected, a.current)
+	}
+	if n := len(sbRowsOf(tt, "Chat 5")); n != 1 {
+		t.Errorf("%d rows of the picked chat in sight, want 1", n)
+	}
+}
+
 func TestUx38BatchSelectTopRowsUnreadAndLeadTree(t *testing.T) {
 	ok := func(b bool, msg string) {
 		t.Helper()
