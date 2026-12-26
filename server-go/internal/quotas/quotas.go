@@ -36,6 +36,9 @@ const (
 	refreshGap = 20 * time.Second
 	// staleAfter is how long numbers stand undated when reads fail.
 	staleAfter = 15 * time.Minute
+	// forgetAfter is how long a window is taken to be whole again after its
+	// reset when nothing newer was read: the longest of the agents' own.
+	forgetAfter = 7 * 24 * time.Hour
 	// sameReset is how far apart two reads of one window's reset may be.
 	sameReset = 2 * time.Minute
 )
@@ -241,14 +244,23 @@ func (s *Service) Accounts(ctx context.Context, refresh bool) (out []Account, pe
 }
 
 // at is the account at now: a window whose reset has passed since the read
-// is whole again.
+// is whole again. In numbers older than forgetAfter it is left out: the plan
+// may have ended since, and it'd show as all there for good (Discord: never).
 func (a Account) at(now time.Time) Account {
-	ws := make([]Window, len(a.Windows))
-	copy(ws, a.Windows)
-	for i, w := range ws {
-		if t, err := time.Parse(time.RFC3339Nano, w.ResetsAt); err == nil && !t.After(now) && w.Text == "" {
-			ws[i].Used, ws[i].Display, ws[i].ResetsAt = 0, "", ""
+	read, err := time.Parse(time.RFC3339Nano, a.AsOf)
+	old := err == nil && now.Sub(read) > forgetAfter
+	ws := make([]Window, 0, len(a.Windows))
+	for _, w := range a.Windows {
+		t, err := time.Parse(time.RFC3339Nano, w.ResetsAt)
+		if w.Text == "" && (err != nil || !t.After(now)) {
+			if old {
+				continue
+			}
+			if err == nil {
+				w.Used, w.Display, w.ResetsAt = 0, "", ""
+			}
 		}
+		ws = append(ws, w)
 	}
 	a.Windows = ws
 	return a
