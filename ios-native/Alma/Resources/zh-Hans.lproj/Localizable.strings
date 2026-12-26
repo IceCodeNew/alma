@@ -1007,6 +1007,8 @@
 "Tell Alma what matters to you and it keeps it here." = "告诉 Alma 你在意的事，它会记在这里。";
 "That isn't an Alma pairing link." = "这不是 Alma 配对链接。";
 "The computer did not open the socket in time" = "电脑未能及时打开连接";
+"Alma on this computer doesn't answer for bots right now. Restart Alma there; if that doesn't help, install its latest version again." = "这台电脑上的 Alma 现在不回应机器人的请求。请在那台电脑上重启 Alma；还不行的话，重新安装最新版。";
+"The computer's answer couldn't be read." = "没能读懂电脑返回的内容。";
 "The computer did not respond in time" = "电脑未能及时响应";
 "The computer stopped answering through the relay" = "电脑已停止通过中继响应";
 "The copied file couldn't be read." = "无法读取复制的文件。";

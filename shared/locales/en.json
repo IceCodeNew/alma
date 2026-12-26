@@ -4102,6 +4102,8 @@
             "heading": "Personal Bots",
             "intro": "Each bot has its own SOUL.md personality, isolated memory, 1:1 DM thread, and can join collaborative Rooms or group chats.",
             "badgeDefault": "(Default)",
+            "unanswered": "Alma's server doesn't answer for bots and rooms right now. Restart Alma; if that doesn't help, install the latest version again.",
+            "tryAgain": "Try again",
             "badgeDisabled": "[Disabled]",
             "spentBudget": "Spent {{spent}} / {{budget}}",
             "groupCount_one": "{{count}} group",
@@ -8262,6 +8264,13 @@
             "race": "Same task, the best one kept",
             "cover": "Every step checked"
         }
+    },
+    "serverProblem": {
+        "staleTitle": "The update didn't finish",
+        "stale": "Alma's server is still {{version}}. Quit Alma and install the latest version over it.",
+        "missingTitle": "Alma's server is missing",
+        "missing": "An antivirus may have removed it. Quit Alma and install the latest version over it.",
+        "download": "Download"
     },
     "bots": {
         "responding": "{{name}} is responding…",

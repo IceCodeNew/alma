@@ -33,6 +33,7 @@ class BotsLoadTest {
     private val groups = """{"targets":[],"memberships":[],"bindings":[]}"""
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+    private fun model() = BotsModel(scope).apply { note = {} }
     private fun computer() = Computer(mapOf("/api/bots?all=1" to bots, "/api/rooms" to rooms, "/api/groups/targets" to groups))
 
     private suspend fun until(what: String, ok: () -> Boolean) {
@@ -48,7 +49,7 @@ class BotsLoadTest {
 
     @Test fun aFailedListOfGroupsKeepsNoBotFromItsPlace() = runBlocking {
         val c = computer()
-        val m = BotsModel(scope).apply { retryDelaysMs = listOf(20L, 20L) }
+        val m = model().apply { retryDelaysMs = listOf(20L, 20L) }
         c.answers.remove("/api/groups/targets")
         val api = AlmaApi(c)
         assertFalse(m.refresh(api))
@@ -64,7 +65,7 @@ class BotsLoadTest {
 
     @Test fun aFailedListOfRoomsLeavesTheLastOne() = runBlocking {
         val c = computer()
-        val m = BotsModel(scope)
+        val m = model()
         val api = AlmaApi(c)
         assertTrue(m.refresh(api))
         c.answers.remove("/api/rooms")
@@ -75,7 +76,7 @@ class BotsLoadTest {
 
     @Test fun aFirstReadThatFailsIsTriedAgain() = runBlocking {
         val c = computer()
-        val m = BotsModel(scope).apply { retryDelaysMs = listOf(20L, 20L, 20L) }
+        val m = model().apply { retryDelaysMs = listOf(20L, 20L, 20L) }
         c.answers.remove("/api/bots?all=1")
         m.scheduleRefresh(AlmaApi(c))
         until("asked") { c.asked("/api/bots?all=1") >= 1 }
@@ -89,7 +90,7 @@ class BotsLoadTest {
      *  read under way is let finish. */
     @Test fun aRoomThatTalksDoesNotHoldTheListsBack() = runBlocking {
         val c = computer().apply { wait = 200 }
-        val m = BotsModel(scope)
+        val m = model()
         val api = AlmaApi(c)
         repeat(20) {
             m.scheduleRefresh(api)
@@ -106,27 +107,65 @@ class BotsLoadTest {
     @Test fun theChatsAreInTheirPlaceBeforeTheComputerAnswers() = runBlocking {
         val dir = Files.createTempDirectory("bots-load").toFile()
         val cache = ThreadCache(dir)
-        val m = BotsModel(scope).apply { this.cache = cache }
+        val m = model().apply { this.cache = cache }
         assertTrue(m.refresh(AlmaApi(computer())))
         cache.flush()
 
-        val next = BotsModel(scope)
+        val next = model()
         next.restore(ThreadCache(dir).bots())
         assertEquals(setOf("dm1", "r1"), inCards(next))
         assertEquals(m.bots, next.bots)
         assertNull("who was thinking then says nothing about now", next.rooms.first().thinkingBotIds)
 
-        // A computer that has no bots any more is not given the old ones again.
+        // A computer whose server for bots isn't running answers 404: the
+        // lists stay, here and in the phone's copy, and the page says why.
         next.cache = cache
         next.refresh(AlmaApi(Computer(emptyMap()).apply { missing = true }))
-        assertFalse(next.supported)
+        assertTrue(next.supported)
+        assertEquals(setOf("dm1", "r1"), inCards(next))
+        assertNotNull(next.listError)
         cache.flush()
-        assertNull(cache.bots())
+        assertNotNull(cache.bots())
+
+        next.refresh(AlmaApi(computer()))
+        assertNull(next.listError)
+    }
+
+    @Test fun aComputerWithoutBotsSaysSo() = runBlocking {
+        val m = model()
+        m.refresh(AlmaApi(Computer(emptyMap()).apply { missing = true }))
+        assertFalse(m.supported)
+        assertTrue(m.loaded)
+        assertNotNull(m.listError)
+    }
+
+    /** An answer that isn't the list is a failed read, not an empty list. */
+    @Test fun anAnswerWithoutTheListEmptiesNothing() = runBlocking {
+        val c = computer()
+        val m = model()
+        val api = AlmaApi(c)
+        assertTrue(m.refresh(api))
+        c.answers["/api/bots?all=1"] = "{\"ok\":true}"
+        c.answers["/api/rooms"] = "{\"ok\":true}"
+        assertFalse(m.refresh(api))
+        assertEquals(setOf("dm1", "r1"), inCards(m))
+        assertNotNull(m.listError)
+    }
+
+    @Test fun roomsThatTakeLongDoNotHoldTheBotsBack() = runBlocking {
+        val c = computer().apply { slow["/api/rooms"] = 600 }
+        val m = model()
+        val read = async { m.refresh(AlmaApi(c)) }
+        until("the bots") { m.bots.isNotEmpty() }
+        assertTrue(m.rooms.isEmpty())
+        assertFalse("the chat list waits for whose chats are a room's", m.loaded)
+        assertTrue(read.await())
+        assertEquals(setOf("dm1", "r1"), inCards(m))
     }
 
     @Test fun anotherComputersAnswerIsNotTaken() = runBlocking {
         val c = computer().apply { wait = 150 }
-        val m = BotsModel(scope)
+        val m = model()
         val late = async { m.refresh(AlmaApi(c)) }
         until("asked") { c.asked("/api/bots?all=1") == 1 }
         m.clear()
@@ -140,6 +179,7 @@ class BotsLoadTest {
         val answers = ConcurrentHashMap(first)
         private val counts = ConcurrentHashMap<String, Int>()
         @Volatile var wait = 0L
+        val slow = ConcurrentHashMap<String, Long>()
         /** An Alma without bots. */
         @Volatile var missing = false
         override val displayName = "fake"
@@ -148,7 +188,7 @@ class BotsLoadTest {
         override suspend fun request(method: String, path: String, headers: Map<String, String>, body: ByteArray?): HttpResponse {
             counts.merge(path, 1, Int::plus)
             val j = answers[path]
-            if (wait > 0) delay(wait)
+            delay(slow[path] ?: wait)
             return if (j != null) HttpResponse(200, emptyMap(), JsonValue.parse(j.toByteArray())!!.encoded())
             else HttpResponse(if (missing) 404 else 500, emptyMap(), ByteArray(0))
         }

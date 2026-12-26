@@ -24,6 +24,9 @@ final class BotsModel {
     private(set) var supported = true
     private(set) var loaded = false
     private(set) var lastError: String?
+    /// Why the bots or the rooms themselves could not be read, for their page
+    /// to say: with nothing said, a read that fails looks like having none.
+    private(set) var listError: String?
 
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     /// Asked for again while a read was under way: one more follows it.
@@ -190,22 +193,34 @@ final class BotsModel {
         let started = Date(), generation = generation
         async let roomsReq = api.rooms()
         async let groupsReq = api.groupTargets()
-        var failure: Error?
+        var failure: Error?, listFailure: Error?
         do {
             let overview = try await api.botsOverview()
+            // Their page shows the bots at once; only the chat list waits
+            // for the rooms too (`loaded`), or a room's chat would be
+            // anybody's for that long.
+            if let overview, generation == self.generation, !Task.isCancelled {
+                supported = true
+                bots = overview.bots
+                templates = overview.templates
+                proposals = overview.proposals
+            }
             let fetchedRooms: (rooms: [BotRoom], raw: JSONValue)?
-            do { fetchedRooms = try await roomsReq } catch { fetchedRooms = nil; failure = error }
+            do { fetchedRooms = try await roomsReq } catch { fetchedRooms = nil; failure = error; listFailure = error }
             guard generation == self.generation, !Task.isCancelled else { return false }
             guard let overview else {
-                supported = false
-                loaded = true
-                keep(nil)
+                lastError = nil
+                say(String(localized: "Alma on this computer doesn't answer for bots right now. Restart Alma there; if that doesn't help, install its latest version again."))
+                // An Alma from before bots, unless it had some before: then
+                // the part that answers for them isn't running, and what the
+                // phone has is all there is of whose chats are whose.
+                if bots.isEmpty {
+                    supported = false
+                    loaded = true
+                    keep(nil)
+                }
                 return true
             }
-            supported = true
-            bots = overview.bots
-            templates = overview.templates
-            proposals = overview.proposals
             if let fetchedRooms {
                 rooms = fetchedRooms.rooms
                 // The rooms as read are newer than an event they began after.
@@ -218,6 +233,9 @@ final class BotsModel {
             loaded = true
         } catch {
             failure = error
+            listFailure = error
+            // The rooms stand on their own too.
+            if let fetched = try? await roomsReq, generation == self.generation, !Task.isCancelled { rooms = fetched.rooms }
         }
         do {
             let fetchedGroups = try await groupsReq
@@ -230,7 +248,16 @@ final class BotsModel {
         }
         guard generation == self.generation, !Task.isCancelled else { return false }
         lastError = failure?.localizedDescription
+        say(listFailure?.localizedDescription)
         return failure == nil
+    }
+
+    /// Each reason once in the connection log: a read that fails is tried
+    /// again and again.
+    private func say(_ reason: String?) {
+        guard listError != reason else { return }
+        listError = reason
+        if let reason { Log.app.error("bots and rooms not read: \(reason)") }
     }
 
     // MARK: The phone's copy
@@ -284,6 +311,7 @@ final class BotsModel {
         thinkingAt = [:]
         loaded = false
         lastError = nil
+        listError = nil
     }
 }
 

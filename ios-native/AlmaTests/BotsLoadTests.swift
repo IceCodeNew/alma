@@ -104,14 +104,52 @@ final class BotsLoadTests: XCTestCase {
         XCTAssertEqual(next.bots, m.bots)
         XCTAssertNil(next.rooms.first?.thinkingBotIds, "who was thinking then says nothing about now")
 
-        // A Mac that has no bots any more is not given the old ones again.
-        let old = BotsMac([:])
-        old.missing = true
+        // A Mac whose server for bots isn't running answers 404: the lists
+        // stay, here and in the phone's copy, and the page says why.
+        let out = BotsMac([:])
+        out.missing = true
         next.cache = ThreadCache(dir: d)
-        _ = await next.refresh(AlmaAPI(backend: old))
-        XCTAssertFalse(next.supported)
+        _ = await next.refresh(AlmaAPI(backend: out))
+        XCTAssertTrue(next.supported)
+        XCTAssertEqual(inCards(next), ["dm1", "r1"])
+        XCTAssertNotNil(next.listError)
         ThreadCache.flushForTesting()
-        XCTAssertNil(ThreadCache(dir: d).bots())
+        XCTAssertNotNil(ThreadCache(dir: d).bots())
+
+        _ = await next.refresh(AlmaAPI(backend: mac()))
+        XCTAssertNil(next.listError)
+    }
+
+    func testAMacWithoutBotsSaysSo() async {
+        let old = BotsMac([:]), m = BotsModel()
+        old.missing = true
+        _ = await m.refresh(AlmaAPI(backend: old))
+        XCTAssertFalse(m.supported)
+        XCTAssertTrue(m.loaded)
+        XCTAssertNotNil(m.listError)
+    }
+
+    /// An answer that isn't the list is a failed read, not an empty list.
+    func testAnAnswerWithoutTheListEmptiesNothing() async {
+        let mac = mac(), m = BotsModel(), api = AlmaAPI(backend: mac)
+        _ = await m.refresh(api)
+        mac.answer("/api/bots?all=1", ["ok": true])
+        mac.answer("/api/rooms", ["ok": true])
+        let read = await m.refresh(api)
+        XCTAssertFalse(read)
+        XCTAssertEqual(inCards(m), ["dm1", "r1"])
+        XCTAssertNotNil(m.listError)
+    }
+
+    func testRoomsThatTakeLongDoNotHoldTheBotsBack() async throws {
+        let mac = mac(), m = BotsModel()
+        mac.slow = ["/api/rooms": .milliseconds(600)]
+        let read = Task { await m.refresh(AlmaAPI(backend: mac)) }
+        try await until("the bots") { !m.bots.isEmpty }
+        XCTAssertTrue(m.rooms.isEmpty)
+        XCTAssertFalse(m.loaded, "the chat list waits for whose chats are a room's")
+        _ = await read.value
+        XCTAssertEqual(inCards(m), ["dm1", "r1"])
     }
 
     func testAnotherMacsAnswerIsNotTaken() async throws {
@@ -133,6 +171,7 @@ private final class BotsMac: Backend, @unchecked Sendable {
     private var answers: [String: JSONValue]
     private var counts: [String: Int] = [:]
     var delay: Duration?
+    var slow: [String: Duration] = [:]
     /// An Alma without bots.
     var missing = false
     var displayName: String { "Test" }
@@ -148,7 +187,7 @@ private final class BotsMac: Backend, @unchecked Sendable {
             counts[path, default: 0] += 1
             return answers[path]
         }
-        if let delay { try await Task.sleep(for: delay) }
+        if let delay = slow[path] ?? delay { try await Task.sleep(for: delay) }
         guard let j else { return HTTPResponse(status: missing ? 404 : 500, headers: [:], body: Data()) }
         return HTTPResponse(status: 200, headers: ["content-type": "application/json"], body: j.encoded())
     }

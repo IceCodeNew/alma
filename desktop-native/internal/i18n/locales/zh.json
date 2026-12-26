@@ -4100,6 +4100,8 @@
             "heading": "个人机器人",
             "intro": "每个机器人都有独立的 SOUL.md 人格、隔离的记忆和 1 对 1 私聊，也可以加入协作房间或群聊。",
             "badgeDefault": "（默认）",
+            "unanswered": "Alma 的后台现在不回应机器人和房间的请求。请重启 Alma；还不行的话，重新安装最新版。",
+            "tryAgain": "重试",
             "badgeDisabled": "[已禁用]",
             "spentBudget": "已花费 {{spent}} / {{budget}}",
             "groupCount_one": "{{count}} 个群聊",
@@ -8238,6 +8240,13 @@
             "race": "同题并做，择优留下",
             "cover": "每一步都有人把关"
         }
+    },
+    "serverProblem": {
+        "staleTitle": "更新没有完成",
+        "stale": "后台程序还是 {{version}}。请退出 Alma，下载最新版覆盖安装。",
+        "missingTitle": "Alma 的后台程序不见了",
+        "missing": "可能被杀毒软件删掉了。请退出 Alma，下载最新版覆盖安装。",
+        "download": "去下载"
     },
     "bots": {
         "responding": "{{name}} 正在回复…",

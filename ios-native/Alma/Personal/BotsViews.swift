@@ -839,6 +839,20 @@ struct BotsDirectoryView: View {
                 }
             }
 
+            if let reason = app.bots.listError {
+                Section {
+                    Text(reason).font(.footnote).foregroundStyle(Theme.Text.secondary)
+                    Button("Try Again") {
+                        busy = true
+                        Task {
+                            await app.bots.refresh(app.api)
+                            busy = false
+                        }
+                    }
+                    .disabled(busy)
+                }
+            }
+
             if !app.bots.pendingProposals.isEmpty {
                 Section("Pending Bot Proposals") {
                     ForEach(app.bots.pendingProposals) { prop in

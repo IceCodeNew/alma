@@ -199,6 +199,7 @@ func (a *App) settingsBots(c *ui.Context, p *theme.Palette) {
 	st.editModel = botsQualifyModel(a.models, st.editModel)
 
 	page.Children(func() {
+		a.botsFailureCard(c, p) // server_problem.go
 		// Status / feedback banner
 		if st.err != "" {
 			sCard(c.Key("bots-err"), p, func() {

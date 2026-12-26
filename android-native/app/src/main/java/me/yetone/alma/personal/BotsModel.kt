@@ -20,6 +20,8 @@ import me.yetone.alma.networking.AlmaApi
 import me.yetone.alma.support.ErrorText
 import me.yetone.alma.support.Haptics
 import me.yetone.alma.support.JsonValue
+import me.yetone.alma.support.L10n
+import me.yetone.alma.support.Log
 
 class BotsModel(private val scope: CoroutineScope) {
     var bots by mutableStateOf<List<BotProfile>>(emptyList()); private set
@@ -38,6 +40,11 @@ class BotsModel(private val scope: CoroutineScope) {
     var supported by mutableStateOf(true); private set
     var loaded by mutableStateOf(false); private set
     var lastError by mutableStateOf<String?>(null); private set
+    /** Why the bots or the rooms themselves could not be read, for their page
+     *  to say: with nothing said, a read that fails looks like having none. */
+    var listError by mutableStateOf<String?>(null); private set
+    /** Tests have no Android log. */
+    internal var note: (String) -> Unit = { Log.app.error(it) }
 
     private var reloadJob: Job? = null
     /** Asked for again while a read was under way: one more follows it. */
@@ -171,6 +178,8 @@ class BotsModel(private val scope: CoroutineScope) {
         val started = System.nanoTime()
         val generation = generation
         var failure: Throwable? = null
+        var listFailure: Throwable? = null
+        var missing = false
         supervisorScope {
             val roomsReq = async { api.rooms() }
             val groupsReq = async { api.groupTargets() }
@@ -185,12 +194,17 @@ class BotsModel(private val scope: CoroutineScope) {
             var asked = false
             val overview = read { api.botsOverview().also { asked = true } }
             if (overview != null) {
-                val fetchedRooms = read { roomsReq.await() }
                 if (generation != this@BotsModel.generation) return@supervisorScope
+                // Their page shows the bots at once; only the chat list waits
+                // for the rooms too (`loaded`), or a room's chat would be
+                // anybody's for that long.
                 supported = true
                 bots = overview.bots
                 templates = overview.templates
                 proposals = overview.proposals
+                val fetchedRooms = read { roomsReq.await() }
+                listFailure = failure
+                if (generation != this@BotsModel.generation) return@supervisorScope
                 if (fetchedRooms != null) {
                     rooms = fetchedRooms.rooms
                     // The rooms as read are newer than an event they began after.
@@ -203,8 +217,11 @@ class BotsModel(private val scope: CoroutineScope) {
                 }
                 loaded = true
             } else if (asked) {
-                // A computer whose Alma predates bots.
-                if (generation == this@BotsModel.generation) {
+                // A computer whose Alma predates bots, unless it had some
+                // before: then the part that answers for them isn't running,
+                // and what the phone has is all there is of whose chats are whose.
+                missing = true
+                if (generation == this@BotsModel.generation && bots.isEmpty()) {
                     supported = false
                     loaded = true
                     if (saved != null) cache?.saveBots(null)
@@ -214,6 +231,11 @@ class BotsModel(private val scope: CoroutineScope) {
                 roomsReq.cancel()
                 groupsReq.cancel()
                 return@supervisorScope
+            } else {
+                listFailure = failure
+                // The rooms stand on their own too.
+                val fetchedRooms = read { roomsReq.await() }
+                if (fetchedRooms != null && generation == this@BotsModel.generation) rooms = fetchedRooms.rooms
             }
             val fetchedGroups = read { groupsReq.await() } ?: return@supervisorScope
             if (generation != this@BotsModel.generation) return@supervisorScope
@@ -223,7 +245,19 @@ class BotsModel(private val scope: CoroutineScope) {
         }
         if (generation != this.generation) return false
         lastError = failure?.let { it.message ?: "Failed to load bots" }
+        say(
+            if (missing) L10n.tr("Alma on this computer doesn't answer for bots right now. Restart Alma there; if that doesn't help, install its latest version again.")
+            else listFailure?.let { it.message ?: L10n.tr("Failed to load bots") },
+        )
         return failure == null
+    }
+
+    /** Each reason once in the connection log: a read that fails is tried
+     *  again and again. */
+    private fun say(reason: String?) {
+        if (listError == reason) return
+        listError = reason
+        if (reason != null) note("bots and rooms not read: $reason")
     }
 
     // The phone's copy
@@ -284,6 +318,7 @@ class BotsModel(private val scope: CoroutineScope) {
         details.clear()
         loaded = false
         lastError = null
+        listError = null
     }
 }
 
