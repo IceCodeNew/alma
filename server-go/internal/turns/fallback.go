@@ -7,6 +7,10 @@ package turns
 // now, so what tools already did is kept and a half-written reply is not.
 // The thread keeps its own model: the next message tries that one first.
 //
+// An agent (ACP) can be on the list and can hand over like a model. What
+// fails there is the agent itself (not installed, not signed in, crashed),
+// told in its own words and without a status, so any failure of it counts.
+//
 // Not handed over: a stop, a turn another one replaced, the person's own
 // turn limits, a request too long for the model (compaction's), and a
 // request the provider calls wrong for a reason that is not the model.
@@ -62,10 +66,16 @@ func fallbackError(e *nodebridge.TurnError, kind string) bool {
 	return false
 }
 
+// agentFailed reports whether e is the failure of an agent's (ACP) turn that
+// is neither a stop nor the person's own turn limit.
+func (t *turn) agentFailed(e *nodebridge.TurnError) bool {
+	return t.p != nil && t.p.ACP != nil && e != nil && e.Name != "AbortError" && e.Name != turnLimitErrorName
+}
+
 // fallbackTo is the model the turn goes on with after e, "" when it ends
 // here: no list, nothing left on it, or not a failure another model mends.
 func (t *turn) fallbackTo(ctx context.Context, e *nodebridge.TurnError, kind string) string {
-	if t.r.NextModel == nil || !t.localRetryOn() || !fallbackError(e, kind) || t.isAborted() || t.localTakenOver() {
+	if t.r.NextModel == nil || !t.localRetryOn() || !fallbackError(e, kind) && !t.agentFailed(e) || t.isAborted() || t.localTakenOver() {
 		return ""
 	}
 	return t.r.NextModel(ctx, t.p.ThreadID, t.fallbackTried())
