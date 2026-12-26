@@ -411,7 +411,7 @@ func (a *App) palSettingRow(c *ui.Context, p *theme.Palette, r palRow, title str
 	return onControl
 }
 
-// palSettingBelow is what unfolds under r's row.
+// palSettingBelow is what unfolds under r's row, and what is wrong with it.
 func (a *App) palSettingBelow(c *ui.Context, p *theme.Palette, r palRow) {
 	s := &a.pal.set
 	box := func() ui.Element {
@@ -424,9 +424,19 @@ func (a *App) palSettingBelow(c *ui.Context, p *theme.Palette, r palRow) {
 		return
 	}
 	_, anchor := palSettingAt(r)
-	if spec := s.specs[anchor]; spec.below != nil && s.unfolded[r.value] {
-		box().Children(func() { palPart(r, spec.below) })
+	spec := s.specs[anchor]
+	open := spec.below != nil && s.unfolded[r.value]
+	if !open && spec.alert == "" {
+		return
 	}
+	box().Children(func() {
+		if open {
+			palPart(r, spec.below)
+		}
+		if spec.alert != "" {
+			ui.Text(c.Key("alert"), spec.alert).FontSize(textXs).FontWeight(500).LineHeight(lhXs).TextColor(p.Destructive).Wrap()
+		}
+	})
 }
 
 // palPutTheme sets the theme as Settings → Appearance does: at once.

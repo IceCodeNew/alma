@@ -103,6 +103,24 @@ func TestPalSettingsCaptured(t *testing.T) {
 	}
 }
 
+// What is wrong with a setting shows under its row here too.
+func TestPalSettingAlert(t *testing.T) {
+	fxWithLang(t, "en")
+	a, tt := palSetApp(t)
+	defer a.Close()
+	palSetSearch(a, tt, "default base branch")
+	if tt.HasText("Not saved") {
+		t.Fatalf("a warning before anything is typed: %q", tt.Texts())
+	}
+	*netSState(&a.sw).draft("git.defaultBaseBranch") = "my branch"
+	for range 3 {
+		tt.Frame()
+	}
+	if !tt.HasText("Not saved") {
+		t.Errorf("no warning: %q", tt.Texts())
+	}
+}
+
 // Enter on a setting works its control and leaves the palette open; one
 // with no control to press goes to its page.
 func TestPalSettingEnter(t *testing.T) {

@@ -100,6 +100,33 @@ func TestSettingsGitInvalidNameCanBeCorrected(t *testing.T) {
 	}
 }
 
+// The value from before the edit outlives a name that is not valid, not the
+// part of it that was on the way.
+func TestSettingsGitInvalidNameKeepsTheOldOne(t *testing.T) {
+	prev := sAdvOpen
+	sAdvOpen = map[string]bool{"workspace": true}
+	t.Cleanup(func() { sAdvOpen = prev })
+	sh := newSettingsHarness(t, "workspace", 1400)
+	sh.a.settingsTree = map[string]any{"git": map[string]any{"branchPrefix": "team/"}}
+	sh.frames(12)
+	sh.clickSwitch(t, "Branch prefix")
+	sh.frames(2)
+	sh.tt.Key(ui.Cmd, ui.KeyA)
+	for _, r := range "my team/" {
+		sh.tt.Type(string(r))
+		sh.frames(2)
+	}
+	sh.frames(50)
+	if got := sh.a.sw.str("git.branchPrefix"); !sh.tt.HasText("Not saved") || got != "team/" {
+		t.Errorf("kept %q, %q", got, sh.tt.Texts())
+	}
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	if n := len(sh.puts); n > 0 && sh.puts[n-1]["git"].(map[string]any)["branchPrefix"] != "team/" {
+		t.Errorf("saved %v", sh.puts)
+	}
+}
+
 func TestSettingsGitLimits(t *testing.T) {
 	for _, value := range []string{"-option", "a..b", "@", "a@{b", "a/", "a//b", ".hidden", "x/.y", "x.lock/y", "a.", "a b", "a:b", "a\x7f", strings.Repeat("界", 34)} {
 		if wsGitWarning("git.defaultRemote", value) == "" {

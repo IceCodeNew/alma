@@ -32,8 +32,10 @@ func (s *settingsWindow) wsGitRows(c *ui.Context, p *theme.Palette) {
 
 // Keep the text being edited separate from the autosaved value. A slash in
 // release/v2 is temporarily invalid, and a space may start the next word.
+// While it is invalid the value from before the edit stays saved, not the
+// part of the new one that was valid on the way.
 func (s *settingsWindow) wsGitField(c *ui.Context, p *theme.Palette, anchor, path, title, desc, placeholder string) {
-	draft := netSState(s).draft(path)
+	draft, before := netSState(s).draft(path), netSState(s).draft(path+"#before")
 	// Match String.trim() in both servers, including BOM but not U+0085.
 	trimmed := func() string {
 		return strings.TrimFunc(*draft, func(r rune) bool { return r == '\ufeff' || r != '\u0085' && unicode.IsSpace(r) })
@@ -43,11 +45,15 @@ func (s *settingsWindow) wsGitField(c *ui.Context, p *theme.Palette, anchor, pat
 		in.Label(title)
 		if in.Changed() {
 			value := trimmed()
-			if wsGitWarning(path, value) == "" {
+			if wsGitWarning(path, value) != "" {
+				value = *before
+			}
+			if value != s.str(path) {
 				s.set(path, value)
 			}
 		} else if !in.Focused() && row.alert == "" {
 			*draft = s.str(path)
+			*before = *draft
 		}
 	}
 	if path == "git.commitInstructions" {
