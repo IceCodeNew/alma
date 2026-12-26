@@ -172,8 +172,11 @@ fun Modifier.pressable(
             val spec: AnimationSpec<Float> = if (red) tween(120, easing = Motion.enter) else if (down) Motion.press() else Motion.snappy()
             val targetScale = if (down && !red) scaleNow else 1f
             val targetAlpha = if (down) dimNow else 1f
-            if (s.targetValue != targetScale) launch { s.animateTo(targetScale, spec) }
-            if (a.targetValue != targetAlpha) launch { a.animateTo(targetAlpha, spec) }
+            // Always, not only when the target differs: a quick tap in a list
+            // tells its press and its release together, and the press's
+            // animation hasn't set its target yet when the release comes.
+            launch { s.animateTo(targetScale, spec) }
+            launch { a.animateTo(targetAlpha, spec) }
         }
     }
     this
