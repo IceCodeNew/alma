@@ -6977,6 +6977,7 @@
             "wsStyleCards": "Карточки",
             "wsStyleDeck": "Колода",
             "wsStyleDropdown": "Список",
+            "wsStyleTree": "Дерево",
             "filterWorkspaces": "Фильтр воркспейсов…",
             "noMatchingWorkspaces": "Нет подходящих воркспейсов",
             "useDropdownStyle": "Переключить на список",

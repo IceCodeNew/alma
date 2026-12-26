@@ -335,6 +335,9 @@ struct AgentsHomeView: View {
     @AppStorage("agents.sortSpaces") private var spaceSort = AgentSort.herdr
     /// Every tab under its workspace instead of Working and Settled.
     @AppStorage("agents.groupByWorkspace") private var byWorkspace = false
+    /// The Tree style's closed folders (FolderTree.key), newline-joined.
+    @AppStorage(MacScope.active("agents.treeFolded")) private var treeFoldedRaw = ""
+    @State private var treeMemo = FolderTreeMemo()
     @AppStorage("agents.workspaceStyle") private var workspaceStyle = WorkspaceStyle.chips
     /// The one paired computer whose agents are listed, or empty for all.
     @AppStorage("agents.computer") private var computerFilter = ""
@@ -569,7 +572,7 @@ struct AgentsHomeView: View {
             selected, chatSort, spaceSort, byWorkspace, workspaceStyle, computerFilter, game,
             needsYouFolded, workingFolded, settledFolded, yesterdayFolded, weekFolded, earlierFolded,
             pinnedFolded, laterFolded, snoozedFolded,
-            pinnedRaw, pinnedWorkspacesRaw, laterRaw, foldedParentsRaw, migrateClosed,
+            pinnedRaw, pinnedWorkspacesRaw, laterRaw, foldedParentsRaw, treeFoldedRaw, migrateClosed,
         ]
         let shown: [AnyHashable?] = [
             needsYouAll, trayGone, scrollTarget, searchFocus, contentHits, contentSearching, query, clock,
@@ -626,11 +629,12 @@ struct AgentsHomeView: View {
         .animation(Motion.snappy, value: chatSort)
         .animation(Motion.snappy, value: spaceSort)
         .animation(Motion.snappy, value: byWorkspace)
-        .onChange(of: sidebarSelection?.wrappedValue, initial: true) { _, route in
+        .onChange(of: sidebarSelection?.wrappedValue, initial: true) { before, route in
             // Only when it differs: a tuple set to what it was, nil on
             // every phone, still counts as a change and built the list twice.
             let now = route.flatMap { pinned(route: $0, snapshot: snapshot, urgent: urgent) }
             if now?.tab != pin?.tab || now?.working != pin?.working { pin = now }
+            if treeOn, before != route, let tab = route.flatMap({ homeTab(of: $0, snapshot) }) { openTree(around: tab, snapshot) }
         }
         // A pin whose tab the snapshot lacks is only left out of Pinned
         // (pinnedTabs), never dropped: Herdr Core shows no tab until its
@@ -958,7 +962,7 @@ struct AgentsHomeView: View {
                 ListLinkStripRow(links: links, inset: boxGutter, placement: cardsPlacement)
             }
         } header: {
-            if (workspaceID == nil && snapshot.workspaces.count > 1 && !cardRows) || heading {
+            if (workspaceID == nil && snapshot.workspaces.count > 1 && !cardRows && !treeOn) || heading {
                 VStack(alignment: .leading, spacing: 14) {
                     // An iPad's sidebar is too narrow for the title beside
                     // the bar's buttons: it heads the list instead.
@@ -968,7 +972,7 @@ struct AgentsHomeView: View {
                         }
                         .padding(.horizontal, Theme.Spacing.gutter)
                     }
-                    if workspaceID == nil, snapshot.workspaces.count > 1, !cardRows {
+                    if workspaceID == nil, snapshot.workspaces.count > 1, !cardRows, !treeOn {
                         workspaces(snapshot, links: hits == nil ? links : [])
                     }
                 }
@@ -998,7 +1002,10 @@ struct AgentsHomeView: View {
             // By workspace too, as on the desktop: what waits on you comes
             // first, whichever workspace or pin it is under.
             needsYouSection(snapshot, urgent: urgent)
-            if byWorkspace {
+            if treeOn, !editMode.isEditing {
+                snoozedSection(snapshot)
+                treeSection(snapshot)
+            } else if byWorkspace || treeOn {
                 snoozedSection(snapshot)
                 workspaceSections(snapshot)
             } else {
@@ -1032,7 +1039,7 @@ struct AgentsHomeView: View {
         var routes: [String: String] = [:]
         for row in needs { routes[row.tab.id] = AgentRoute.pane(row.pane.id) }
         var order = pinnedTabs(snapshot).filter { later[$0.id] == nil } + needs.map(\.tab)
-        if byWorkspace {
+        if byWorkspace || treeOn {
             order += spaces.flatMap { snapshot.tabs(in: $0, sortedBy: chatSort) }
         } else {
             let split = AgentAttention.split(snapshot, workspaces: spaces, sort: chatSort, urgent: urgent, pin: pin, pinned: Set(pinnedIDs).union(later.keys), under: swarmNest(snapshot), activeLeadPanes: app.workingHerdrLeadPaneIds)
@@ -1151,7 +1158,7 @@ struct AgentsHomeView: View {
             }
         }
         .overlay {
-            if hits == nil, !byWorkspace, !editMode.isEditing, let grid = scrubGrid(snapshot, urgent: urgent) {
+            if hits == nil, !byWorkspace, !treeOn, !editMode.isEditing, let grid = scrubGrid(snapshot, urgent: urgent) {
                 AgentScrubber(grid: grid) { tab, row, column in land(on: tab, row: row, column: column, snapshot: snapshot) }
                     .coordinateSpace(.named("agentScrub"))
             }
@@ -1554,6 +1561,120 @@ struct AgentsHomeView: View {
         .listSectionSeparator(.hidden)
     }
 
+    // MARK: Tree
+
+    /// The Tree workspace style (Discord: 许浩然): the chats under the
+    /// folders they are in, folders and chats side by side.
+    private var treeOn: Bool { workspaceStyle == .tree && workspaceID == nil }
+
+    /// The chats' folders, in the workspaces' order and each one's chats in
+    /// theirs; what has a section of its own (Pinned, Later, Snoozed) isn't here.
+    private func tree(_ snapshot: HerdrSnapshot, nest: [String: String]) -> FolderTree {
+        let elsewhere = Set(pinnedIDs).union(later.keys).union(snoozedPanes(in: snapshot).keys)
+        let agents = fleet
+        var rows: [FolderTree.Row] = [], spaces: [FolderTree.Space] = []
+        for ws in agents?.byComputer(shown(snapshot)) ?? shown(snapshot) {
+            // Another computer's folders are its own, even at the same path.
+            let computer = agents?.many == true ? agents?.member(for: ws.id)?.title : nil
+            let machine = [computer, ws.machine].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            let tabs = snapshot.tabs(in: ws, sortedBy: chatSort)
+            var dir = ws.folder ?? ""
+            for tab in tabs where nest[tab.id] == nil {
+                let at = snapshot.leadPane(in: tab)?.cwd ?? ""
+                if dir.isEmpty { dir = at }
+                if !elsewhere.contains(tab.id) { rows.append(.init(id: tab.id, dir: at.isEmpty ? dir : at, machine: machine)) }
+            }
+            spaces.append(.init(id: ws.id, dir: dir, machine: machine, empty: tabs.isEmpty))
+        }
+        return treeMemo.tree(rows, spaces, byName: spaceSort == .name)
+    }
+
+    /// One section with one row for each folder and chat in sight, always
+    /// there: a List that gains a section as a row moves into it crashes.
+    private func treeSection(_ snapshot: HerdrSnapshot) -> some View {
+        let nest = swarmNest(snapshot)
+        let rows = treeLines(tree(snapshot, nest: nest), snapshot: snapshot, nest: nest)
+        return Section {
+            ForEach(rows) { line in lineRow(line, snapshot: snapshot) }
+            if starting != nil {
+                StartingRow()
+                    .padding(.horizontal, rowInset)
+                    .listRowBackground(Color.clear)
+                    .transition(.opacity.combined(with: .offset(y: -6)))
+            }
+        }
+        .listSectionSeparator(.hidden)
+    }
+
+    /// The rows of the open folders, from the top.
+    private func treeLines(_ tree: FolderTree, snapshot: HerdrSnapshot, nest: [String: String]) -> [AgentLine] {
+        let closed = AgentAttention.decodeFoldedParents(treeFoldedRaw), parents = foldedParents
+        var out: [AgentLine] = []
+        func status(_ f: FolderTree) -> AgentStatus? {
+            var best: AgentStatus?
+            for id in f.rows {
+                guard let tab = snapshot.tab(id) else { continue }
+                switch snapshot.status(of: tab) {
+                case .blocked: return .blocked
+                case .working: best = .working
+                default: break
+                }
+            }
+            for inside in f.folders {
+                guard let s = status(inside) else { continue }
+                if s == .blocked { return s }
+                best = s
+            }
+            return best
+        }
+        func add(_ f: FolderTree, _ depth: Int) {
+            for inside in f.folders {
+                let open = !closed.contains(inside.key)
+                if let line = AgentLine.folder(inside, .init(open: open, status: open ? nil : status(inside)), depth: depth) { out.append(line) }
+                if open { add(inside, depth + 1) }
+            }
+            for id in f.rows {
+                guard let tab = snapshot.tab(id) else { continue }
+                let kids = visibleKids(tab, snapshot: snapshot, nest: nest, foldedParents: parents)
+                out += AgentLine.of(tab, id: tab.agentsRowID, kids: kids).map { line in
+                    var line = line
+                    line.depth = depth
+                    return line
+                }
+            }
+        }
+        add(tree, 0)
+        return out
+    }
+
+    private func toggleFolder(_ key: String) {
+        Haptics.selection()
+        var closed = AgentAttention.decodeFoldedParents(treeFoldedRaw)
+        if closed.remove(key) == nil {
+            // Folders gone for good shouldn't pile up.
+            if closed.count >= 400 { closed.removeAll() }
+            closed.insert(key)
+        }
+        withAnimation(reduceMotion ? nil : Motion.snappy) { treeFoldedRaw = AgentAttention.encodeFoldedParents(closed) }
+    }
+
+    /// Opens the folders over a chat, so that its row is in sight.
+    private func openTree(around tabID: String, _ snapshot: HerdrSnapshot) {
+        let closed = AgentAttention.decodeFoldedParents(treeFoldedRaw)
+        guard !closed.isEmpty, let over = tree(snapshot, nest: swarmNest(snapshot)).around(tabID), !closed.isDisjoint(with: over) else { return }
+        treeFoldedRaw = AgentAttention.encodeFoldedParents(closed.subtracting(over))
+    }
+
+    /// The chat a page belongs to: a worker's is its lead's.
+    private func homeTab(of route: String, _ snapshot: HerdrSnapshot) -> String? {
+        let id: String? = if route.hasPrefix(AgentRoute.panePrefix) {
+            snapshot.pane(String(route.dropFirst(AgentRoute.panePrefix.count)))?.tabID
+        } else if route.hasPrefix(AgentRoute.tabPrefix) {
+            String(route.dropFirst(AgentRoute.tabPrefix.count))
+        } else { nil }
+        return id.map { AgentAttention.home($0, swarmNest(snapshot)) }
+    }
+
     @ViewBuilder
     private func workspaceSections(_ snapshot: HerdrSnapshot) -> some View {
         let pins = editMode.isEditing ? [] : Set(pinnedIDs).union(later.keys)
@@ -1615,13 +1736,8 @@ struct AgentsHomeView: View {
 
     /// The section the tab a route opens is in now; none for one waiting on you.
     private func pinned(route: String, snapshot: HerdrSnapshot, urgent: [HerdrPane]) -> (tab: String, working: Bool)? {
-        let id: String? = if route.hasPrefix(AgentRoute.panePrefix) {
-            snapshot.pane(String(route.dropFirst(AgentRoute.panePrefix.count)))?.tabID
-        } else if route.hasPrefix(AgentRoute.tabPrefix) {
-            String(route.dropFirst(AgentRoute.tabPrefix.count))
-        } else { nil }
         let nest = swarmNest(snapshot)
-        guard let id = id.map({ AgentAttention.home($0, nest) }), let tab = snapshot.tab(id),
+        guard let id = homeTab(of: route, snapshot), let tab = snapshot.tab(id),
               !urgent.contains(where: { AgentAttention.home($0.tabID, nest) == id }) else { return nil }
         return (id, AgentAttention.isWorking(tab, snapshot, under: nest, activeLeadPanes: app.workingHerdrLeadPaneIds))
     }
@@ -1736,7 +1852,9 @@ struct AgentsHomeView: View {
             pinnedFolded = false
             return Self.pinRowID(tab.id)
         }
-        if !byWorkspace {
+        if treeOn {
+            openTree(around: tab.id, snapshot)
+        } else if !byWorkspace {
             if AgentAttention.isWorking(tab, snapshot, under: nest, activeLeadPanes: app.workingHerdrLeadPaneIds) {
                 workingFolded = false
             } else if let section = timeSections([tab], snapshot: snapshot).keys.first {
@@ -1852,26 +1970,30 @@ struct AgentsHomeView: View {
         let route: String? = switch line.kind {
         case .chat: route ?? self.route(for: tab, in: snapshot)
         case .kid(let pane, _): AgentRoute.pane(pane.id)
-        case .fold: nil
+        case .fold, .folder: nil
         }
+        let inset = CGFloat(line.depth ?? 0) * AgentFolderRow.step
         let role: KidTreeRole? = switch line.kind {
         case .chat: hasKids ? .parent : nil
         case .kid(_, let role): role
         case .fold: .last
+        case .folder: nil
         }
         // The rule under a row starts past the tree while the tree goes on.
         let indented = hasKids || role == .middle
         let dimmed = dimmed && (line.kid == nil || route != sidebarSelection?.wrappedValue)
         return HStack(spacing: 0) {
             switch line.kind {
-            case .chat: tabContent(tab, snapshot: snapshot, route: route ?? "", snippet: snippet, time: time, kids: kids)
-            case .kid(let pane, _): kidContent(pane)
-            case .fold: kidFoldContent(tab, count: kids.folded)
+            case .chat: tabContent(tab, snapshot: snapshot, route: route ?? "", snippet: snippet, time: time, kids: kids, placed: line.depth != nil)
+            case .kid(let pane, _): kidContent(pane, inset: inset)
+            case .fold: kidFoldContent(tab, count: kids.folded, inset: inset)
+            case .folder(let folder, let state): folderContent(folder, state, inset: inset)
             }
         }
+            .padding(.leading, inset)
             .opacity(dimmed ? 0.55 : 1)
             .alignmentGuide(.listRowSeparatorLeading) { d in indented ? d[.leading] + AgentPaneRow.indent : d[.leading] }
-            .listRowBackground(treeRowBackground(route: route, role: role, foldKey: foldKey, measureCell: !isChat))
+            .listRowBackground(treeRowBackground(route: route, role: role, depth: line.depth ?? 0, foldKey: foldKey, measureCell: !isChat))
             // No destructive role: on a swipe that deletes the row at once,
             // before the alert is answered, and the list crashed when the
             // close then landed on a row it had already dropped.
@@ -1943,13 +2065,15 @@ struct AgentsHomeView: View {
                 handOffButton(tab, snapshot: snapshot)
                 archiveButton(tab, snapshot: snapshot)
                 Button("Close Tab", systemImage: "xmark", role: .destructive) { closing = tab }
-            } } }
-            .foldingRowIf(folds, foldKey, hideTopSeparator: line.isFold)
+            } } else if case .folder(let folder, _) = line.kind, let ws = snapshot.workspace(folder.space) {
+                workspaceMenu(ws)
+            } }
+            .foldingRowIf(folds, foldKey, hideTopSeparator: line.isFold, ruled: line.depth == nil)
     }
 
     /// What a chat's row holds.
     @ViewBuilder
-    private func tabContent(_ tab: HerdrTab, snapshot: HerdrSnapshot, route: String, snippet: String?, time: Bool, kids: KidVisibility) -> some View {
+    private func tabContent(_ tab: HerdrTab, snapshot: HerdrSnapshot, route: String, snippet: String?, time: Bool, kids: KidVisibility, placed: Bool = false) -> some View {
         let agents = fleet
         let found = agents?.pr(for: tab, in: snapshot)
         let pr = found.map { PRTarget(pr: $0.target.pr, pane: $0.target.pane, agents: $0.agents) }
@@ -1958,7 +2082,7 @@ struct AgentsHomeView: View {
             $0.agent != nil && !$0.sleeping && $0.agentStatus != .blocked && app.workingHerdrLeadPaneIds.contains($0.id)
         }
         let rowContent = TabRow(snapshot: snapshot, tab: tab, muted: agents?.tabMuted(tab) == true, read: agents?.isReadDone(tab, in: snapshot) == true, note: note(tab, snapshot: snapshot), pr: pr?.pr, landed: agents?.landed(for: tab, in: snapshot), ongoing: agents?.rowOngoing(for: tab, in: snapshot), time: at, snippet: snippet, query: snippet == nil ? nil : query,
-                                computer: agents?.computer(of: tab.id), offline: agents?.many == true && agents?.isOffline(tab.id) == true, workingOverride: leadWorking)
+                                computer: agents?.computer(of: tab.id), offline: agents?.many == true && agents?.isOffline(tab.id) == true, workingOverride: leadWorking, placed: placed)
         if kids.canFoldParent {
             HStack(spacing: 8) {
                 if let sidebarSelection {
@@ -2035,18 +2159,18 @@ struct AgentsHomeView: View {
     }
 
     /// An agent under its chat.
-    private func kidContent(_ pane: HerdrPane) -> some View {
+    private func kidContent(_ pane: HerdrPane, inset: CGFloat = 0) -> some View {
         pick(AgentRoute.pane(pane.id)) {
             AgentPaneRow(pane: pane, status: fleet?.shownStatus(pane) ?? pane.agentStatus)
                 .padding(.horizontal, rowInset)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("herdrList")).minX } action: { x in
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("herdrList")).minX - inset } action: { x in
                     if abs(listContentX - x) > 0.5 { listContentX = x }
                 }
         }
     }
 
     /// The row that opens a chat's finished agents, and folds them again.
-    private func kidFoldContent(_ tab: HerdrTab, count: Int) -> some View {
+    private func kidFoldContent(_ tab: HerdrTab, count: Int, inset: CGFloat = 0) -> some View {
         let unfolded = kidsOpen.contains(tab.id)
         return KidFoldRow(count: count, open: unfolded) {
             withAnimation(reduceMotion ? nil : Motion.enter) {
@@ -2054,9 +2178,18 @@ struct AgentsHomeView: View {
             }
         }
         .padding(.horizontal, rowInset)
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("herdrList")).minX } action: { x in
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("herdrList")).minX - inset } action: { x in
             if abs(listContentX - x) > 0.5 { listContentX = x }
         }
+    }
+
+    /// A folder of the Tree style.
+    private func folderContent(_ folder: FolderTree, _ state: AgentLine.FolderState, inset: CGFloat) -> some View {
+        AgentFolderRow(folder: folder, open: state.open, status: state.status) { toggleFolder(folder.key) }
+            .padding(.horizontal, rowInset)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("herdrList")).minX - inset } action: { x in
+                if abs(listContentX - x) > 0.5 { listContentX = x }
+            }
     }
 
     /// Distance from the List cell's leading edge to a top-level row's content.
@@ -2067,17 +2200,23 @@ struct AgentsHomeView: View {
     }
 
     @ViewBuilder
-    private func treeRowBackground(route: String?, role: KidTreeRole?, foldKey: String? = nil, measureCell: Bool = false) -> some View {
+    private func treeRowBackground(route: String?, role: KidTreeRole?, depth: Int = 0, foldKey: String? = nil, measureCell: Bool = false) -> some View {
         let hidden = foldKey.map { folds.hidden($0) } ?? false
-        if let role {
+        if role != nil || depth > 0 || measureCell {
             ZStack {
+                if depth > 0 {
+                    FolderGuides(depth: depth, leadX: treeLeadX)
+                        .stroke(Theme.Text.tertiary.opacity(0.35), lineWidth: 1)
+                }
                 if let route {
                     rowBackground(route)
                 } else {
                     Color.clear
                 }
-                KidTreeLine(role: role, leadX: treeLeadX)
-                    .opacity(hidden ? 0 : 1)
+                if let role {
+                    KidTreeLine(role: role, leadX: treeLeadX + CGFloat(depth) * AgentFolderRow.step)
+                        .opacity(hidden ? 0 : 1)
+                }
             }
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("herdrList")).minX } action: { x in
                 if measureCell, abs(listCellX - x) > 0.5 { listCellX = x }
@@ -2244,7 +2383,7 @@ struct AgentsHomeView: View {
     }
 
     private func menuShown(_ snapshot: HerdrSnapshot) -> Bool {
-        workspaceID == nil && (snapshot.workspaces.count > 1 || app.agentComputers.count > 1)
+        workspaceID == nil && (snapshot.workspaces.count > 1 && !treeOn || app.agentComputers.count > 1)
     }
 
     @ViewBuilder
@@ -2261,15 +2400,17 @@ struct AgentsHomeView: View {
                 Label("All Computers", systemImage: "square.stack").tag("")
                 ForEach(computers, id: \.id) { Label($0.title, systemImage: "desktopcomputer").tag($0.id) }
             }
-            Divider()
+            if !treeOn { Divider() }
         }
-        Picker("Space", selection: Binding(get: { current(snapshot)?.id ?? "" }, set: { id in
-            withAnimation(Motion.snappy) { selected = id }
-        })) {
-            Text("All").tag("")
-            ForEach(snapshot.workspaces(sortedBy: spaceSort, pinned: pinnedWorkspaceIDs)) { ws in
-                spaceRow(ws, machine: fleet?.machine(of: ws, in: snapshot) ?? ws.machine, waiting: snapshot.panes.filter { $0.workspaceID == ws.id && $0.agentStatus == .blocked }.count, pinned: isWorkspacePinned(ws))
-                    .tag(ws.id)
+        if !treeOn {
+            Picker("Space", selection: Binding(get: { current(snapshot)?.id ?? "" }, set: { id in
+                withAnimation(Motion.snappy) { selected = id }
+            })) {
+                Text("All").tag("")
+                ForEach(snapshot.workspaces(sortedBy: spaceSort, pinned: pinnedWorkspaceIDs)) { ws in
+                    spaceRow(ws, machine: fleet?.machine(of: ws, in: snapshot) ?? ws.machine, waiting: snapshot.panes.filter { $0.workspaceID == ws.id && $0.agentStatus == .blocked }.count, pinned: isWorkspacePinned(ws))
+                        .tag(ws.id)
+                }
             }
         }
     }
@@ -2480,10 +2621,13 @@ struct AgentsHomeView: View {
                 gamesShown = true
             }
         }))
-        rows.append(AttachMenuItem(title: byWorkspace ? String(localized: "Group by Status") : String(localized: "Group by Workspace"),
-                                   image: byWorkspace ? "circle.dotted" : "square.stack", startsGroup: true) { byWorkspace.toggle() })
-        if workspaceID == nil, snapshot.workspaces.count > 1 {
-            rows.append(AttachMenuItem(title: String(localized: "Workspace Style"), image: workspaceStyle.icon, children: WorkspaceStyle.allCases.map { style in
+        // The tree is a grouping of its own.
+        if !treeOn {
+            rows.append(AttachMenuItem(title: byWorkspace ? String(localized: "Group by Status") : String(localized: "Group by Workspace"),
+                                       image: byWorkspace ? "circle.dotted" : "square.stack", startsGroup: true) { byWorkspace.toggle() })
+        }
+        if workspaceID == nil, snapshot.workspaces.count > 1 || treeOn {
+            rows.append(AttachMenuItem(title: String(localized: "Workspace Style"), image: workspaceStyle.icon, startsGroup: treeOn, children: WorkspaceStyle.allCases.map { style in
                 AttachMenuItem(title: style.title, image: style.icon, checked: style == workspaceStyle) {
                     withAnimation(Motion.snappy) { workspaceStyle = style }
                 }
@@ -2678,7 +2822,7 @@ struct AgentsHomeView: View {
     }
 
     /// The chosen workspace while it still exists.
-    private func current(_ snapshot: HerdrSnapshot) -> HerdrWorkspace? { snapshot.workspace(workspaceID ?? selected) }
+    private func current(_ snapshot: HerdrSnapshot) -> HerdrWorkspace? { treeOn ? nil : snapshot.workspace(workspaceID ?? selected) }
 
     private func shown(_ snapshot: HerdrSnapshot) -> [HerdrWorkspace] { current(snapshot).map { [$0] } ?? snapshot.workspaces(sortedBy: spaceSort, pinned: pinnedWorkspaceIDs) }
 
@@ -2712,6 +2856,9 @@ struct AgentsHomeView: View {
             WorkspaceBar(snapshot: snapshot, selected: $selected, muted: fleet?.muted ?? [], pinned: pinnedWs, inset: boxGutter, machine: machine) { workspaceMenu($0) }
         case .cards:
             WorkspaceCards(faces: WorkspaceFace.all(snapshot, muted: fleet?.muted ?? [], sort: spaceSort, pinned: pinnedWs, icons: fleet?.workspaceIcons ?? [:], machine: machine), selected: $selected, inset: boxGutter, placement: cardsAsRows(snapshot) ? cardsPlacement : .header, links: links) { workspaceMenu($0) }
+        case .tree:
+            // The folders are the list itself (treeSection).
+            EmptyView()
         case .deck:
             WorkspaceDeck(faces: WorkspaceFace.all(snapshot, muted: fleet?.muted ?? [], sort: spaceSort, pinned: pinnedWs, machine: machine), selected: $selected, inset: boxGutter) { workspaceMenu($0) }
         }
@@ -3039,6 +3186,8 @@ private struct TabRow: View {
     var offline = false
     /// Promote non-blocked row to Working when a Herdr Lead has working children.
     var workingOverride = false
+    /// It stands under its folder's row, which says where it is.
+    var placed = false
 
     private var status: AgentStatus {
         let s = snapshot.status(of: tab)
@@ -3108,9 +3257,9 @@ private struct TabRow: View {
 
             HStack(spacing: 4) {
                 AgentGlyph(agent: lead?.agent)
-                if let computer {
+                if let tag = computerTag {
                     // A quiet tag: whose agent it is, before what it does.
-                    Text(offline ? String(localized: "\(computer) · offline") : computer)
+                    Text(tag)
                         .fontWeight(.medium)
                         .lineLimit(1)
                         .layoutPriority(1)
@@ -3133,6 +3282,14 @@ private struct TabRow: View {
         .animation(Motion.snappy, value: note)
     }
 
+    /// Its folder already says which computer it's on, but not that it's
+    /// away.
+    private var computerTag: String? {
+        if placed { return offline ? String(localized: "offline") : nil }
+        guard let computer else { return nil }
+        return offline ? String(localized: "\(computer) · offline") : computer
+    }
+
     private func subtitle(_ pane: HerdrPane?, count: Int) -> String {
         var parts: [String] = []
         // What the chat is about, unless the title already says it; then
@@ -3142,8 +3299,10 @@ private struct TabRow: View {
         } else if let pane, let t = pane.title, !t.isEmpty, t != tab.label, t != title, !pane.titleIsAgentName, pane.topicTitle != title {
             parts.append(t)
         }
-        if let cwd = pane?.shortCwd { parts.append(cwd) }
+        if !placed, let cwd = pane?.shortCwd { parts.append(cwd) }
         if count > 1 { parts.append(String(localized: "\(count) panes")) }
+        // Its agent's mark isn't left alone on the line.
+        if parts.isEmpty, let pane, let name = pane.agent != nil ? pane.agentName : pane.shortCwd { parts.append(name) }
         return parts.joined(separator: " · ")
     }
 }
@@ -3153,11 +3312,11 @@ private extension View {
     /// keeping a nested fold-summary row's top separator hidden so it never
     /// cuts across the parent-child tree trunk.
     @ViewBuilder
-    func foldingRowIf(_ folds: SectionFolds, _ key: String?, hideTopSeparator: Bool = false) -> some View {
+    func foldingRowIf(_ folds: SectionFolds, _ key: String?, hideTopSeparator: Bool = false, ruled: Bool = true) -> some View {
         let hidden = key.map { folds.hidden($0) } ?? false
         opacity(hidden ? 0 : 1)
-            .listRowSeparator(hidden || hideTopSeparator ? .hidden : .automatic, edges: .top)
-            .listRowSeparator(hidden ? .hidden : .automatic, edges: .bottom)
+            .listRowSeparator(hidden || hideTopSeparator || !ruled ? .hidden : .automatic, edges: .top)
+            .listRowSeparator(hidden || !ruled ? .hidden : .automatic, edges: .bottom)
             .allowsHitTesting(!hidden)
     }
 }
@@ -3304,6 +3463,94 @@ private struct KidFoldRow: View {
         .buttonStyle(.plain)
         .accessibilityValue(open ? "Expanded" : "Collapsed")
         .accessibilityIdentifier("agentsKidFold")
+    }
+}
+
+/// A folder of the Tree style: opens and closes in place. Closed, it says
+/// how many chats it holds, and whether one waits on you or works.
+struct AgentFolderRow: View {
+    let folder: FolderTree
+    let open: Bool
+    var status: AgentStatus?
+    let toggle: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// How far in each level stands.
+    static let step: CGFloat = 20
+    /// The folder's mark, whose middle the line down to its rows hangs from.
+    static let icon: CGFloat = 20
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 8) {
+                Image(systemName: !folder.machine.isEmpty ? "desktopcomputer" : open ? "folder" : "folder.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.Text.secondary)
+                    .frame(width: Self.icon)
+                Text(folder.name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.Text.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
+                if !open {
+                    if status == .working {
+                        AgentWorkingIndicator()
+                    } else if let status {
+                        AgentStatusDot(status: status)
+                    }
+                    Text("\(folder.count)")
+                        .font(.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.Text.secondary)
+                }
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.Text.tertiary)
+                    .rotationEffect(.degrees(open ? 0 : -90))
+                    .animation(reduceMotion ? nil : .timingCurve(0.23, 1, 0.32, 1, duration: 0.2), value: open)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(folder.name)
+        .accessibilityValue(open ? "Expanded" : "Collapsed")
+        .accessibilityIdentifier("agentsFolder")
+    }
+}
+
+/// The faint lines down from the folders a row is in, drawn behind it from
+/// edge to edge so that rows meet with no gap.
+private struct FolderGuides: Shape {
+    let depth: Int
+    let leadX: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for level in 0..<depth {
+            let x = leadX + CGFloat(level) * AgentFolderRow.step + AgentFolderRow.icon / 2
+            path.move(to: CGPoint(x: x, y: rect.minY))
+            path.addLine(to: CGPoint(x: x, y: rect.maxY))
+        }
+        return path
+    }
+}
+
+/// The last tree made: herdr's state changes about once a second while
+/// agents work, and their folders hardly ever.
+private final class FolderTreeMemo {
+    private var rows: [FolderTree.Row] = []
+    private var spaces: [FolderTree.Space] = []
+    private var byName = false
+    private var made = FolderTree()
+
+    func tree(_ rows: [FolderTree.Row], _ spaces: [FolderTree.Space], byName: Bool) -> FolderTree {
+        if rows != self.rows || spaces != self.spaces || byName != self.byName {
+            (self.rows, self.spaces, self.byName) = (rows, spaces, byName)
+            made = FolderTree.of(rows, spaces: spaces, byName: byName)
+        }
+        return made
     }
 }
 
@@ -4438,16 +4685,32 @@ struct AgentLine: Identifiable {
         case chat
         case kid(HerdrPane, KidTreeRole)
         case fold
+        /// A folder of the Tree style, which has no chat of its own.
+        case folder(FolderTree, FolderState)
+    }
+
+    struct FolderState {
+        var open: Bool
+        /// What a closed folder holds that matters: waiting, else working.
+        var status: AgentStatus?
     }
 
     let id: String
     let tab: HerdrTab
     let kids: KidVisibility
     let kind: Kind
+    /// How deep it stands in the Tree style; nil in every other list.
+    var depth: Int?
 
     var isChat: Bool { if case .chat = kind { true } else { false } }
     var isFold: Bool { if case .fold = kind { true } else { false } }
     var kid: HerdrPane? { if case .kid(let pane, _) = kind { pane } else { nil } }
+
+    private static let noTab = HerdrTab(.object(["tab_id": .string(""), "workspace_id": .string("")]))
+
+    static func folder(_ folder: FolderTree, _ state: FolderState, depth: Int) -> AgentLine? {
+        noTab.map { AgentLine(id: "folder:" + folder.key, tab: $0, kids: .empty, kind: .folder(folder, state), depth: depth) }
+    }
 
     /// The chat's row, then its agents' and the one that opens the rest.
     static func of(_ tab: HerdrTab, id: String, kids: KidVisibility) -> [AgentLine] {

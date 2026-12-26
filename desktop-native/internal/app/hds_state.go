@@ -170,6 +170,8 @@ type hdsState struct {
 	// grouping instead; the Working and Settled sections fold; pinTab is
 	// the open conversation, kept in pinSec while it stays open.
 	byWorkspace bool
+	// tree is the Tree style's folders (hds_tree.go).
+	tree hdsTreeState
 	// wsStyle is how the workspace filter looks (hds_wsstyle.go): chips,
 	// cards or deck; wsCardsOpen shows every card; deckDX is a swipe so far.
 	wsStyle     string

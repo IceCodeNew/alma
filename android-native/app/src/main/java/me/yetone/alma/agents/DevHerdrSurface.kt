@@ -4,7 +4,7 @@
 // (t1, p1, w1…) over other work; one ending in "!" doesn't answer, its last
 // state kept. ALMA_DEV_HERDR_GROUP=1 lists by workspace;
 // ALMA_DEV_HERDR_COMPUTER=<pairing id> filters to one computer;
-// ALMA_DEV_HERDR_STYLE=chips|cards|deck picks the workspace style.
+// ALMA_DEV_HERDR_STYLE=chips|cards|deck|tree picks the workspace style.
 // ALMA_DEV_HERDR_AGYCRON=1 adds an idle agy chat with a cron job waiting
 // (its loop mark). ALMA_DEV_HERDR_SPLIT=1 shows the app's own home (on a
 // tablet the split view, ALMA_DEV_PANE opening a page beside the list).
@@ -331,9 +331,12 @@ internal object DevHerdrFixture {
     /** The computer on screen. */
     fun here(): HerdrSnapshot {
         // ALMA_DEV_HERDR_SPACES=1: a computer with many workspaces, for the
-        // workspace styles (chips, cards, deck), as on iOS.
-        val many = if (DevFlags.env("ALMA_DEV_HERDR_SPACES") == "1")
-            listOf("nextai-translator", "x-rewind", "x-hands", "naive-ai", "glean", "airpods", "cumora").mapIndexed { i, n -> "w${i + 3}" to n }
+        // workspace styles (chips, cards, deck), as on iOS; =deep has them in
+        // folders in folders, for the Tree style.
+        val many = if (DevFlags.env("ALMA_DEV_HERDR_SPACES") in listOf("1", "deep"))
+            listOf("nextai-translator", "x-rewind", "x-hands", "naive-ai", "glean", "airpods", "cumora")
+                .zip(if (DevFlags.env("ALMA_DEV_HERDR_SPACES") == "deep") listOf("lab/", "lab/x/", "lab/x/", "work/", "work/", "", "work/airpods/") else List(7) { "" })
+                .mapIndexed { i, (n, over) -> "w${i + 3}" to over + n }
         else emptyList()
         return snapshot(
             listOf("w1" to "alma", "w2" to "magpie") + many,

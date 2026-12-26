@@ -6872,6 +6872,7 @@
             "wsStyleCards": "カード",
             "wsStyleDeck": "デッキ",
             "wsStyleDropdown": "ドロップダウン",
+            "wsStyleTree": "ツリー",
             "filterWorkspaces": "ワークスペースを絞り込む…",
             "noMatchingWorkspaces": "一致するワークスペースはありません",
             "useDropdownStyle": "ドロップダウンに切り替え",

@@ -395,6 +395,8 @@
 "OK" = "好";
 "Off" = "关";
 "Offline" = "离线";
+"offline" = "离线";
+"%@ · offline" = "%@ · 离线";
 "Online" = "在线";
 "On" = "开";
 "On your computer, open Alma → Settings → Remote Access." = "在电脑上打开 Alma → 设置 → 远程访问。";
@@ -1667,6 +1669,7 @@
 "Chips" = "标签";
 "Cards" = "卡片";
 "Deck" = "牌堆";
+"Tree" = "树状";
 "Show Less" = "收起";
 "%lld More" = "更多 %lld 个";
 "All Workspaces" = "全部工作区";

@@ -6936,6 +6936,7 @@
             "wsStyleCards": "Cards",
             "wsStyleDeck": "Deck",
             "wsStyleDropdown": "Dropdown",
+            "wsStyleTree": "Tree",
             "filterWorkspaces": "Filter workspaces…",
             "noMatchingWorkspaces": "No matching workspaces",
             "useDropdownStyle": "Switch to dropdown",

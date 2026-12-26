@@ -6921,6 +6921,7 @@
             "wsStyleCards": "卡片",
             "wsStyleDeck": "牌堆",
             "wsStyleDropdown": "下拉框",
+            "wsStyleTree": "树状",
             "filterWorkspaces": "筛选工作区…",
             "noMatchingWorkspaces": "没有匹配的工作区",
             "useDropdownStyle": "切换为下拉框样式",
