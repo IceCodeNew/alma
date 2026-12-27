@@ -1456,16 +1456,24 @@ export async function rebase(workspacePath: string, onto: string): Promise<{ suc
     }
 }
 
+// The folder that holds a stopped rebase, or null. Git says where it is: a
+// worktree's .git is a file, and its folder is in the main repository.
+async function rebaseDir(workspacePath: string): Promise<string | null> {
+    try {
+        const output = await runGit(workspacePath, ['rev-parse', '--git-path', 'rebase-merge', '--git-path', 'rebase-apply']);
+        const dirs = output
+            .split('\n')
+            .filter(Boolean)
+            .map(p => path.resolve(workspacePath, p));
+        return dirs.find(p => fs.existsSync(p)) ?? null;
+    } catch {
+        return null;
+    }
+}
+
 // Check if a rebase is in progress
 export async function isRebaseInProgress(workspacePath: string): Promise<boolean> {
-    try {
-        // Check for rebase directory
-        const rebaseMergeExists = fs.existsSync(path.join(workspacePath, '.git', 'rebase-merge'));
-        const rebaseApplyExists = fs.existsSync(path.join(workspacePath, '.git', 'rebase-apply'));
-        return rebaseMergeExists || rebaseApplyExists;
-    } catch {
-        return false;
-    }
+    return (await rebaseDir(workspacePath)) !== null;
 }
 
 // Get list of conflicted files
@@ -1550,7 +1558,8 @@ export async function resolveConflict(workspacePath: string, filePath: string, r
 // Continue the rebase after resolving conflicts
 export async function continueRebase(workspacePath: string): Promise<{ success: boolean; hasMoreConflicts: boolean; error?: string }> {
     try {
-        await runGit(workspacePath, ['rebase', '--continue']);
+        // Continuing commits, and git would open an editor for the message.
+        await runGit(workspacePath, ['-c', 'core.editor=:', 'rebase', '--continue']);
         return { success: true, hasMoreConflicts: false };
     } catch (error) {
         const errorMsg = error instanceof Error ? error.message : '';
@@ -1574,17 +1583,8 @@ export async function skipRebaseCommit(workspacePath: string): Promise<void> {
 // Get the current rebase progress
 export async function getRebaseProgress(workspacePath: string): Promise<{ current: number; total: number } | null> {
     try {
-        const rebaseMergePath = path.join(workspacePath, '.git', 'rebase-merge');
-        const rebaseApplyPath = path.join(workspacePath, '.git', 'rebase-apply');
-
-        let basePath = '';
-        if (fs.existsSync(rebaseMergePath)) {
-            basePath = rebaseMergePath;
-        } else if (fs.existsSync(rebaseApplyPath)) {
-            basePath = rebaseApplyPath;
-        } else {
-            return null;
-        }
+        const basePath = await rebaseDir(workspacePath);
+        if (!basePath) return null;
 
         const msgNumPath = path.join(basePath, 'msgnum');
         const endPath = path.join(basePath, 'end');

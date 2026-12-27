@@ -957,12 +957,12 @@ func (s *Service) rebaseStatus(w http.ResponseWriter, r *http.Request, _ []byte,
 	if err != nil || g == nil {
 		return err
 	}
-	in := g.rebaseInProgress()
+	dir := g.rebaseDir()
 	var progress any
-	if in {
-		progress = g.rebaseProgress()
+	if dir != "" {
+		progress = g.rebaseProgress(dir)
 	}
-	httpx.JSON(w, r, 200, obj("inProgress", in, "progress", progress))
+	httpx.JSON(w, r, 200, obj("inProgress", dir != "", "progress", progress))
 	return nil
 }
 
@@ -1026,7 +1026,8 @@ func (s *Service) rebaseContinue(w http.ResponseWriter, r *http.Request, _ []byt
 	if err != nil || g == nil {
 		return err
 	}
-	res, err := g.rebaseResult("hasMoreConflicts", "rebase", "--continue")
+	// Continuing commits, and git would open an editor for the message.
+	res, err := g.rebaseResult("hasMoreConflicts", "-c", "core.editor=:", "rebase", "--continue")
 	if err != nil {
 		return fail(w, r, "", err)
 	}

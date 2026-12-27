@@ -33,6 +33,8 @@ func TestG388FakeSSH(t *testing.T) {
 	fmt.Fprintln(f, script)
 	f.Close()
 	switch {
+	case strings.Contains(script, "--git-path"):
+		fmt.Print(".git/rebase-merge\n.git/rebase-apply\n")
 	case strings.Contains(script, "--diff-filter=U"):
 		fmt.Print("a.txt\n")
 	case strings.Contains(script, ":2:a.txt"):
@@ -115,7 +117,7 @@ func TestG388RemoteRebase(t *testing.T) {
 		t.Errorf("abort %s", got)
 	}
 	b, _ := os.ReadFile(logPath)
-	for _, want := range []string{"git add -- a.txt\n", "git rebase --continue\n", "git rebase --abort\n"} {
+	for _, want := range []string{"git add -- a.txt\n", "git -c core.editor=: rebase --continue\n", "git rebase --abort\n"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("ssh log %q lacks %q", b, want)
 		}

@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { commit, getBranches, resolveConflict } from './gitService';
+import { commit, continueRebase, getBranches, getRebaseProgress, isRebaseInProgress, rebase, resolveConflict } from './gitService';
 
 let tmp: string;
 let repo: string;
@@ -72,6 +72,41 @@ describe('getBranches', () => {
         // A slash in a local branch name must not make it look remote.
         expect(byName['feature/x']).toMatchObject({ remote: false });
         expect(byName['origin/main']).toMatchObject({ remote: true });
+    });
+});
+
+describe('rebase in a worktree', () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('is reported and continues through each conflict with no editor to open', async () => {
+        vi.stubEnv('TERM', 'dumb');
+        for (const name of ['GIT_EDITOR', 'VISUAL', 'EDITOR']) vi.stubEnv(name, undefined);
+        const main = path.join(tmp, 'rebase');
+        const worktree = path.join(tmp, 'rebase-worktree');
+        const commitText = (dir: string, text: string) => {
+            fs.writeFileSync(path.join(dir, 'a.txt'), text);
+            git(dir, 'add', 'a.txt');
+            git(dir, 'commit', '-q', '-m', text);
+        };
+        git(tmp, 'init', '-q', main);
+        git(main, 'config', 'user.email', 'test@example.invalid');
+        git(main, 'config', 'user.name', 'Alma Test');
+        commitText(main, 'base\n');
+        git(main, 'worktree', 'add', '-q', '-b', 'topic', worktree);
+        commitText(main, 'main\n');
+        commitText(worktree, 'one\n');
+        commitText(worktree, 'two\n');
+
+        expect(await isRebaseInProgress(worktree)).toBe(false);
+        expect(await rebase(worktree, 'main')).toEqual({ success: false, hasConflicts: true });
+        expect(await isRebaseInProgress(worktree)).toBe(true);
+        expect(await getRebaseProgress(worktree)).toEqual({ current: 1, total: 2 });
+        await resolveConflict(worktree, 'a.txt', 'main and one\n');
+        expect(await continueRebase(worktree)).toEqual({ success: false, hasMoreConflicts: true });
+        expect(await getRebaseProgress(worktree)).toEqual({ current: 2, total: 2 });
+        await resolveConflict(worktree, 'a.txt', 'main and two\n');
+        expect(await continueRebase(worktree)).toEqual({ success: true, hasMoreConflicts: false });
+        expect(await isRebaseInProgress(worktree)).toBe(false);
     });
 });
 
