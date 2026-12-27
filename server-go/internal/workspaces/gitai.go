@@ -481,10 +481,10 @@ func conflictTargets(root string, files []any) bool {
 
 // applyResolution is gitService.resolveConflict; the error is Node's
 // thrown message.
-func applyResolution(g *git, root, filePath, content string) (error, bool) {
+func applyResolution(g *git, filePath, content string) (error, bool) {
 	if g.rfs != nil {
 		// A remote workspace (G389): written through its host daemon.
-		full, ok := remoteEntry(root, filePath, false)
+		full, ok := remoteEntry(g.cwd, filePath, false)
 		if !ok {
 			return errors.New("Access denied: path traversal detected"), true
 		}
@@ -496,11 +496,11 @@ func applyResolution(g *git, root, filePath, content string) (error, bool) {
 		}
 		return nil, true
 	}
-	full, inside, unsure := containedPath(root, filePath, false, followAll)
+	full, inside, unsure := containedPath(g.cwd, filePath, false, followAll)
 	if unsure {
 		return nil, false
 	}
-	if !inside || isRoot(root, full) {
+	if !inside || isRoot(g.cwd, full) {
 		return errors.New("Access denied: path traversal detected"), true
 	}
 	if err := os.WriteFile(full, []byte(content), 0o666); err != nil {
@@ -557,7 +557,7 @@ func (s *Service) resolveConflictAI(w http.ResponseWriter, r *http.Request, raw 
 		return nil
 	}
 	content, _ := res.Val("resolvedContent").(string)
-	if err, ok := applyResolution(g, ws.Path(), filePath, content); !ok {
+	if err, ok := applyResolution(g, filePath, content); !ok {
 		return errDefer
 	} else if err != nil {
 		httpx.Error(w, r, 500, errorMessage(err, "Failed to resolve conflict with AI"))
@@ -613,7 +613,7 @@ func (s *Service) resolveAllConflictsAI(w http.ResponseWriter, r *http.Request, 
 			continue
 		}
 		path, _ := res.Val("filePath").(string)
-		if err, ok := applyResolution(g, ws.Path(), path, content); !ok {
+		if err, ok := applyResolution(g, path, content); !ok {
 			return errDefer
 		} else if err != nil {
 			httpx.Error(w, r, 500, errorMessage(err, "Failed to resolve conflicts with AI"))
