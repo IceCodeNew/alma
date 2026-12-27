@@ -2,7 +2,7 @@
 const MAX_NAME_BYTES = 100;
 const MAX_INSTRUCTIONS = 4000;
 
-function validName(s: string): boolean {
+export function validName(s: string): boolean {
     if (!s || Buffer.byteLength(s) > MAX_NAME_BYTES || s === '@' || s.startsWith('-') || s.endsWith('.')) return false;
     if (s.includes('..') || s.includes('@{') || /[\p{Cc}\p{Cs} ~^:?*[\\]/u.test(s)) return false;
     return s.split('/').every(part => part && !part.startsWith('.') && !part.endsWith('.lock'));

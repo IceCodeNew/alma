@@ -1,10 +1,11 @@
 import { execFile, spawn, type ChildProcess } from 'child_process';
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { resolveHostIdForPath, buildRemoteGitArgs } from './remote/remoteHostService';
 import { realPathWithin } from './pathContainment';
 import { wslGitEnv } from './workspaceResolvePath';
-import type { GitPrefs } from './gitPrefs';
+import { validName, type GitPrefs } from './gitPrefs';
 
 // Types
 export type GitFileStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'copied' | 'untracked' | 'ignored' | 'conflicted';
@@ -22,6 +23,10 @@ export interface GitStatus {
     upstream: string | null;
     ahead: number;
     behind: number;
+    // The remote branch that ahead and behind count against. Absent when they
+    // count against the upstream, which can be the base branch.
+    pushRemote?: string;
+    pushBranch?: string;
     staged: GitFileChange[];
     unstaged: GitFileChange[];
     conflicted: GitFileChange[];
@@ -72,18 +77,28 @@ export interface GitDiffHunk {
     content: string;
 }
 
-// Ends git with the hooks and transports it started.
+const KILL_GRACE_MS = 500;
+
+// Ends git with the hooks and transports it started. A hook gets a moment to
+// clean up after SIGTERM; what is left of the group then gets SIGKILL.
 function killGit(git: ChildProcess): void {
     if (process.platform === 'win32') {
         // taskkill finds the others through git, so git must still be there.
         execFile('taskkill', ['/pid', String(git.pid), '/f', '/t'], { windowsHide: true }, () => git.kill('SIGKILL'));
         return;
     }
-    try {
-        process.kill(-git.pid!, 'SIGTERM');
-    } catch {
-        /* already gone */
-    }
+    const group = -git.pid!;
+    const deadline = Date.now() + KILL_GRACE_MS;
+    const end = (signal: NodeJS.Signals | 0) => {
+        try {
+            process.kill(group, signal);
+        } catch {
+            // Nothing left. Never signal this id again: the system can reuse it.
+            return;
+        }
+        if (signal !== 'SIGKILL') setTimeout(() => end(Date.now() < deadline ? 0 : 'SIGKILL'), 50);
+    };
+    end('SIGTERM');
     git.kill('SIGKILL');
 }
 
@@ -122,7 +137,7 @@ async function runGitWithAllowedExitCodes(cwd: string, args: string[], allowedEx
                 // with git's own exit code.
                 gitProcess.stdout.destroy();
                 gitProcess.stderr.destroy();
-                if (gitProcess.exitCode !== null) return;
+                if (gitProcess.exitCode !== null || gitProcess.signalCode !== null) return;
                 killGit(gitProcess);
                 reject(new Error(`Git command timed out after ${timeoutMs}ms: git ${args.join(' ')}`));
             }, timeoutMs);
@@ -493,14 +508,15 @@ export async function getStatus(workspacePath: string, remoteSetting?: string): 
         // Priority: 1) origin/<branch> if it exists (for PR push status)
         //           2) upstream as fallback (for non-pushed branches)
         let remoteRef: string | null = null;
-        // With the remote setting on, compare with where push takes the branch.
-        const defaultRemote = branch
-            ? ((await branchRemote(workspacePath, branch, remoteSetting).catch(() => null)) ?? (await getDefaultRemote(workspacePath, remoteSetting)))
-            : null;
+        let comparedTarget: Pick<GitStatus, 'pushRemote' | 'pushBranch'> = {};
+        // A tracking ref can outlive its remote. Resolve the target just as push does.
+        const target = branch ? await pushTarget(workspacePath, `refs/heads/${branch}`, remoteSetting).catch(() => null) : null;
+        const defaultRemote = target?.remote;
 
-        // First, try to use origin/<branch> - this is what we care about for push status
-        if (branch && defaultRemote) {
-            const branchRef = `${defaultRemote}/${branch}`;
+        // A URL or an invalid destination has no remote-tracking branch.
+        if (branch && defaultRemote && validName(defaultRemote)) {
+            // In full: a local branch can be named origin/<branch> too.
+            const branchRef = `refs/remotes/${defaultRemote}/${branch}`;
             try {
                 await runGit(workspacePath, ['rev-parse', '--verify', branchRef], 3000);
                 remoteRef = branchRef;
@@ -524,6 +540,7 @@ export async function getStatus(workspacePath: string, remoteSetting?: string): 
                 console.log('[GitService] getStatus: rev-list result ahead=', newAhead, 'behind=', newBehind);
                 ahead = newAhead;
                 behind = newBehind;
+                if (defaultRemote && remoteRef !== upstream) comparedTarget = { pushRemote: defaultRemote, pushBranch: branch };
             } catch (err) {
                 console.error('[GitService] getStatus: rev-list failed:', err);
                 // rev-list failed, keep values from git status
@@ -536,6 +553,7 @@ export async function getStatus(workspacePath: string, remoteSetting?: string): 
             upstream,
             ahead,
             behind,
+            ...comparedTarget,
             staged,
             unstaged,
             conflicted,
@@ -608,10 +626,10 @@ export async function commit(
     message: string,
     prefs?: GitPrefs,
     usePushAfterCommitSetting?: unknown
-): Promise<GitCommit & { pushed?: boolean; pushError?: string }> {
+): Promise<GitCommit & { pushed?: boolean; pushError?: string; pushRemote?: string; pushSetUpstream?: boolean; pushTargetId?: string }> {
     // Older clients cannot display a push failure and only asked for a commit.
     const shouldPush = usePushAfterCommitSetting === true && prefs?.pushAfterCommit === true;
-    const deadline = Date.now() + 45_000;
+    const startedAt = Date.now();
     // null: the branch could not be read, which is not a detached HEAD.
     const ref = shouldPush ? await currentBranchRef(workspacePath).catch(() => null) : '';
     await runGit(workspacePath, ['commit', '-m', message]);
@@ -621,21 +639,24 @@ export async function commit(
     const [result] = await getLog(workspacePath, 1, 0, ref ?? '').catch(() => []);
     if (!result) throw new Error('The commit was saved locally, but Git could not read it back.');
     if (!shouldPush) return result;
+    let target: PushTarget | null = null;
     try {
         if (ref === null) throw new Error('Could not read the current branch');
         if (!ref || ref !== (await currentBranchRef(workspacePath))) {
             return { ...result, pushed: false, pushError: 'No branch is checked out or the branch changed during the commit.' };
         }
-        const args = await pushArgs(workspacePath, ref, prefs.defaultRemote);
-        if (args) {
-            const remaining = deadline - Date.now();
-            if (remaining <= 0) throw new Error('Push timed out');
-            await runGit(workspacePath, args, remaining);
+        target = await pushTarget(workspacePath, ref, prefs.defaultRemote);
+        if (target) {
+            await runGit(workspacePath, pushArgs(target.remote, ref, !target.own), remainingPushTime(startedAt));
         }
-        return { ...result, pushed: !!args };
+        return { ...result, pushed: !!target };
     } catch {
         // Git's stderr can include credentials in the remote URL.
-        return { ...result, pushed: false, pushError: 'The commit was saved locally. Push failed.' };
+        const failed = { ...result, pushed: false, pushError: 'The commit was saved locally. Push failed.' };
+        if (!target) return failed;
+        // What a retry needs to repeat this very push.
+        if (target.id) return { ...failed, pushTargetId: target.id };
+        return { ...failed, pushRemote: target.remote, pushSetUpstream: !target.own };
     }
 }
 
@@ -841,6 +862,9 @@ async function currentBranchRef(cwd: string): Promise<string> {
     return ref.startsWith('refs/heads/') ? ref.replace(/\r?\n$/, '') : '';
 }
 
+// An address without credentials: HTTPS, ssh://git@host/path or git@host:path.
+const PUSH_ADDRESS = /^(https:\/\/[a-z\d][a-z\d.-]*(:\d+)?\/|ssh:\/\/git@[a-z\d][a-z\d.-]*(:\d+)?\/|git@[a-z\d][a-z\d.-]*:)(?!-)[^\s\p{Cc}@?#\\]+$/iu;
+
 // The branch's own remote; '' without one. One git process reads all of it: the
 // Git panel asks for the status every few seconds. Git prints the keys in
 // lowercase except for the branch name, and of several values the last one
@@ -854,40 +878,95 @@ async function pushRemote(cwd: string, ref: string): Promise<string> {
         const [key, ...value] = entry.split('\n');
         config.set(key, value.join('\n').trim());
     }
-    const remote = config.get(`${branch}.pushremote`) || config.get('remote.pushdefault');
-    if (remote || config.get(`${branch}.merge`) !== ref) return remote || '';
-    const upstream = config.get(`${branch}.remote`) ?? '';
-    return upstream === '.' ? '' : upstream;
+    let remote = config.get(`${branch}.pushremote`) || config.get('remote.pushdefault') || '';
+    if (!remote && config.get(`${branch}.merge`) === ref && config.get(`${branch}.remote`) !== '.') remote = config.get(`${branch}.remote`) ?? '';
+    if (!remote) return '';
+    // gh pr checkout stores the address of a fork here. Git also takes a path, or
+    // an address with credentials.
+    if (!validName(remote) && !PUSH_ADDRESS.test(remote)) {
+        throw new Error("Git's push remote must be a remote name, or an HTTPS or git@ address without credentials.");
+    }
+    return remote;
 }
 
-// Where push takes the branch with the remote setting on: the branch's own
-// remote, else the setting's. null is the setting off, or a repository
-// without that remote.
+// Where push takes the branch: its own remote, else the setting's. null is
+// neither, or a repository without the setting's remote.
 export async function branchRemote(cwd: string, branch: string, preferred?: string): Promise<string | null> {
-    const remote = await preferredRemote(cwd, preferred);
-    return remote && ((await pushRemote(cwd, `refs/heads/${branch}`)) || remote);
+    return (await pushRemote(cwd, `refs/heads/${branch}`)) || (await preferredRemote(cwd, preferred));
+}
+
+interface PushTarget {
+    remote: string;
+    // Not one Alma selected. Those get the upstream set.
+    own: boolean;
+    // Only for an address from the Git config: its SHA-256. Clients get this, not
+    // the address.
+    id?: string;
+}
+
+// The remote the branch is pushed to; null in a repository without remotes.
+// Explicit repository settings take priority, and the remote a failed push was
+// for (`saved`) comes before those.
+async function pushTarget(cwd: string, ref: string, preferred?: string, saved?: string): Promise<PushTarget | null> {
+    if (!ref) throw new Error('No branch is checked out, so there is nothing to push.');
+    const own = saved || (await pushRemote(cwd, ref));
+    if (!saved && own && !validName(own)) return { remote: own, own: true, id: createHash('sha256').update(own).digest('hex') };
+    const remote = await selectRemote(cwd, own || preferred);
+    // Git would take a name it doesn't know for a path.
+    if (own && remote !== own) throw new Error('This repository does not have the remote to push to.');
+    return remote ? { remote, own: !!own } : null;
 }
 
 // A worktree can track origin/main. Even with push.default=upstream, push
-// its own branch, never the base. Explicit repository settings take priority.
-// A branch without a remote of its own always gets its upstream set.
-async function pushArgs(cwd: string, ref: string, preferred?: string, setUpstream = false): Promise<string[] | null> {
-    if (!ref) throw new Error('No branch is checked out, so there is nothing to push.');
-    const remote = await pushRemote(cwd, ref);
-    const target = remote || (await selectRemote(cwd, preferred));
-    if (!target) return null;
-    checkGitArgs(target);
-    return ['push', ...(remote && !setUpstream ? [] : ['-u']), '--', target, `${ref}:${ref}`];
+// its own branch, never the base.
+function pushArgs(remote: string, ref: string, setUpstream: boolean): string[] {
+    return ['push', ...(setUpstream ? ['-u'] : []), '--', remote, `${ref}:${ref}`];
 }
 
-// Push to remote
-export async function push(workspacePath: string, remote?: string, branch?: string, setUpstream: boolean = false, prefs?: GitPrefs): Promise<void> {
+// Branch and remote lookups count against the same budget as the push.
+function remainingPushTime(startedAt: number): number {
+    const remaining = startedAt + 45_000 - Date.now();
+    if (remaining <= 0) throw new Error('Push timed out');
+    return remaining;
+}
+
+// Push to remote. A retry names the full ref of the branch whose push failed
+// and the remote it was for, if there was one, or the id of the address:
+// neither a checkout nor changed settings may send the commit elsewhere.
+export async function push(
+    workspacePath: string,
+    remote?: string,
+    branch?: string,
+    setUpstream: boolean = false,
+    prefs?: GitPrefs,
+    retry: boolean = false,
+    targetId?: string
+): Promise<void> {
     checkGitArgs(remote, branch);
     if (branch?.startsWith('+')) throw new Error('Force push is not supported.');
-    if (!remote && !branch && (prefs?.pushAfterCommit || (await preferredRemote(workspacePath, prefs?.defaultRemote)))) {
-        const args = await pushArgs(workspacePath, await currentBranchRef(workspacePath), prefs?.defaultRemote, setUpstream);
-        if (args) {
-            await runGit(workspacePath, args);
+    if (retry) {
+        const startedAt = Date.now();
+        if (remote === null || (remote && !validName(remote))) throw new Error('Invalid git argument');
+        if (!branch || branch !== (await currentBranchRef(workspacePath))) {
+            throw new Error('The branch changed. Check out the branch with your commit, then push it.');
+        }
+        const target = await pushTarget(workspacePath, branch, prefs?.defaultRemote, remote);
+        if (!target) throw new Error('This repository has no remote. Add one, then push again.');
+        if (target.id !== targetId) throw new Error('The push remote in the Git config changed, so nothing was pushed.');
+        try {
+            await runGit(workspacePath, pushArgs(target.remote, branch, setUpstream), remainingPushTime(startedAt));
+        } catch (err) {
+            // Both stderr and the timeout error can include the configured address.
+            if (target.id) throw new Error('Push failed. Check the remote and try again.');
+            throw err;
+        }
+        return;
+    }
+    if (!remote && !branch && (await preferredRemote(workspacePath, prefs?.defaultRemote))) {
+        const ref = await currentBranchRef(workspacePath);
+        const target = await pushTarget(workspacePath, ref, prefs?.defaultRemote);
+        if (target) {
+            await runGit(workspacePath, pushArgs(target.remote, ref, setUpstream || !target.own));
             return;
         }
     }

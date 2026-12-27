@@ -1,7 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildCommitMessageInstructions } from './commitMessagePrompt';
 import { gitPrefs, gitSettingsError } from './gitPrefs';
@@ -183,10 +185,205 @@ describe('local Git workflows', () => {
         expect(git(repo, 'rev-list', '--count', 'HEAD')).toBe('2');
     });
 
-    // Commits with a pre-push hook and lets the 45 seconds for the push pass once
-    // the hook has made the file `ready`. Only the clock is fake: git, the hook
-    // and the pipes they hold are real. The hook writes its process ids to `pids`.
-    const commitPastTheLimit = async (hook: string) => {
+    it('retries only the original branch and remote after checkout and settings changes', async () => {
+        const origin = remote('origin');
+        const fork = remote('fork');
+        const before = git(repo, 'rev-parse', 'main');
+        git(repo, 'push', '-q', 'origin', 'main');
+        git(repo, 'checkout', '-qb', 'topic', 'origin/main');
+        git(repo, 'config', 'push.default', 'upstream');
+        git(origin, 'config', 'receive.hideRefs', 'refs/heads/topic');
+        stage('change');
+        const saved = await commit(repo, 'save', gitPrefs({ git: { pushAfterCommit: true } }), true);
+        expect(saved).toMatchObject({ pushed: false, pushRemote: 'origin', pushSetUpstream: true, pushError: expect.any(String) });
+        git(origin, 'config', '--unset', 'receive.hideRefs');
+        const settings = gitPrefs({ git: { defaultRemote: 'fork', pushAfterCommit: false } });
+        const retry = () => push(repo, saved.pushRemote, 'refs/heads/topic', saved.pushSetUpstream, settings, true);
+        git(repo, 'checkout', '-q', 'main');
+        await expect(retry()).rejects.toThrow();
+        expect(git(origin, 'show-ref', '--heads')).toBe(`${before} refs/heads/main`);
+        git(repo, 'checkout', '-q', 'topic');
+        git(repo, 'config', 'branch.topic.pushRemote', 'fork');
+        git(repo, 'remote', 'remove', 'origin');
+        await expect(retry()).rejects.toThrow();
+        git(repo, 'remote', 'add', 'origin', origin);
+        await retry();
+        expect(git(origin, 'rev-parse', 'topic')).toBe(saved.hash);
+        expect(git(origin, 'rev-parse', 'main')).toBe(before);
+        expect(git(fork, 'branch', '--list')).toBe('');
+        expect(git(repo, 'rev-list', '--count', 'HEAD')).toBe('2');
+        expect(git(repo, 'rev-parse', '--abbrev-ref', '@{u}')).toBe('origin/topic');
+    });
+
+    it('does not ask a retry to set the upstream of a branch with a push remote of its own', async () => {
+        const fork = remote('fork');
+        git(repo, 'config', 'branch.main.pushRemote', 'fork');
+        git(fork, 'config', 'receive.hideRefs', 'refs/heads/main');
+        stage('change');
+        expect(await commit(repo, 'save', prefs, true)).toMatchObject({ pushed: false, pushRemote: 'fork', pushSetUpstream: false });
+    });
+
+    // Clients send the missing name as '' or leave it out.
+    it.each([undefined, ''])('retries without an original remote (%j) only once a named remote exists', async name => {
+        stage('change');
+        const saved = await commit(repo, 'save', prefs, true);
+        expect(saved).not.toHaveProperty('pushRemote');
+        expect(saved).not.toHaveProperty('pushSetUpstream');
+        expect(saved).not.toHaveProperty('pushError');
+        const retry = (setUpstream: boolean) => push(repo, name, 'refs/heads/main', setUpstream, gitPrefs({}), true);
+        await expect(retry(true)).rejects.toThrow('no remote');
+        const fork = remote('fork');
+        const upstream = () => git(repo, 'for-each-ref', '--format=%(upstream:short)', 'refs/heads/main');
+        await retry(false);
+        expect(git(fork, 'rev-parse', 'main')).toBe(saved.hash);
+        expect(upstream()).toBe('');
+        await retry(true);
+        expect(upstream()).toBe('fork/main');
+    });
+
+    it('rejects paths, refspecs and short or missing branch names on retry', async () => {
+        const origin = remote('origin');
+        for (const [name, branch] of [
+            [origin, 'refs/heads/main'],
+            [`file://${origin}`, 'refs/heads/main'],
+            [null, 'refs/heads/main'],
+            [false, 'refs/heads/main'],
+            [0, 'refs/heads/main'],
+            [42, 'refs/heads/main'],
+            ['origin', 'refs/heads/main:refs/heads/other'],
+            ['origin', 'main'],
+            ['origin', undefined],
+        ] as [string, string][]) {
+            await expect(push(repo, name, branch, false, prefs, true), `${name} ${branch}`).rejects.toThrow();
+        }
+        expect(git(origin, 'branch', '--list')).toBe('');
+    });
+
+    it('never publishes to or returns a URL configured as a push remote', async () => {
+        const origin = remote('origin');
+        git(repo, 'config', 'branch.main.pushRemote', `file://${origin}`);
+        stage('change');
+        const saved = await commit(repo, 'save', prefs, true);
+        expect(saved).toMatchObject({ pushed: false, pushError: expect.any(String) });
+        expect(saved).not.toHaveProperty('pushRemote');
+        expect(saved).not.toHaveProperty('pushSetUpstream');
+        expect(JSON.stringify(saved)).not.toContain(origin);
+        // Create PR pushes to what this returns.
+        await expect(branchRemote(repo, 'main')).rejects.toThrow('must be a remote name');
+        expect(git(origin, 'branch', '--list')).toBe('');
+    });
+
+    // gh pr checkout stores the address of a fork like this.
+    it.each(['https://example.invalid/fork/app.git', 'git@example.invalid:fork/app.git', 'ssh://git@example.invalid/fork/app.git'])(
+        'pushes to %s from the Git config and retries only that address',
+        async url => {
+            const origin = remote('origin');
+            const fork = remote('fork');
+            git(repo, 'remote', 'remove', 'fork');
+            git(repo, 'config', `url.${fork}.insteadOf`, url);
+            git(repo, 'config', 'branch.main.remote', url);
+            git(repo, 'config', 'branch.main.merge', 'refs/heads/main');
+            git(repo, 'config', 'branch.main.pushRemote', url);
+            stage('one');
+            const first = await commit(repo, 'one', prefs, true);
+            expect(first.pushed).toBe(true);
+            expect(first).not.toHaveProperty('pushTargetId');
+            expect(git(fork, 'rev-parse', 'main')).toBe(first.hash);
+            git(fork, 'config', 'receive.hideRefs', 'refs/heads/main');
+            stage('two');
+            const saved = await commit(repo, 'two', prefs, true);
+            const id = createHash('sha256').update(url).digest('hex');
+            expect(saved).toMatchObject({ pushed: false, pushError: expect.any(String), pushTargetId: id });
+            expect(saved).not.toHaveProperty('pushRemote');
+            expect(saved).not.toHaveProperty('pushSetUpstream');
+            const status = await getStatus(repo, 'fork');
+            expect(status).not.toHaveProperty('pushRemote');
+            expect(JSON.stringify([saved, status])).not.toContain('fork/app');
+            expect(await branchRemote(repo, 'main')).toBe(url);
+            expect(await hasUnpushedCommits(repo, 'main', url)).toBe(true);
+            git(fork, 'config', '--unset', 'receive.hideRefs');
+            const retry = (name: string, targetId?: string) => push(repo, name, 'refs/heads/main', false, prefs, true, targetId);
+            await expect(retry('')).rejects.toThrow('changed');
+            await expect(retry(url)).rejects.toThrow('Invalid');
+            await expect(retry(url, id)).rejects.toThrow('Invalid');
+            await expect(retry('origin', id)).rejects.toThrow('changed');
+            for (const other of ['https://example.invalid/other.git', 'origin']) {
+                git(repo, 'config', 'branch.main.pushRemote', other);
+                await expect(retry('', id)).rejects.toThrow('changed');
+            }
+            expect(git(fork, 'rev-parse', 'main')).toBe(first.hash);
+            expect(git(origin, 'branch', '--list')).toBe('');
+            git(repo, 'config', 'branch.main.pushRemote', url);
+
+            // Git's stderr and the timeout's command line can both include the address.
+            const hook = path.join(repo, '.git', 'hooks', 'pre-push');
+            fs.writeFileSync(hook, '#!/bin/sh\ngit config --get branch.main.pushRemote | tee .git/rejected >&2\nexit 1\n', { mode: 0o755 });
+            const retryError = () => retry('', id).catch((err: Error) => err);
+            const refused = await retryError();
+            expect(fs.readFileSync(path.join(repo, '.git', 'rejected'), 'utf8').trim()).toBe(url);
+            const { result: timedOut, running } = await pushPastTheLimit('sleep 30 &\necho $$ $! > pids\ntouch ready\nwait\n', retryError);
+            const safeError = new Error('Push failed. Check the remote and try again.');
+            expect([refused, timedOut]).toEqual([safeError, safeError]);
+            expect(inspect([refused, timedOut])).not.toContain('fork/app');
+            expect(running).toEqual([]);
+            expect(git(fork, 'rev-parse', 'main')).toBe(first.hash);
+            fs.unlinkSync(hook);
+            await retry('', id);
+            expect(git(fork, 'rev-parse', 'main')).toBe(saved.hash);
+        }
+    );
+
+    it('takes no address with credentials, no path and no address from a request', async () => {
+        const fork = remote('fork');
+        for (const url of [
+            'https://user:secret@example.invalid/a.git',
+            'https://secret@example.invalid/a.git',
+            'https://example.invalid/a.git?token=secret',
+            'ssh://git:secret@example.invalid/a.git',
+            'http://example.invalid/a.git',
+            'git@-example.invalid:a.git',
+            fork,
+        ]) {
+            git(repo, 'config', '--add', `url.${fork}.insteadOf`, url);
+            git(repo, 'config', 'branch.main.pushRemote', url);
+            stage(url);
+            const saved = await commit(repo, 'save', prefs, true);
+            expect(saved, url).toMatchObject({ pushed: false, pushError: expect.any(String) });
+            expect(saved).not.toHaveProperty('pushRemote');
+            expect(saved).not.toHaveProperty('pushTargetId');
+            expect(JSON.stringify(saved)).not.toContain('secret');
+        }
+        const named = 'https://example.invalid/named.git';
+        git(repo, 'config', `remote.${named}.url`, fork);
+        await expect(push(repo, named, 'refs/heads/main', false, prefs, true)).rejects.toThrow('Invalid');
+        expect(git(fork, 'branch', '--list')).toBe('');
+    });
+
+    it('never replaces an explicit local push destination with the default remote', async () => {
+        const fork = remote('fork');
+        git(repo, 'push', 'fork', 'main');
+        const before = git(fork, 'rev-parse', 'main');
+        git(repo, 'config', 'branch.main.pushRemote', '.');
+        stage('local');
+        expect(await commit(repo, 'local', prefs, true)).toMatchObject({ pushed: false, pushError: expect.any(String) });
+        expect(await getStatus(repo, 'fork')).not.toHaveProperty('pushRemote');
+        await expect(push(repo, undefined, undefined, false, prefs)).rejects.toThrow();
+        expect(git(fork, 'rev-parse', 'main')).toBe(before);
+    });
+
+    it('keeps manual phone pushes on the configured Git refspec with auto-push enabled', async () => {
+        const origin = remote('origin');
+        git(repo, 'config', 'remote.origin.push', 'refs/heads/main:refs/heads/manual');
+        stage('change');
+        const settings = gitPrefs({ git: { pushAfterCommit: true } });
+        const saved = await commit(repo, 'save', settings);
+        await push(repo, undefined, undefined, false, settings);
+        expect(git(origin, 'show-ref', '--heads')).toBe(`${saved.hash} refs/heads/manual`);
+    });
+
+    // Advance the clock once the pre-push hook writes its process ids to `pids`
+    // and creates `ready`. Git, the hook and the pipes they hold are real.
+    const pushPastTheLimit = async (hook: string, start: () => Promise<unknown>) => {
         const realTimeout = setTimeout;
         const sleep = (ms: number) => new Promise<void>(done => realTimeout(done, ms));
         const running = () =>
@@ -202,28 +399,79 @@ describe('local Git workflows', () => {
                     }
                 });
         fs.writeFileSync(path.join(repo, '.git', 'hooks', 'pre-push'), `#!/bin/sh\ncd "${root}"\n${hook}`, { mode: 0o755 });
-        stage('new');
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
         try {
-            const saved = commit(repo, 'save', prefs, true);
+            const pending = start();
             while (!fs.existsSync(path.join(root, 'ready'))) await sleep(20);
             expect(running()).not.toEqual([]);
             vi.advanceTimersByTime(45_000);
-            const result = await Promise.race([saved, sleep(1500).then(() => 'still waiting for git')]);
+            fs.unlinkSync(path.join(root, 'ready'));
+            const result = await Promise.race([pending, sleep(1500).then(() => 'still waiting for git')]);
             await sleep(100);
-            return { result, running: running() };
+            const inGrace = running();
+            vi.advanceTimersByTime(1000);
+            await sleep(100);
+            return { result, inGrace, running: running() };
         } finally {
             vi.useRealTimers();
             for (const pid of running()) process.kill(Number(pid), 'SIGKILL');
         }
     };
 
-    it('stops a push whose hook hangs at 45 seconds, and what the hook started', async () => {
+    const commitPastTheLimit = (hook: string) => {
+        stage('new');
+        return pushPastTheLimit(hook, () => commit(repo, 'save', prefs, true));
+    };
+
+    it('stops a retry and its TERM-resistant hook and child at the push deadline', async () => {
         const fork = remote('fork');
-        const { result, running } = await commitPastTheLimit('sleep 30 &\necho $$ $! > pids\ntouch ready\nwait\n');
-        expect(result).toMatchObject({ hash: git(repo, 'rev-parse', 'HEAD'), pushed: false, pushError: expect.stringContaining('failed') });
+        const hook = 'trap "" TERM\nsleep 30 &\necho $$ $! > pids\ntouch ready\nwait\n';
+        const { result, inGrace, running } = await pushPastTheLimit(hook, () =>
+            push(repo, 'fork', 'refs/heads/main', false, prefs, true).catch((err: Error) => err.message)
+        );
+        expect(result).toContain('timed out after 45000ms');
+        expect(inGrace).toHaveLength(process.platform === 'win32' ? 0 : 2);
         expect(running).toEqual([]);
         expect(git(fork, 'branch', '--list')).toBe('');
+    });
+
+    it('lets a manual push finish after the retry deadline', async () => {
+        const fork = remote('fork');
+        const hook = 'echo $$ > pids\ntouch ready\nwhile test -f ready; do sleep 0.05; done\n';
+        const { result } = await pushPastTheLimit(hook, () => push(repo, 'fork', 'refs/heads/main', false, prefs));
+        expect(result).toBeUndefined();
+        expect(git(fork, 'rev-parse', 'main')).toBe(git(repo, 'rev-parse', 'HEAD'));
+    });
+
+    it('stops a push whose hook hangs at 45 seconds, and what the hook started', async () => {
+        const fork = remote('fork');
+        const { result, running, inGrace } = await commitPastTheLimit('sleep 30 &\necho $$ $! > pids\ntouch ready\nwait\n');
+        expect(result).toMatchObject({ hash: git(repo, 'rev-parse', 'HEAD'), pushed: false, pushError: expect.stringContaining('failed') });
+        expect(running).toEqual([]);
+        expect(inGrace).toEqual([]);
+        expect(git(fork, 'branch', '--list')).toBe('');
+    });
+
+    it('stops TERM-resistant hooks and their children without killing an unrelated process', async () => {
+        remote('fork');
+        const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)']);
+        try {
+            const { result, inGrace, running } = await commitPastTheLimit('trap "" TERM\nsleep 30 &\necho $$ $! > pids\ntouch ready\nwait\n');
+            expect(inGrace).toHaveLength(process.platform === 'win32' ? 0 : 2);
+            expect(running).toEqual([]);
+            expect(result).toMatchObject({ pushed: false, pushError: expect.any(String) });
+            expect(other.exitCode).toBeNull();
+            expect(other.signalCode).toBeNull();
+        } finally {
+            other.kill();
+        }
+    });
+
+    it('sends no signal to the group of a git that a signal has ended', async () => {
+        remote('fork');
+        const { result, running } = await commitPastTheLimit('sleep 30 &\necho $! > pids\nkill -9 $PPID\nsleep 0.1\ntouch ready\n');
+        expect(result).toMatchObject({ pushed: false, pushError: expect.any(String) });
+        expect(running).toHaveLength(1);
     });
 
     it('reports a push that landed although a process of its hook still holds the output', async () => {
@@ -301,7 +549,55 @@ describe('local Git workflows', () => {
         expect(await getStatus(repo, 'fork')).toMatchObject({ upstream: 'origin/main', ahead: 0 });
         expect(await branchRemote(repo, 'main', 'fork')).toBe('origin');
         expect(await branchRemote(repo, 'topic', 'fork')).toBe('fork');
-        expect(await branchRemote(repo, 'main', '')).toBeNull();
+        expect(await branchRemote(repo, 'main', '')).toBe('origin');
+        expect(await branchRemote(repo, 'topic', '')).toBeNull();
+    });
+
+    it.each(['remote.pushDefault', 'branch.main.pushRemote'])('uses %s for push, status and PRs without an Alma default', async key => {
+        const origin = remote('origin');
+        const fork = remote('fork');
+        git(repo, 'push', '-q', '-u', 'origin', 'main');
+        git(repo, 'config', key, 'fork');
+        stage('change');
+        const saved = await commit(repo, 'save', gitPrefs({ git: { pushAfterCommit: true } }), true);
+        expect(git(fork, 'rev-parse', 'main')).toBe(saved.hash);
+        expect(git(origin, 'rev-parse', 'main')).toBe(saved.parentHashes[0]);
+        expect(await getStatus(repo)).toMatchObject({ upstream: 'origin/main', ahead: 0, pushRemote: 'fork', pushBranch: 'main' });
+        expect(await branchRemote(repo, 'main')).toBe('fork');
+    });
+
+    it('ignores a tracking ref left behind by a removed push remote', async () => {
+        remote('origin');
+        remote('gone');
+        git(repo, 'push', '-q', '-u', 'origin', 'main');
+        git(repo, 'config', 'branch.main.pushRemote', 'gone');
+        stage('change');
+        const saved = await commit(repo, 'save');
+        git(repo, 'push', '-q', 'gone', 'main');
+        expect(await getStatus(repo)).toMatchObject({ upstream: 'origin/main', ahead: 0, pushRemote: 'gone', pushBranch: 'main' });
+
+        git(repo, 'config', '--remove-section', 'remote.gone');
+        expect(git(repo, 'rev-parse', 'refs/remotes/gone/main')).toBe(saved.hash);
+        const status = await getStatus(repo);
+        expect(status).not.toHaveProperty('pushRemote');
+        expect(status).not.toHaveProperty('pushBranch');
+        expect(status).toMatchObject({ upstream: 'origin/main', ahead: 1 });
+    });
+
+    it('names the push target in the status only once ahead counts against it', async () => {
+        remote('origin');
+        git(repo, 'push', '-q', 'origin', 'main');
+        git(repo, 'checkout', '-qb', 'topic', 'origin/main');
+        stage('change');
+        const saved = await commit(repo, 'save');
+        git(repo, 'branch', 'origin/topic', 'main');
+        const before = await getStatus(repo);
+        expect(before).toMatchObject({ upstream: 'origin/main', ahead: 1 });
+        expect(before).not.toHaveProperty('pushRemote');
+        expect(before).not.toHaveProperty('pushBranch');
+        await push(repo, 'origin', 'refs/heads/topic', false, gitPrefs({}), true);
+        expect(await getStatus(repo)).toMatchObject({ upstream: 'origin/main', ahead: 0, pushRemote: 'origin', pushBranch: 'topic' });
+        expect(git(repo, 'rev-parse', 'refs/remotes/origin/topic')).toBe(saved.hash);
     });
 
     it('takes the settings of this very branch in the order git push does', async () => {
@@ -372,7 +668,11 @@ describe('local Git workflows', () => {
         remote('origin');
         const hook = path.join(repo, '.git', 'hooks', 'pre-push');
         fs.writeFileSync(hook, '#!/bin/sh\necho "cannot reach https://someone:hunter2@example.invalid/repo" >&2\nexit 1\n', { mode: 0o755 });
-        for (const refused of [() => push(repo, 'origin', 'main'), () => pushBranch(repo, 'main')]) {
+        for (const refused of [
+            () => push(repo, 'origin', 'main'),
+            () => push(repo, 'origin', 'refs/heads/main', false, prefs, true),
+            () => pushBranch(repo, 'main'),
+        ]) {
             const message = await refused().then(
                 () => '',
                 (e: Error) => withoutCredentials(e.message)
