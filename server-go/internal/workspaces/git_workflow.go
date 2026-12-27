@@ -5,9 +5,13 @@ package workspaces
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"errors"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -48,28 +52,20 @@ func (g *git) remoteOr(def string) string {
 	return def
 }
 
-// branchRemote is where Push takes the branch ref with the remote setting
-// on: the branch's own remote, else the setting's. "" is the setting off, or
-// a repository without that remote.
-func (g *git) branchRemote(ref string) (string, error) {
-	want := g.remoteOr("")
-	if want == "" {
-		return "", nil
-	}
-	if own, err := g.pushRemote(ref); err != nil || own != "" {
-		return own, err
-	}
-	return want, nil
-}
-
-// prRemote is where the branch of a new pull request goes: where Push takes
-// it, or origin with the remote setting off.
+// Git's push remote takes precedence even without an Alma preference. Keep
+// the PR route's historical origin fallback when neither names a remote.
 func prRemote(ctx context.Context, db *sql.DB, dir, branch string) (string, error) {
-	remote, err := (&git{cwd: dir, prefs: storedPrefs(ctx, db)}).branchRemote("refs/heads/" + branch)
-	if err == nil && remote == "" {
-		remote = "origin"
+	g := &git{cwd: dir, prefs: storedPrefs(ctx, db)}
+	own, err := g.pushRemote("refs/heads/" + branch)
+	switch {
+	case err != nil:
+		return "", err
+	case own == "":
+		return g.remoteOr("origin"), nil
+	case !gitprefs.ValidName(own) && !pushURL.MatchString(own):
+		return "", errUnknownRemote
 	}
-	return remote, err
+	return own, nil
 }
 
 // settingBase is the ref the base branch setting names here.
@@ -168,35 +164,89 @@ func (g *git) pushRemote(ref string) (string, error) {
 	if remote == "" && config[branch+".merge"] == ref && config[branch+".remote"] != "." {
 		remote = config[branch+".remote"]
 	}
-	return remote, nil
+	return remote, optionLike(remote)
+}
+
+// The message leaves the value out: a URL can contain a token.
+var errUnknownRemote = &gitError{"This repository does not have the remote to push to."}
+
+var errTargetChanged = &gitError{"The push remote in the Git config changed, so nothing was pushed."}
+
+// checkRemote fails unless the repository has a remote called name. Git takes
+// any other push target for a path or a URL, and a config section can be named
+// after a URL too.
+func (g *git) checkRemote(name string) error {
+	rs, err := g.remotes()
+	if err != nil {
+		return err
+	}
+	if !gitprefs.ValidName(name) || !slices.ContainsFunc(rs, func(r any) bool { return r.(*jsonx.Object).Val("name") == name }) {
+		return errUnknownRemote
+	}
+	return nil
+}
+
+// pushURL matches the URLs that Git's own config may name as a push remote: gh
+// writes them when it checks out a pull request from a fork. A user name other
+// than git, a password or a query can be a credential. It takes what
+// PUSH_ADDRESS in electron/gitService.ts does; RE2 has no (?!-), and its \s is
+// ASCII only.
+var pushURL = lazyre.New(`(?i)^(?:(?:https://|ssh://git@)[a-z\d][a-z\d.-]*(?::\d+)?/|git@[a-z\d][a-z\d.-]*:)` +
+	`[^-\p{Z}\x{FEFF}\p{Cc}@?#\\][^\p{Z}\x{FEFF}\p{Cc}@?#\\]*$`)
+
+// targetID checks a push target from Git's config. The id is "" for a named
+// remote. For a URL it is the SHA-256 a client gets instead of the URL.
+func (g *git) targetID(target string) (string, error) {
+	if !pushURL.MatchString(target) {
+		return "", g.checkRemote(target)
+	}
+	sum := sha256.Sum256([]byte(target))
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// statusRemote is the remote whose tracking ref shows what Push published:
+// the branch's own, else the default one. "" is none, or a branch that is
+// pushed to a path or a URL, which has no tracking ref.
+func (g *git) statusRemote(ref string) (string, error) {
+	own, err := g.pushRemote(ref)
+	if errors.Is(err, errSpawn) {
+		return "", err
+	}
+	if err != nil || own == "" {
+		return g.defaultRemote()
+	}
+	err = g.checkRemote(own)
+	if errors.Is(err, errSpawn) {
+		return "", err
+	}
+	if err != nil {
+		return "", nil
+	}
+	return own, nil
+}
+
+// pushTarget is the remote the branch ref is pushed to: its own, else the
+// selected one ("" in a repository without remotes). Only a branch without a
+// remote of its own always gets its upstream set.
+func (g *git) pushTarget(ref string) (remote string, setUpstream bool, err error) {
+	if ref == "" {
+		return "", false, &gitError{"No branch is checked out, so there is nothing to push."}
+	}
+	if remote, err = g.pushRemote(ref); err != nil || remote != "" {
+		return remote, false, err
+	}
+	remote, err = g.selectRemote()
+	return remote, true, err
 }
 
 // A new branch may track origin/main. Spell out both sides so that even
-// push.default=upstream cannot publish the new branch to main. A branch without
-// a remote of its own always gets its upstream set.
-func (g *git) pushArgs(ref string, setUpstream bool) ([]string, error) {
-	if ref == "" {
-		return nil, &gitError{"No branch is checked out, so there is nothing to push."}
-	}
-	remote, err := g.pushRemote(ref)
-	if err != nil {
-		return nil, err
-	}
+// push.default=upstream cannot publish the new branch to main.
+func pushArgs(remote, ref string, setUpstream bool) []string {
 	args := []string{"push"}
-	if remote == "" {
-		remote, err = g.selectRemote()
-		if err != nil || remote == "" {
-			return nil, err
-		}
-		setUpstream = true
-	}
 	if setUpstream {
 		args = append(args, "-u")
 	}
-	if err := optionLike(remote); err != nil {
-		return nil, err
-	}
-	return append(args, "--", remote, ref+":"+ref), nil
+	return append(args, "--", remote, ref+":"+ref)
 }
 
 const commitPushTimeout = 45 * time.Second
@@ -214,16 +264,56 @@ func (g *git) pushCommit(commit *jsonx.Object, ref string, err error) {
 		commit.Set("pushError", "No branch is checked out or the branch changed during the commit.")
 		return
 	}
-	var args []string
+	var remote string
+	var setUpstream bool
 	if err == nil {
-		args, err = g.pushArgs(ref, false)
+		remote, setUpstream, err = g.pushTarget(ref)
 	}
-	if err == nil && args != nil {
-		_, err = g.run(args...)
+	if err == nil && remote != "" {
+		var id string
+		if id, err = g.targetID(remote); err == nil {
+			_, err = g.run(pushArgs(remote, ref, setUpstream)...)
+			if err != nil && id != "" {
+				commit.Set("pushTargetId", id)
+			} else if err != nil {
+				commit.Set("pushRemote", remote)
+				commit.Set("pushSetUpstream", setUpstream)
+			}
+		}
 	}
 	if err != nil {
 		commit.Set("pushError", "The commit was saved locally. Push failed.")
-	} else if args != nil {
+	} else if remote != "" {
 		commit.Set("pushed", true)
 	}
+}
+
+// retryArgs is the push that repeats a failed push after a commit. The client
+// names the full ref of that branch and the remote it was for, so that neither
+// a checkout nor changed settings send the commit elsewhere. For a URL it sends
+// the id from the commit, and Git's config must still name that URL. A commit
+// made without a remote has neither and goes where a push goes now.
+func (g *git) retryArgs(remote, id, want string, setUpstream bool) ([]string, error) {
+	ref, err := g.currentBranchRef()
+	if err != nil {
+		return nil, err
+	}
+	if want == "" || ref != want {
+		return nil, &gitError{"The branch changed. Check out the branch with your commit, then push it."}
+	}
+	var now string
+	if remote != "" {
+		err = g.checkRemote(remote)
+	} else if remote, _, err = g.pushTarget(ref); err == nil && remote != "" {
+		now, err = g.targetID(remote)
+	}
+	switch {
+	case err != nil:
+		return nil, err
+	case remote == "":
+		return nil, &gitError{"This repository has no remote. Add one, then push again."}
+	case now != id:
+		return nil, errTargetChanged
+	}
+	return pushArgs(remote, ref, setUpstream), nil
 }

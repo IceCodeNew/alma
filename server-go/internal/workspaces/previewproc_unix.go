@@ -3,8 +3,10 @@
 package workspaces
 
 import (
+	"errors"
 	"os/exec"
 	"syscall"
+	"time"
 )
 
 // shellCommand is spawn(line, {shell: true}): /bin/sh -c line.
@@ -22,4 +24,20 @@ func killGroup(pid int) {
 		return
 	}
 	_ = syscall.Kill(-pid, syscall.SIGTERM)
+}
+
+// stopGroup ends the group a command leads (setProcessGroup): SIGTERM lets
+// git remove its lock files, SIGKILL takes what is left after grace.
+func stopGroup(pid int, grace time.Duration) {
+	if pid <= 1 || pid == syscall.Getpgrp() {
+		return
+	}
+	killGroup(pid)
+	for deadline := time.Now().Add(grace); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		// Another process can get the number of a group that is gone.
+		if errors.Is(syscall.Kill(-pid, 0), syscall.ESRCH) {
+			return
+		}
+	}
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
 }

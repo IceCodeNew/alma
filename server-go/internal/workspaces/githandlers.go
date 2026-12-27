@@ -536,7 +536,7 @@ func (s *Service) gitRemotes(w http.ResponseWriter, r *http.Request, _ []byte, _
 // ---- push, pull, fetch ------------------------------------------------------------
 
 // remoteOp parses the optional remote and branch for push, pull and fetch.
-func (s *Service) remoteOp(w http.ResponseWriter, r *http.Request, raw []byte, over bool, build func(g *git, b *jsonx.Object, remote, branch string) ([]string, error), withBranch bool) error {
+func (s *Service) remoteOp(w http.ResponseWriter, r *http.Request, raw []byte, over bool, op string, build func(g *git, b *jsonx.Object, remote, branch string) ([]string, error)) error {
 	db := s.db("remote_hosts")
 	if db == nil {
 		return errDefer
@@ -545,13 +545,23 @@ func (s *Service) remoteOp(w http.ResponseWriter, r *http.Request, raw []byte, o
 	if !ok {
 		return errDefer
 	}
-	remote, ok1 := optStr(b, "remote")
-	branch, ok2 := "", true
-	if withBranch {
-		branch, ok2 = optStr(b, "branch")
-	}
-	if !ok1 || !ok2 {
-		return errDefer
+	retry := op == "push" && flag(b, "retry", false)
+	var remote, branch string
+	if retry {
+		// Only an omitted or empty name lets Git choose the retry target.
+		remote, ok = b.Val("remote").(string)
+		if !ok && b.Has("remote") {
+			return fail(w, r, "", errUnknownRemote)
+		}
+		branch, _ = b.Val("branch").(string) // retryArgs rejects an empty ref
+	} else {
+		remote, ok = optStr(b, "remote")
+		if ok && op != "fetch" {
+			branch, ok = optStr(b, "branch")
+		}
+		if !ok {
+			return errDefer
+		}
 	}
 	_, g, err := s.gitReadWorkspace(w, r, db)
 	if err != nil || g == nil {
@@ -565,7 +575,11 @@ func (s *Service) remoteOp(w http.ResponseWriter, r *http.Request, raw []byte, o
 		return fail(w, r, "", err)
 	}
 	if _, err := g.run(args...); err != nil {
-		if args[0] == "push" && strings.Contains(err.Error(), "://") {
+		// retryArgs matched the ID to a configured URL. Both Git and the
+		// timeout error can quote that URL, which stays on the server.
+		if retry && b.Has("pushTargetId") && !errors.Is(err, errSpawn) {
+			err = &gitError{"Push failed. Check the remote and try again."}
+		} else if op == "push" && strings.Contains(err.Error(), "://") {
 			err = &gitError{withoutCredentials(err.Error())}
 		}
 		return fail(w, r, "", err)
@@ -584,19 +598,34 @@ func appendIf(args []string, vs ...string) []string {
 }
 
 func (s *Service) gitPush(w http.ResponseWriter, r *http.Request, raw []byte, over bool) error {
-	return s.remoteOp(w, r, raw, over, func(g *git, b *jsonx.Object, remote, branch string) ([]string, error) {
+	return s.remoteOp(w, r, raw, over, "push", func(g *git, b *jsonx.Object, remote, branch string) ([]string, error) {
 		if strings.HasPrefix(branch, "+") {
 			return nil, &gitError{"Force push is not supported."}
 		}
 		setUpstream := flag(b, "setUpstream", false)
-		if remote == "" && branch == "" && (g.settings().PushAfterCommit || g.remoteOr("") != "") {
+		if flag(b, "retry", false) {
+			id, _ := b.Val("pushTargetId").(string)
+			if b.Has("pushTargetId") && id == "" {
+				return nil, errTargetChanged
+			}
+			g.deadline = time.Now().Add(commitPushTimeout)
+			return g.retryArgs(remote, id, branch, setUpstream)
+		}
+		// The push-after-commit setting is not about a push by hand.
+		if remote == "" && branch == "" && g.remoteOr("") != "" {
 			ref, err := g.currentBranchRef()
 			if err != nil {
 				return nil, err
 			}
-			args, err := g.pushArgs(ref, setUpstream)
-			if err != nil || args != nil {
-				return args, err
+			target, first, err := g.pushTarget(ref)
+			if err != nil {
+				return nil, err
+			}
+			if target != "" {
+				if _, err := g.targetID(target); err != nil {
+					return nil, err
+				}
+				return pushArgs(target, ref, setUpstream || first), nil
 			}
 		}
 		args := []string{"push"}
@@ -604,17 +633,17 @@ func (s *Service) gitPush(w http.ResponseWriter, r *http.Request, raw []byte, ov
 			args = append(args, "-u")
 		}
 		return appendIf(args, remote, branch), nil
-	}, true)
+	})
 }
 
 func (s *Service) gitPull(w http.ResponseWriter, r *http.Request, raw []byte, over bool) error {
-	return s.remoteOp(w, r, raw, over, func(_ *git, _ *jsonx.Object, remote, branch string) ([]string, error) {
+	return s.remoteOp(w, r, raw, over, "pull", func(_ *git, _ *jsonx.Object, remote, branch string) ([]string, error) {
 		return appendIf([]string{"pull"}, remote, branch), nil
-	}, true)
+	})
 }
 
 func (s *Service) gitFetch(w http.ResponseWriter, r *http.Request, raw []byte, over bool) error {
-	return s.remoteOp(w, r, raw, over, func(_ *git, b *jsonx.Object, remote, _ string) ([]string, error) {
+	return s.remoteOp(w, r, raw, over, "fetch", func(_ *git, b *jsonx.Object, remote, _ string) ([]string, error) {
 		args := []string{"fetch"}
 		if flag(b, "prune", false) {
 			args = append(args, "--prune")
@@ -623,7 +652,7 @@ func (s *Service) gitFetch(w http.ResponseWriter, r *http.Request, raw []byte, o
 			return append(args, remote), nil
 		}
 		return append(args, "--all"), nil
-	}, false)
+	})
 }
 
 // ---- stash ----------------------------------------------------------------------------
