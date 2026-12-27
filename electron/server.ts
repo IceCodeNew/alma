@@ -41311,7 +41311,7 @@ ${memoryList}`;
     private async gitPush(req: express.Request, res: express.Response) {
         try {
             const { id } = req.params;
-            const { remote, branch, setUpstream = false } = req.body;
+            const { remote, branch, setUpstream = false, retry = false, pushTargetId } = req.body;
 
             const workspace = databaseService.getWorkspaceById(id);
 
@@ -41319,7 +41319,7 @@ ${memoryList}`;
                 return res.status(404).json({ error: 'Workspace not found' });
             }
 
-            await gitService.push(workspace.path, remote, branch, setUpstream, storedGitPrefs());
+            await gitService.push(workspace.path, remote, branch, setUpstream, storedGitPrefs(), retry, pushTargetId);
             res.json({ success: true });
         } catch (error: any) {
             console.error('Error pushing:', error);
