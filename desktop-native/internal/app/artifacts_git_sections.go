@@ -33,30 +33,42 @@ func (a *App) artGCommitBox(c *ui.Context, p *theme.Palette, s *artState) {
 		st.commitErr = ""
 		msg := strings.TrimSpace(st.msg)
 		branch := artGStr(st.status.Branch)
-		a.artGGo(s, func(cl *api.Client, ws string) func() {
+		a.artGPublish(s, func(cl *api.Client, ws string) func(*artGPushState, bool) {
 			result, err := cl.ArtGitCommit(a.ctx, ws, msg)
-			return func() {
-				st.committing = false
+			return func(job *artGPushState, current bool) {
 				failure, _ := errors.AsType[*api.Error](err)
-				switch {
-				case failure != nil && failure.Message == "The commit was saved locally, but Git could not read it back.":
-					st.unpushed = nil
-					st.commitErr = artGCheckHistory()
-				case err != nil:
-					st.commitErr = errText(err, i18n.T("artifactsUi.failedCreateCommit", "Failed to create commit"))
+				readFailed := failure != nil && failure.Message == "The commit was saved locally, but Git could not read it back."
+				if err != nil && !readFailed {
+					if current {
+						st.commitErr = errText(err, i18n.T("artifactsUi.failedCreateCommit", "Failed to create commit"))
+					}
 					return
+				}
+				if current {
+					st.msg = ""
+				}
+				switch {
+				case readFailed:
+					job.pending = nil
+					if current {
+						st.commitErr = artGCheckHistory()
+					}
 				case result.PushError != "" || (result.Pushed != nil && !*result.Pushed):
-					// A post-commit hook can switch branches before the next status poll.
-					if branch == "" || branch == "HEAD (detached)" || branch != artGStr(st.status.Branch) || result.PushError == artGBranchChanged {
-						st.pushBranchChanged()
-					} else {
-						st.unpushed = &artGUnpushed{branch: branch, reason: result.PushError}
+					if branch == "" || branch == "HEAD (detached)" || result.PushError == artGBranchChanged ||
+						(current && st.status != nil && st.status.Branch != nil && branch != *st.status.Branch) {
+						job.pending = nil
+						if current {
+							st.commitErr = artGCheckBranch()
+						}
+						return
+					}
+					job.pending = &artGUnpushed{
+						branch: branch, remote: result.PushRemote, reason: result.PushError,
+						targetID: result.PushTargetID, setUpstream: result.PushSetUpstream,
 					}
 				case result.Pushed != nil:
-					st.unpushed = nil
+					job.pending = nil
 				}
-				st.msg = ""
-				a.artGChanged(s)
 			}
 		})
 	}

@@ -65,11 +65,10 @@ func (a *App) artCommitTabSafe(c *ui.Context, p *theme.Palette, s *artState) {
 // artGWork runs a Commit-tab job off the UI thread; a panic there would
 // end the process (no frame's recover reaches another goroutine), so it
 // is logged and the job dropped.
-func artGWork(work func(c *api.Client, ws string) func(), c *api.Client, ws string) (apply func()) {
+func artGWork[T any](work func(c *api.Client, ws string) T, c *api.Client, ws string) (apply T) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("commit tab job: panic: %v\n%s", r, debug.Stack())
-			apply = nil
 		}
 	}()
 	return work(c, ws)

@@ -85,8 +85,10 @@ func (a *App) artGShowRepo(s *artState, repo string) {
 	st := &s.gitp
 	repos, at, open, pres := st.repos, st.reposAt, st.repoOpen, st.repoPres
 	s.setGitRepo(s.wsID, repo)
+	s.gitGen++
 	s.git = nil
 	*st = artGitState{ws: s.wsID, repo: repo, histLimit: 10, repos: repos, reposKnown: true, reposAt: at, repoOpen: open, repoPres: pres}
+	s.restoreGitPush(a)
 	st.loadWorkspace(a, s)
 	a.artRefreshBadges()
 }

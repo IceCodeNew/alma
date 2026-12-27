@@ -165,7 +165,10 @@ type artState struct {
 	files             artFilesState
 
 	// the other tabs' own state lives in their files
-	gitp    artGitState
+	gitp      artGitState
+	gitGen    uint64 // changes whenever the Commit tab is rebound
+	gitPushes map[artGPushKey]*artGPushState
+
 	diff    artDiffState
 	term    artTermState
 	outputs outPanelSt // out_panel.go
