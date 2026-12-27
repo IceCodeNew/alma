@@ -7,6 +7,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -741,10 +742,21 @@ func (c *Client) ArtGitRebase(ctx context.Context, id, onto string) (*ArtRebaseR
 	return &out, c.do(ctx, http.MethodPost, artWS(id)+"/git/rebase", body, &out)
 }
 
-// ArtGitRebaseContinue continues a rebase.
+// ArtGitRebaseContinue continues a rebase. The server answers 200 with
+// git's message when git refuses to.
 func (c *Client) ArtGitRebaseContinue(ctx context.Context, id string) (*ArtRebaseResult, error) {
-	var out ArtRebaseResult
-	return &out, c.do(ctx, http.MethodPost, artWS(id)+"/git/rebase/continue", nil, &out)
+	var out struct {
+		Success          bool   `json:"success"`
+		HasMoreConflicts bool   `json:"hasMoreConflicts"`
+		Error            string `json:"error"`
+	}
+	if err := c.do(ctx, http.MethodPost, artWS(id)+"/git/rebase/continue", nil, &out); err != nil {
+		return nil, err
+	}
+	if !out.Success && !out.HasMoreConflicts {
+		return nil, errors.New(out.Error)
+	}
+	return &ArtRebaseResult{Success: out.Success, HasConflicts: out.HasMoreConflicts}, nil
 }
 
 // ArtGitRebaseAbort aborts a rebase.
