@@ -2447,7 +2447,7 @@ class AppModel private constructor(
     /** Archive a chat (same `gtdStatus = "archived"` + `archivedFrom` as desktop). */
     suspend fun archiveThread(id: String) = setThreadStatus(id, "archived")
 
-    fun canArchive(t: ChatThread): Boolean = archivable(t, archiveBlocked(t))
+    fun canArchive(t: ChatThread): Boolean = t.id !in undoDelete.gone && archivable(t, archiveBlocked(t))
 
     fun archiveBlocked(t: ChatThread): Boolean =
         isThreadWorking(t) || t.id in archiveHolds
