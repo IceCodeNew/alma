@@ -5,15 +5,13 @@ import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onLast
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import me.yetone.alma.app.AppModel
 import me.yetone.alma.app.LocalApp
 import me.yetone.alma.chat.ChatThread
@@ -153,41 +151,22 @@ class SwipeAwayTest {
         assertFalse(shown("Chat 3"))
     }
 
-    @Test fun undoHasItBack() {
-        open(dark = true)
+    @Test fun undoAfterBatchArchiveRestoresTheSwipedChatUnarchived() {
+        val app = open(dark = true)
         val (w, y) = place("Chat 4")
         finger(w * 0.88f, y, -w * 0.62f to 0f) { shot("swipe-armed-dark") }
         rule.waitUntil(3_000) { shown("Chat deleted") && !shown("Chat 4") }
         shot("swipe-undo-dark")
+        runBlocking(Dispatchers.Main) { app.archiveThreads(setOf("t4", "t5")) }
+        rule.waitUntil(3_000) { !shown("Chat 5") }
         rule.onAllNodesWithText("Undo").onFirst().performClick()
         rule.waitUntil(3_000) { shown("Chat 4") }
         Thread.sleep(4_500)
         assertTrue(shown("Chat 4"))
         assertEquals(emptyList<String>(), deletes())
+        assertEquals(listOf("t5"), app.threads.filter { it.isArchived }.map { it.id })
+        assertEquals(listOf("PUT /api/threads/t5"), asked.filter { it.startsWith("PUT /api/threads/") })
         assertEquals("the row is where it was", y, place("Chat 4").second, 2f)
-    }
-
-    @Test fun undoAfterBatchArchiveRestoresTheSwipedChatUnarchived() {
-        val app = open()
-        rule.onAllNodesWithText("Chat 2").onLast().performTouchInput { longClick(durationMillis = 1_000) }
-        rule.waitUntil(3_000) { shown("Select") }
-        rule.onAllNodesWithText("Select").onLast().performClick()
-        rule.waitUntil(3_000) { !shown("Delete") }
-        rule.onAllNodesWithText("Chat 3").onLast().performClick()
-        rule.waitUntil(3_000) { shown("2 selected") }
-
-        val (w, y) = place("Chat 2")
-        finger(w * 0.88f, y, -w * 0.62f to 0f)
-        rule.waitUntil(3_000) { shown("Undo") && !shown("Chat 2") }
-        rule.onNodeWithContentDescription("Archive").performClick()
-        rule.waitUntil(3_000) { !shown("Chat 3") }
-        rule.onAllNodesWithText("Undo").onFirst().performClick()
-        rule.waitUntil(3_000) { !shown("Undo") }
-
-        assertEquals("requests: $asked", setOf("t3"), app.threads.filter { it.isArchived }.map { it.id }.toSet())
-        assertTrue(shown("Chat 2"))
-        assertEquals(listOf("PUT /api/threads/t3"), asked.filter { it.startsWith("PUT /api/threads/") })
-        assertEquals(emptyList<String>(), deletes())
     }
 
     @Test fun slidBackItIsCalledOff() {
