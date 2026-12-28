@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -118,6 +119,7 @@ func TestComposerHeldSendFocus(t *testing.T) {
 }
 
 func TestHerdrComposerUndo(t *testing.T) {
+	t.Setenv("ALMA_NATIVE_PREFS", filepath.Join(t.TempDir(), "prefs.json"))
 	a := New()
 	t.Cleanup(a.Close)
 	testDockAgentsCleanup(t, a)
