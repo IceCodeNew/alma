@@ -523,3 +523,69 @@ func TestUx34RunSwitchInDock(t *testing.T) {
 	}
 	artThumbShot(t, tt, "ux34-run-on")
 }
+
+// A side chat's own AskUserQuestion gets the decision card over its
+// composer, as the main chat does (msgAboveComposer): the question, its
+// options, Later/Next. Before, the dock's composer column stacked only the
+// error banner and indicators, so the agent's question was a grey
+// "Waiting for your answer…" block with nothing to answer.
+func TestUx34DockShowsSideChatQuestionCard(t *testing.T) {
+	ux34Sides = map[string]*ux34Side{"side": {Parent: "t1", Base: 0}}
+	defer func() { ux34Sides = nil }()
+	a, _ := liveApp()
+	a.post = func(func()) {}
+	side := api.Thread{ID: "side", Title: "Side chat · Hello", UpdatedAt: time.Now().UTC().Format(time.RFC3339)}
+	a.threads = append(a.threads, side)
+	msgs := []api.Message{mustMsg("s-u1", "user", "Which hooks should I install?", 0)}
+	msgs[0].ThreadID = "side"
+	a.state("side").data = &api.ThreadWithMessages{Thread: side, Messages: msgs}
+	// The main thread has its own question: it must not leak into the dock.
+	s := a.msgPending()
+	s.questions = append(s.questions,
+		api.QuestionRequest{RequestID: "q-main", ThreadID: "t1", Questions: []api.Question{{Question: "Main thread question?"}}},
+		api.QuestionRequest{RequestID: "q-side", ThreadID: "side", Questions: []api.Question{{
+			Question: "Which hooks should I install?",
+			Options:  []api.QuestionOption{{Label: "Safety hooks"}, {Label: "Codex probe only"}},
+		}}},
+	)
+	tt := ui.NewTester(a.View, 1400, 820)
+	for range 2 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	a.ux34SetActiveSide("t1", "side")
+	a.artOpen(artTabSideChat)
+	for range 12 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	// One question: the last question's button reads Submit, not Next.
+	for _, want := range []string{"Which hooks should I install?", "Safety hooks", "Codex probe only", "Later", "Submit"} {
+		if !tt.HasText(want) {
+			t.Fatalf("side chat question card lacks %q: %q", want, tt.Texts())
+		}
+	}
+	// The main thread's own question shows once, in the main pane; the dock
+	// stacks the side chat's, not it.
+	if hits := tt.FindAll("Main thread question?"); len(hits) != 1 {
+		t.Fatalf("main thread question rendered %d times, want 1 (main pane only)", len(hits))
+	}
+	if hits := tt.FindAll("Safety hooks"); len(hits) < 2 { // the option and its chip label
+		t.Fatalf("side chat options rendered %d times: %q", len(hits), tt.Texts())
+	}
+	artThumbShot(t, tt, "ux34-side-chat-question-card")
+	// Picking an option and submitting answers the side chat's request.
+	if err := tt.Click("Safety hooks"); err != nil {
+		t.Fatalf("click option: %v", err)
+	}
+	for range 3 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if d := s.drafts["q-side"]; d == nil || len(d.sel) == 0 || len(d.sel[0]) != 1 || d.sel[0][0] != "Safety hooks" {
+		t.Fatalf("option click did not reach the side chat's draft: %+v", d)
+	}
+	if d := s.drafts["q-main"]; d != nil && (len(d.sel) == 0 || len(d.sel[0]) != 0) {
+		t.Fatalf("option click leaked into the main thread's draft: %+v", d)
+	}
+}

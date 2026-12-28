@@ -1029,6 +1029,14 @@ func (a *App) ux34DockBody(c *ui.Context, cp *theme.Palette, s *artState, parent
 			if ts != nil {
 				a.a1GenErrorBanner(c, cp, ts)
 				a.cvIndAbove(c, cp, ts)
+				// What msgAboveComposer stacks for this thread's own state.
+				// Its overlays (media, dialogs, chrome) are the main pane's
+				// and are not repeated here. Without these a side chat's
+				// AskUserQuestion had no card: only the stream's
+				// "Waiting for your answer…" placeholder, nothing to answer.
+				a.msgEditBanner(c, cp, ts)
+				a.msgSuggestions(c, cp, ts)
+				a.msgQuestionCards(c, cp, ts)
 			}
 			a.ux34RunRow(c, cp, activeKey)
 			a.composer(c, cp, false)
