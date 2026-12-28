@@ -48,14 +48,11 @@ func TestG389FakeSSH(t *testing.T) {
 	os.Exit(0)
 }
 
-// G389: a remote workspace's AI conflict resolution in Go: the conflicts
-// are read and the resolution written through the host daemon, and git add
-// runs over ssh.
-func TestG389RemoteResolveAI(t *testing.T) {
+func resolveAIService(t *testing.T) (*Service, *mockllm.Server) {
+	t.Helper()
 	t.Setenv("ALMA_USER_DATA_DIR", t.TempDir())
 	t.Setenv("ALMA_PLUGINS_DIR", t.TempDir())
 	t.Setenv("ALMA_NODE_REMOTE_GIT", "")
-	logPath := filepath.Join(t.TempDir(), "ssh.log")
 	llm := mockllm.New()
 	t.Cleanup(llm.Close)
 	db := prCheckoutDB(t)
@@ -84,6 +81,12 @@ func TestG389RemoteResolveAI(t *testing.T) {
 	dbf := func() *sql.DB { return db }
 	s := &Service{DB: dbf, Gen: &toolgen.Service{DB: dbf, Net: &providers.Streamer{DB: dbf},
 		Internal: ai.Internal{RetrySleep: func(context.Context, time.Duration) error { return nil }}}}
+	return s, llm
+}
+
+func TestG389RemoteResolveAI(t *testing.T) {
+	s, llm := resolveAIService(t)
+	logPath := filepath.Join(t.TempDir(), "ssh.log")
 	s.RemoteGit = func(hostID, cwd string) (func([]string) (string, []string), error) {
 		return func(args []string) (string, []string) {
 			script := "cd " + cwd + " && git " + strings.Join(args, " ")
