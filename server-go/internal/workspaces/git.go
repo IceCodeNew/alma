@@ -8,6 +8,7 @@ package workspaces
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
@@ -127,30 +128,22 @@ func (g *git) waitGit(cmd *exec.Cmd, file string, timeout time.Duration, args []
 		_ = cmd.Wait()
 		return nil
 	}
-	timedOut := false
-	stopped := make(chan struct{})
-	timer := time.AfterFunc(timeout, func() {
-		defer close(stopped)
-		// Wait can still be reading the pipes of a git that is done.
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+		return nil
+	case <-time.After(timeout):
 		if errors.Is(cmd.Process.Signal(syscall.Signal(0)), os.ErrProcessDone) {
-			return
+			<-done
+			return nil
 		}
-		timedOut = true
-		stopGroup(cmd.Process.Pid, gitStopGrace)
+		stopGroup(cmd.Process.Pid, 500*time.Millisecond)
 		_ = cmd.Process.Kill()
-	})
-	_ = cmd.Wait()
-	if !timer.Stop() {
-		<-stopped
-	}
-	if timedOut {
+		<-done
 		return &gitError{"Git command timed out after " + strconv.FormatInt(timeout.Milliseconds(), 10) + "ms: git " + strings.Join(args, " ")}
 	}
-	return nil
 }
-
-// gitStopGrace is how long git and its hooks have to clean up after SIGTERM.
-const gitStopGrace = 500 * time.Millisecond
 
 // spawnStartErr is Node's spawn error event for a program that is not
 // there or may not run ("spawn git ENOENT", G448); any other start
@@ -450,12 +443,18 @@ func (g *git) status() (*jsonx.Object, error) {
 	var pushRemote string
 	if br, ok := branch.(string); ok {
 		// Compare with where Push takes the branch.
-		remote, err := g.statusRemote("refs/heads/" + br)
-		if err != nil {
+		remote, err := g.pushRemote("refs/heads/" + br)
+		if errors.Is(err, errSpawn) {
+			return nil, err
+		}
+		if err != nil || remote == "" {
+			if remote, err = g.defaultRemote(); err != nil {
+				return nil, err
+			}
+		} else if remote, err = g.selectRemote(remote); errors.Is(err, errSpawn) {
 			return nil, err
 		}
 		if remote != "" {
-			// In full: a local branch can be called origin/main too.
 			ref := "refs/remotes/" + remote + "/" + br
 			_, err := g.runTimeout(3*time.Second, "rev-parse", "--verify", ref)
 			if errors.Is(err, errSpawn) {
@@ -485,9 +484,6 @@ func (g *git) status() (*jsonx.Object, error) {
 	}
 	st := obj("isGitRepo", true, "branch", branch, "upstream", upstream, "ahead", ahead, "behind", behind,
 		"staged", staged, "unstaged", unstaged, "conflicted", conflicted)
-	// The remote branch the counts are for: with 0 ahead, a client can tell
-	// that its failed push there is done. Absent when they are for the
-	// upstream, which can be the base branch.
 	if compared && pushRemote != "" {
 		st.Set("pushRemote", pushRemote)
 		st.Set("pushBranch", branch)
@@ -712,7 +708,7 @@ func (g *git) remotes() ([]any, error) {
 // defaultRemote is getDefaultRemote: the remote setting where the repository
 // has it, else origin, else the first remote, else "" (errors read as none).
 func (g *git) defaultRemote() (string, error) {
-	name, err := g.selectRemote()
+	name, err := g.selectRemote("")
 	if errors.Is(err, errSpawn) {
 		return "", err
 	}
@@ -720,24 +716,28 @@ func (g *git) defaultRemote() (string, error) {
 }
 
 // Push must distinguish a failed lookup from a repository with no remotes.
-func (g *git) selectRemote() (string, error) {
+// A required name must exist: Git interprets unknown names as paths.
+func (g *git) selectRemote(required string) (string, error) {
 	rs, err := g.remotes()
 	if err != nil {
 		return "", err
 	}
 	var name string
-	want := g.settings().Remote
+	want := cmp.Or(required, g.settings().Remote)
 	for _, r := range rs {
 		n := r.(*jsonx.Object).Val("name").(string)
 		if strings.HasPrefix(n, "-") {
 			continue
 		}
-		if n == want {
+		if n == want && (required == "" || gitprefs.ValidName(n)) {
 			return want, nil
 		}
 		if name == "" || n == "origin" {
 			name = n
 		}
+	}
+	if required != "" {
+		return "", errUnknownRemote
 	}
 	return name, nil
 }

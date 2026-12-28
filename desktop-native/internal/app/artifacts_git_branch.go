@@ -114,11 +114,16 @@ const (
 )
 
 type artGUnpushed struct {
-	branch      string
-	remote      string // the name chosen for the failed push, if any
-	targetID    string
-	setUpstream *bool
-	reason      string // empty when there's no remote
+	branch string
+	reason string // empty when there's no remote
+
+	remote, targetID string
+	setUpstream      *bool
+}
+
+func (st *artGitState) pushBranchChanged() {
+	st.unpushed = nil
+	st.commitErr = artGCheckBranch()
 }
 
 // What a commit that was made still asks for before a push.
@@ -144,7 +149,7 @@ func (a *App) artGPush(s *artState) {
 	st.pushBusy = true
 	pending := st.unpushed
 	status := st.status
-	a.artGPublish(s, func(cl *api.Client, ws string) func(*artGPushState, bool) {
+	a.artGPublish(s, func(cl *api.Client, ws string) func(*artGitState) {
 		var err error
 		if pending != nil {
 			status, err = cl.ArtGitStatus(a.ctx, ws, false)
@@ -153,32 +158,27 @@ func (a *App) artGPush(s *artState) {
 			}
 		}
 		changed := err == nil && pending != nil && artGStr(status.Branch) != pending.branch
-		if err == nil && !changed {
-			if pending == nil {
-				err = cl.ArtGitPush(a.ctx, ws, "", "", artGStr(status.Upstream) == "")
-			} else {
-				setUpstream := pending.targetID == "" && artGStr(status.Upstream) == ""
-				if pending.setUpstream != nil {
-					setUpstream = *pending.setUpstream
-				}
-				err = cl.ArtGitRetryPush(a.ctx, ws, pending.remote, pending.branch, pending.targetID, setUpstream)
+		if pending == nil {
+			err = cl.ArtGitPush(a.ctx, ws, "", "", artGStr(status.Upstream) == "")
+		} else if err == nil && !changed {
+			setUpstream := pending.targetID == "" && artGStr(status.Upstream) == ""
+			if pending.setUpstream != nil {
+				setUpstream = *pending.setUpstream
 			}
+			err = cl.ArtGitRetryPush(a.ctx, ws, pending.remote, pending.branch, pending.targetID, setUpstream)
 		}
-		return func(job *artGPushState, current bool) {
+		return func(st *artGitState) {
 			switch {
 			case changed:
-				job.pending = nil
-				if current {
-					st.commitErr = artGCheckBranch()
-				}
+				st.pushBranchChanged()
 			case err == nil:
-				job.pending = nil
-				if current && (st.commitErr == artGCheckBranch() || st.commitErr == artGCheckHistory()) {
+				st.unpushed = nil
+				if st.commitErr == artGCheckBranch() || st.commitErr == artGCheckHistory() {
 					st.commitErr = ""
 				}
-			case job.pending != nil:
-				job.pending.reason = err.Error()
-			case current:
+			case st.unpushed != nil:
+				st.unpushed.reason = err.Error()
+			case st == &s.gitp:
 				a.showError(err.Error())
 			}
 		}

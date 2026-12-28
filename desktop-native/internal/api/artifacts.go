@@ -81,18 +81,19 @@ type ArtGitStatus struct {
 
 // ArtGitCommit is GitCommit.
 type ArtGitCommit struct {
-	Hash            string   `json:"hash"`
-	ShortHash       string   `json:"shortHash"`
-	Message         string   `json:"message"`
-	Author          string   `json:"author"`
-	AuthorEmail     string   `json:"authorEmail"`
-	Date            string   `json:"date"`
-	ParentHashes    []string `json:"parentHashes"`
-	Pushed          *bool    `json:"pushed,omitempty"` // absent when auto-push is off or unsupported
-	PushError       string   `json:"pushError,omitempty"`
-	PushRemote      string   `json:"pushRemote,omitempty"`
-	PushSetUpstream *bool    `json:"pushSetUpstream,omitempty"`
-	PushTargetID    string   `json:"pushTargetId,omitempty"`
+	Hash         string   `json:"hash"`
+	ShortHash    string   `json:"shortHash"`
+	Message      string   `json:"message"`
+	Author       string   `json:"author"`
+	AuthorEmail  string   `json:"authorEmail"`
+	Date         string   `json:"date"`
+	ParentHashes []string `json:"parentHashes"`
+	Pushed       *bool    `json:"pushed,omitempty"` // absent when auto-push is off or unsupported
+	PushError    string   `json:"pushError,omitempty"`
+
+	PushRemote      string `json:"pushRemote,omitempty"`
+	PushSetUpstream *bool  `json:"pushSetUpstream,omitempty"`
+	PushTargetID    string `json:"pushTargetId,omitempty"`
 }
 
 // ArtGitCommitDetail is GitCommitDetail.

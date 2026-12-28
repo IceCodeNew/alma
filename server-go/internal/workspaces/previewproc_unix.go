@@ -3,7 +3,6 @@
 package workspaces
 
 import (
-	"errors"
 	"os/exec"
 	"syscall"
 	"time"
@@ -19,23 +18,20 @@ func setProcessGroup(cmd *exec.Cmd) {
 }
 
 // killGroup is process.kill(-pid, 'SIGTERM'), guarded against <= 1 or own pgid.
-func killGroup(pid int) {
-	if pid <= 1 || pid == syscall.Getpgrp() {
-		return
-	}
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
-}
+func killGroup(pid int) { stopGroup(pid, 0) }
 
-// stopGroup ends the group a command leads (setProcessGroup): SIGTERM lets
-// git remove its lock files, SIGKILL takes what is left after grace.
+// Only Git needs escalation after a grace period for removing lock files.
 func stopGroup(pid int, grace time.Duration) {
 	if pid <= 1 || pid == syscall.Getpgrp() {
 		return
 	}
-	killGroup(pid)
+	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	if grace == 0 {
+		return
+	}
 	for deadline := time.Now().Add(grace); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		// Another process can get the number of a group that is gone.
-		if errors.Is(syscall.Kill(-pid, 0), syscall.ESRCH) {
+		if syscall.Kill(-pid, 0) == syscall.ESRCH {
 			return
 		}
 	}

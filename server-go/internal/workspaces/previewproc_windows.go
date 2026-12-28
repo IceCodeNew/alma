@@ -29,5 +29,4 @@ func killGroup(pid int) {
 	_ = exec.Command("taskkill", "/pid", strconv.Itoa(pid), "/f", "/t").Run()
 }
 
-// stopGroup needs no grace: killGroup already forces the whole tree.
 func stopGroup(pid int, _ time.Duration) { killGroup(pid) }

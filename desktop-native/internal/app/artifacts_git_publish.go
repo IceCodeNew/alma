@@ -4,9 +4,8 @@ import "github.com/yetone/alma/desktop-native/internal/api"
 
 // A host can have the same workspace IDs as the local server.
 type artGPushKey struct {
-	client *api.Client
-	ws     string
-	repo   string
+	client   *api.Client
+	ws, repo string
 }
 
 type artGPushState struct {
@@ -20,31 +19,28 @@ func (s *artState) gitPushKey(a *App) artGPushKey {
 
 func (s *artState) restoreGitPush(a *App) {
 	st := &s.gitp
-	job := s.gitPushes[s.gitPushKey(a)]
-	if job == nil {
-		return
-	}
-	st.committing, st.pushBusy = job.committing, job.pushing
-	st.unpushed = nil
-	if job.pending != nil && st.status != nil && artGStr(st.status.Branch) == job.pending.branch {
+	if job := s.gitPushes[s.gitPushKey(a)]; job != nil {
+		st.committing, st.pushBusy = job.committing, job.pushing
 		st.unpushed = job.pending
+		if job.pending != nil && (st.status == nil || artGStr(st.status.Branch) != job.pending.branch) {
+			st.unpushed = nil
+		}
 	}
 }
 
 func (s *artState) clearGitPush(a *App) {
 	s.gitp.unpushed = nil
 	key := s.gitPushKey(a)
-	if job := s.gitPushes[key]; job != nil {
+	if job := s.gitPushes[key]; job != nil && (job.committing || job.pushing) {
 		job.pending = nil
-		if !job.committing && !job.pushing {
-			delete(s.gitPushes, key)
-		}
+	} else {
+		delete(s.gitPushes, key)
 	}
 }
 
-// A push can finish while its tab is closed. Keep the result for that workspace,
-// but never apply an old response to a new draft, even after a round trip.
-func (a *App) artGPublish(s *artState, work func(*api.Client, string) func(*artGPushState, bool)) {
+// A push can finish while its tab is closed. Only the retry survives a rebind,
+// never the old draft or its errors.
+func (a *App) artGPublish(s *artState, work func(*api.Client, string) func(*artGitState)) {
 	key := s.gitPushKey(a)
 	st := &s.gitp
 	if key.client == nil || key.ws == "" {
@@ -56,15 +52,20 @@ func (a *App) artGPublish(s *artState, work func(*api.Client, string) func(*artG
 	}
 	job := &artGPushState{pending: st.unpushed, committing: st.committing, pushing: st.pushBusy}
 	s.gitPushes[key] = job
-	artGRun(a, s, work, func(apply func(*artGPushState, bool), current bool) {
+	artGRun(a, s, work, func(apply func(*artGitState), current bool) {
 		if s.gitPushes[key] != job {
 			return
 		}
 		job.committing, job.pushing = false, false
-		if apply != nil {
-			apply(job, current)
+		if !current {
+			st = &artGitState{}
 		}
-		if key == s.gitPushKey(a) && st.ws == key.ws {
+		if apply != nil {
+			st.unpushed = job.pending
+			apply(st)
+			job.pending = st.unpushed
+		}
+		if key == s.gitPushKey(a) && s.gitp.ws == key.ws {
 			s.restoreGitPush(a)
 			a.artGChanged(s)
 		}

@@ -109,6 +109,8 @@ type artState struct {
 	// badges
 	git        *api.ArtGitStatus
 	gitRepos   map[string]string // a workspace's chosen repository (artifacts_git_repos.go)
+	gitGen     uint64            // changes whenever the Commit tab is rebound
+	gitPushes  map[artGPushKey]*artGPushState
 	fileWrites []json.RawMessage // /api/threads/:id/file-writes rows
 	preview    *api.ArtPreviewInfo
 	pollAt     time.Time
@@ -165,10 +167,7 @@ type artState struct {
 	files             artFilesState
 
 	// the other tabs' own state lives in their files
-	gitp      artGitState
-	gitGen    uint64 // changes whenever the Commit tab is rebound
-	gitPushes map[artGPushKey]*artGPushState
-
+	gitp    artGitState
 	diff    artDiffState
 	term    artTermState
 	outputs outPanelSt // out_panel.go
