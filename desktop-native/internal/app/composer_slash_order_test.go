@@ -114,3 +114,62 @@ func TestCmpSlashNewQueryScrollsBack(t *testing.T) {
 		t.Errorf("%v of the first row is in sight, want all of %v", r, first)
 	}
 }
+
+func TestComposerBlanks(t *testing.T) {
+	const prompt = "合并 {{ repo }} 后 {{ pr no. }} 再 {{清理}}。"
+	a, tt := expandApp(t, 1200, 800, "")
+	a.cmp.prompts = []api.Prompt{{ID: "p1", Name: "squash-merge", Content: prompt}}
+	tt.Type("/squash")
+	tt.SetPaced(true)
+	tt.Key(0, ui.KeyEnter)
+	tt.Type("alma")
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Type("删除")
+	tt.SetPaced(false)
+	tt.Frame()
+	tt.Type("!")
+	gd1Eq(t, a.draft["t1"], "合并 alma 后 再 删除!。 ")
+	gd1Eq(t, tt.HasText("Tab next · ⌫ skip"), false)
+	undo := func(steps ...string) {
+		t.Helper()
+		for _, want := range steps {
+			tt.Command("undo")
+			gd1Eq(t, a.draft["t1"], want)
+		}
+	}
+	undo(
+		"合并 alma 后 再 删除。 ",
+		"合并 alma 后 再 {{清理}}。 ",
+		"合并 alma 后 {{ pr no. }} 再 {{清理}}。 ",
+		prompt+" ",
+	)
+
+	nrClickLast(t, tt, "Skip pr no.")
+	tt.Type("XY")
+	gd1Eq(t, a.draft["t1"], "合并 {{ repo }} 后 再 XY。 ")
+	undo("合并 {{ repo }} 后 再 {{清理}}。 ", prompt+" ")
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyTab)
+	tt.Key(ui.Shift, ui.KeyTab)
+	tt.Type("B")
+	gd1Eq(t, a.draft["t1"], "合并 {{ repo }} 后 B 再 {{清理}}。 ")
+	a.draft["t1"] = ""
+	tt.Frame()
+	a.draft["t1"] = "{{ repo }} merges {{清理}} "
+	tt.ClickAt(700, 200)
+	gd1Eq(t, a.f6.inCmp, false)
+	nrClickLast(t, tt, "Fill in 清理")
+	tt.Type("A")
+	nrClickLast(t, tt, "Fill in repo")
+	tt.Key(0, ui.KeyDelete)
+	tt.Type("XY")
+	tt.Key(0, ui.KeyEnd)
+	tt.Type("{{ pr no. }} {{other}}")
+	gd1Eq(t, hasFind(tt, "Skip pr no."), true)
+	gd1Eq(t, hasFind(tt, "Skip other"), false)
+	tt.Key(0, ui.KeyBackspace)
+	gd1Eq(t, a.draft["t1"], "XYmerges A {{ pr no. }} {{other}")
+	tt.Key(0, ui.KeyTab)
+	gd1Eq(t, a.f6.inCmp, false)
+}

@@ -234,7 +234,7 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 				if a.cmpSlashKey(key, k, submit) {
 					return true
 				}
-				if a.cmpRefKey(key, k) || a.cmpBlankKey(k) {
+				if a.cmpRefKey(key, k) || a.cmpBlankKey(k, st, en) {
 					return true
 				}
 				if a.n3aReplyEsc(key, k) { // n3a_reply.go

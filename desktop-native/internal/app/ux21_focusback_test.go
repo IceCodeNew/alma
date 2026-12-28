@@ -63,3 +63,51 @@ func TestUx21FocusBack(t *testing.T) {
 	}
 	checkScope("secret")
 }
+
+func TestComposerAttachmentFocus(t *testing.T) {
+	a, tt := inputBugApp(t)
+	a.draft["t2"], a.draft["t1"] = "hello", "other draft"
+	a.cmp.caret, a.cmp.caretKey = 2, "t2"
+	tt.Frame()
+	a.cmp.atts = map[string][]*cmpAtt{"t2": {{id: "f", name: "f.txt"}}, "t1": {{id: "g", name: "g.txt"}}}
+	tt.Frame()
+	tt.Type("X")
+	gd1Eq(t, a.draft["t2"], "heXllo")
+	toolbar := func() {
+		for i := 0; !tt.Focused("Attach files") && i < 40; i++ {
+			tt.Key(0, ui.KeyTab)
+		}
+		gd1Eq(t, tt.Focused("Attach files"), true)
+	}
+	toolbar()
+	a.cmpRemoveAtt("t2", "f")
+	tt.Frame()
+	gd1Eq(t, a.f6.inCmp, true)
+	toolbar()
+	a.navigate("t1")
+	tt.Frame()
+	gd1Eq(t, a.f6.inCmp, false)
+}
+
+func TestComposerHeldSendFocus(t *testing.T) {
+	a, tt := inputBugApp(t)
+	t.Cleanup(a.Close)
+	a.models = []api.Model{{ID: "m", ProviderID: "p", Name: "m"}}
+	a.cvs.loaded, a.cvs.trees = true, cvSplitInsert(nil, "t1", "t2", "right")
+	ph := a.ux24Placeholder("t2", "shot.png", "image/png", 10)
+	a.draft["t2"] = "first"
+	tt.Frame()
+	nrClickLast(t, tt, "Send message")
+	tt.Type("next")
+	gd1Eq(t, a.cmp.held["t2"], "first")
+	gd1Eq(t, a.draft["t2"], "next")
+	gd1Eq(t, a.draft["t1"], "")
+	gd1Eq(t, tt.Click(alField), nil)
+	tt.Type("a")
+	a.ux24Failed("t2")
+	a.cmpRemoveAtt("t2", ph.id)
+	tt.Frame()
+	tt.Type("b")
+	gd1Eq(t, a.draft["t1"], "ab")
+	gd1Eq(t, a.draft["t2"], "first\nnext")
+}

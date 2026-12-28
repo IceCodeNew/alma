@@ -228,7 +228,7 @@ func TestHdcViewModeDockYieldsAgentTerminal(t *testing.T) {
 	artStatesMu.Lock()
 	artHdStates[a] = dock
 	artStatesMu.Unlock()
-	t.Cleanup(func() { artStatesMu.Lock(); delete(artHdStates, a); artStatesMu.Unlock() })
+	testDockAgentsCleanup(t, a)
 
 	backend := herdr.NewChatBackend("local", srv.URL)
 	sel := &hdcSel{
@@ -295,6 +295,19 @@ func TestHdcViewModeDockYieldsAgentTerminal(t *testing.T) {
 	if agent, _ := a.artHdAgentTerm(dock); agent == nil {
 		t.Fatal("artHdAgentTerm must remain available in filled dock mode")
 	}
+
+	// The filled dock reuses one floating composer across panes, but not its history.
+	a.bpS().fcExpanded = true
+	d1, d2 := a.hdcSt().draft("local:p1"), a.hdcSt().draft("local:p2")
+	d1.focus, d2.text = true, "other draft"
+	tt := ui.NewTester(func(c *ui.Context) { a.bpFloating(c, theme.Light()) }, 1200, 800)
+	dockFillSettle(tt)
+	tt.Type("secret")
+	sel = &hdcSel{HostID: "local", Backend: backend, Pane: herdr.ChatPane{ID: "p2", Agent: "claude", Cwd: "/tmp/p2"}}
+	dockFillSettle(tt)
+	tt.Key(ui.Cmd, ui.KeyZ)
+	gd1Eq(t, d1.text, "secret")
+	gd1Eq(t, d2.text, "other draft")
 	a.artSetFill(false)
 }
 
