@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,6 +13,22 @@ const git = (cwd: string, ...args: string[]) =>
 
 beforeAll(() => {
     tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'alma-git-contract-')));
+    // Both the fixtures and gitService spawn Git. A parent Git process can
+    // pass down its own repository, index, editor and configuration overrides.
+    for (const name of Object.keys(process.env)) {
+        if (/^GIT_/i.test(name)) vi.stubEnv(name, undefined);
+    }
+    vi.stubEnv('HOME', tmp);
+    vi.stubEnv('USERPROFILE', tmp);
+    vi.stubEnv('XDG_CONFIG_HOME', path.join(tmp, '.config'));
+    vi.stubEnv('GIT_CONFIG_GLOBAL', path.join(tmp, 'gitconfig'));
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    vi.stubEnv('GIT_ALLOW_PROTOCOL', 'file');
+    vi.stubEnv('LC_ALL', 'C');
+    vi.stubEnv('TERM', 'dumb');
+    vi.stubEnv('VISUAL', undefined);
+    vi.stubEnv('EDITOR', undefined);
+
     repo = path.join(tmp, 'repo');
     fs.mkdirSync(repo);
     git(repo, 'init', '-q');
@@ -26,6 +42,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+    vi.unstubAllEnvs();
     fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -76,13 +93,12 @@ describe('getBranches', () => {
 });
 
 describe('rebase in a worktree', () => {
-    afterEach(() => vi.unstubAllEnvs());
+    let worktree: string;
 
-    it('is reported and continues through each conflict with no editor to open', async () => {
-        vi.stubEnv('TERM', 'dumb');
-        for (const name of ['GIT_EDITOR', 'VISUAL', 'EDITOR']) vi.stubEnv(name, undefined);
-        const main = path.join(tmp, 'rebase');
-        const worktree = path.join(tmp, 'rebase-worktree');
+    beforeEach(() => {
+        const root = fs.mkdtempSync(path.join(tmp, 'rebase-'));
+        const main = path.join(root, 'main');
+        worktree = path.join(root, 'worktree');
         const commitText = (dir: string, text: string) => {
             fs.writeFileSync(path.join(dir, 'a.txt'), text);
             git(dir, 'add', 'a.txt');
@@ -96,7 +112,9 @@ describe('rebase in a worktree', () => {
         commitText(main, 'main\n');
         commitText(worktree, 'one\n');
         commitText(worktree, 'two\n');
+    });
 
+    it('is reported and continues through each conflict with no editor to open', async () => {
         expect(await isRebaseInProgress(worktree)).toBe(false);
         expect(await rebase(worktree, 'main')).toEqual({ success: false, hasConflicts: true });
         expect(await isRebaseInProgress(worktree)).toBe(true);
