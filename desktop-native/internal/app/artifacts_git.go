@@ -132,17 +132,7 @@ type artGitState struct {
 	prRetry  int  // Create PR's follow-up PR fetches left
 
 	// ConflictResolutionPanel
-	conflicts     []api.ArtConflictedFile
-	conflictsDone bool
-	conflictsBusy bool
-	resolutions   map[string]*api.ArtConflictResolution
-	resolving     map[string]bool
-	resolvingAll  bool
-	resolveCur    int
-	conflictErr   string
-	conflictOpen  map[string]bool
-	continuing    bool
-	aborting      bool
+	conflicts *artConflictRound
 
 	// PostMergeDialog
 	postMerge     bool
@@ -246,13 +236,16 @@ func (a *App) artGRefresh(s *artState, fetch bool) {
 	}
 	st.statusBusy = true
 	st.statusAt = time.Now().Add(artGitPoll)
-	worktree := st.worktree
+	worktree := st.worktree && !st.rebaseBusy
+	rebase := st.rebase
 	unpushed := st.unpushed
 	a.artGGo(s, func(c *api.Client, ws string) func() {
 		g, err := c.ArtGitStatus(a.ctx, ws, fetch)
 		var rb *api.ArtRebaseStatus
 		if worktree {
-			rb, _ = c.ArtGitRebaseStatus(a.ctx, ws)
+			if status, err := c.ArtGitRebaseStatus(a.ctx, ws); err == nil {
+				rb = status
+			}
 		}
 		return func() {
 			st.statusBusy = false
@@ -262,9 +255,7 @@ func (a *App) artGRefresh(s *artState, fetch bool) {
 				}
 				return
 			}
-			if rb != nil {
-				st.rebase = rb
-			}
+			st.applyRebasePoll(rebase, rb)
 			// Both servers answer a git status that failed or timed out with
 			// no branch. What the last one said still holds.
 			if g.IsGitRepo && g.Branch == nil && st.status != nil {
