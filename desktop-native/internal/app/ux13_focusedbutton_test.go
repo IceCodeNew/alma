@@ -11,6 +11,7 @@ import (
 
 func inputBugApp(t *testing.T) (*App, *ui.Tester) {
 	a, _ := liveApp()
+	a.postQuiet = func(func()) {} // No UI loop to dispatch background polls.
 	a.threads = append(a.threads, api.Thread{ID: "t2", Title: "Other", UpdatedAt: time.Now().UTC().Format(time.RFC3339)})
 	a.state("t2").data = &api.ThreadWithMessages{Thread: a.threads[1]}
 	a.defaultModel = "p:m"

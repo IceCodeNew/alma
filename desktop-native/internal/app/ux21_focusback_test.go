@@ -13,6 +13,7 @@ import (
 // in T3Code (#29179), going to it and coming back.
 func TestUx21FocusBack(t *testing.T) {
 	a, _ := liveApp()
+	a.postQuiet = func(func()) {} // No UI loop to dispatch background polls.
 	a.threads = append(a.threads, api.Thread{ID: "t2", Title: "Other", UpdatedAt: time.Now().UTC().Format(time.RFC3339)})
 	a.state("t2").data = &api.ThreadWithMessages{Thread: a.threads[1]}
 	a.defaultModel = "p:m"
@@ -62,17 +63,14 @@ func TestUx21FocusBack(t *testing.T) {
 		t.Fatal("back in t1, the composer lost the focus")
 	}
 	checkScope("secret")
-}
 
-func TestComposerAttachmentFocus(t *testing.T) {
-	a, tt := inputBugApp(t)
-	a.draft["t2"], a.draft["t1"] = "hello", "other draft"
-	a.cmp.caret, a.cmp.caretKey = 2, "t2"
+	// Adding an attachment keeps the caret. Removing it refocuses only this chat.
+	a.cmp.caret, a.cmp.caretKey = 2, "t1"
 	tt.Frame()
-	a.cmp.atts = map[string][]*cmpAtt{"t2": {{id: "f", name: "f.txt"}}, "t1": {{id: "g", name: "g.txt"}}}
+	a.cmp.atts = map[string][]*cmpAtt{"t1": {{id: "f", name: "f.txt"}}, "t2": {{id: "g", name: "g.txt"}}}
 	tt.Frame()
 	tt.Type("X")
-	gd1Eq(t, a.draft["t2"], "heXllo")
+	gd1Eq(t, a.draft["t1"], "seXcret")
 	toolbar := func() {
 		for i := 0; !tt.Focused("Attach files") && i < 40; i++ {
 			tt.Key(0, ui.KeyTab)
@@ -80,11 +78,11 @@ func TestComposerAttachmentFocus(t *testing.T) {
 		gd1Eq(t, tt.Focused("Attach files"), true)
 	}
 	toolbar()
-	a.cmpRemoveAtt("t2", "f")
+	a.cmpRemoveAtt("t1", "f")
 	tt.Frame()
 	gd1Eq(t, a.f6.inCmp, true)
 	toolbar()
-	a.navigate("t1")
+	a.navigate("t2")
 	tt.Frame()
 	gd1Eq(t, a.f6.inCmp, false)
 }

@@ -74,6 +74,7 @@ func expandApp(t *testing.T, w, h int, text string) (*App, *ui.Tester) {
 	t.Helper()
 	t.Setenv("ALMA_NATIVE_PREFS", filepath.Join(t.TempDir(), "prefs.json"))
 	a, _ := liveApp()
+	a.postQuiet = func(func()) {} // No UI loop to dispatch background polls.
 	a.defaultModel = "p:m"
 	tt := ui.NewTester(a.View, w, h)
 	tt.Frame()
