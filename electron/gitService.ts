@@ -1580,12 +1580,18 @@ export async function skipRebaseCommit(workspacePath: string): Promise<void> {
     await runGit(workspacePath, ['rebase', '--skip']);
 }
 
-// Get the current rebase progress
-export async function getRebaseProgress(workspacePath: string): Promise<{ current: number; total: number } | null> {
-    try {
-        const basePath = await rebaseDir(workspacePath);
-        if (!basePath) return null;
+export async function getRebaseStatus(workspacePath: string) {
+    const dir = await rebaseDir(workspacePath);
+    // The apply backend can stop for conflicts without writing progress counters.
+    return { inProgress: dir !== null, progress: dir ? readRebaseProgress(dir) : null };
+}
 
+export async function getRebaseProgress(workspacePath: string): Promise<{ current: number; total: number } | null> {
+    return (await getRebaseStatus(workspacePath)).progress;
+}
+
+function readRebaseProgress(basePath: string) {
+    try {
         const msgNumPath = path.join(basePath, 'msgnum');
         const endPath = path.join(basePath, 'end');
 

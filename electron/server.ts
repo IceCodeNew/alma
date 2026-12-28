@@ -42238,10 +42238,7 @@ ${result.logs}
                 return res.status(404).json({ error: 'Workspace not found' });
             }
 
-            const inProgress = await gitService.isRebaseInProgress(workspace.path);
-            const progress = inProgress ? await gitService.getRebaseProgress(workspace.path) : null;
-
-            res.json({ inProgress, progress });
+            res.json(await gitService.getRebaseStatus(workspace.path));
         } catch (error: any) {
             console.error('Error getting rebase status:', error);
             res.status(500).json({ error: error.message || 'Failed to get rebase status' });

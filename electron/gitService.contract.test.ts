@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { commit, continueRebase, getBranches, getRebaseProgress, isRebaseInProgress, rebase, resolveConflict } from './gitService';
+import { commit, continueRebase, getBranches, getRebaseProgress, getRebaseStatus, isRebaseInProgress, rebase, resolveConflict } from './gitService';
 
 let tmp: string;
 let repo: string;
@@ -116,15 +116,25 @@ describe('rebase in a worktree', () => {
 
     it('is reported and continues through each conflict with no editor to open', async () => {
         expect(await isRebaseInProgress(worktree)).toBe(false);
+        expect(await getRebaseStatus(worktree)).toEqual({ inProgress: false, progress: null });
         expect(await rebase(worktree, 'main')).toEqual({ success: false, hasConflicts: true });
         expect(await isRebaseInProgress(worktree)).toBe(true);
+        expect(await getRebaseStatus(worktree)).toEqual({ inProgress: true, progress: { current: 1, total: 2 } });
         expect(await getRebaseProgress(worktree)).toEqual({ current: 1, total: 2 });
         await resolveConflict(worktree, 'a.txt', 'main and one\n');
         expect(await continueRebase(worktree)).toEqual({ success: false, hasMoreConflicts: true });
+        expect(await getRebaseStatus(worktree)).toEqual({ inProgress: true, progress: { current: 2, total: 2 } });
         expect(await getRebaseProgress(worktree)).toEqual({ current: 2, total: 2 });
         await resolveConflict(worktree, 'a.txt', 'main and two\n');
         expect(await continueRebase(worktree)).toEqual({ success: true, hasMoreConflicts: false });
+        expect(await getRebaseStatus(worktree)).toEqual({ inProgress: false, progress: null });
         expect(await isRebaseInProgress(worktree)).toBe(false);
+    });
+
+    it('reports a stopped apply rebase even when Git provides no progress counters', async () => {
+        git(worktree, 'config', 'rebase.backend', 'apply');
+        await rebase(worktree, 'main');
+        expect(await getRebaseStatus(worktree)).toEqual({ inProgress: true, progress: null });
     });
 });
 
