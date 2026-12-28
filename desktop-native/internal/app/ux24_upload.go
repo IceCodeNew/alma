@@ -31,6 +31,7 @@ func (a *App) ux24Hold(key, text string) {
 		a.cmp.held = map[string]string{}
 	}
 	a.cmp.held[key] = text
+	a.cmp.refFocus = &key // Keep typing in the pane that held the send.
 }
 
 // ux24Landed sends key's held text once nothing uploads any more.

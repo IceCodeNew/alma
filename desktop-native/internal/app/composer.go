@@ -183,7 +183,7 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 		a.cmpAttachments(c, p, key)
 		// pk_stage.go: staged element picks
 		a.pkChips(c, p, key)
-		skipped := a.cmpBlankBar(c, p, key, text)                       // composer_blanks.go: a prompt's {{blanks}} left to fill in
+		skipped := a.cmpBlankBar(c, p, key, text)
 		w4Grip := !expanded && a.w4ComposerGrip(c, p, key, form, formR) // w4_grip.go: the h-1.5 resize handle
 		var ta ui.Element
 		cmpSvc := c.Services() // the paste's clipboard (z5)
@@ -234,10 +234,7 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 				if a.cmpSlashKey(key, k, submit) {
 					return true
 				}
-				if a.cmpRefKey(key, k) {
-					return true
-				}
-				if a.cmpBlankKey(k) { // Tab to a prompt's next {{blank}} (composer_blanks.go)
+				if a.cmpRefKey(key, k) || a.cmpBlankKey(k) {
 					return true
 				}
 				if a.n3aReplyEsc(key, k) { // n3a_reply.go
@@ -306,10 +303,8 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 				}
 				return false
 			})
-		a.cmpBlankSkip(ta, &text, skipped)
-		// A late attachment update must not take focus from another pane.
-		if a.cmpBarsChanged(form, key) && form.FocusWithin() {
-			ta.Focus()
+		if skipped.cut > 0 {
+			ta.ReplaceText(skipped.start, skipped.cut, "").Focus().SetTextSelection(a.cmpBlankFrom(text, skipped.start))
 		}
 		if a.qwQuickChat() {
 			ta.Lines(1, 3).MinHeight(39).Margin(0) // QuickChat: min-h-[3rem] max-h-[4rem]
@@ -329,6 +324,17 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 			}
 			taBox.Children(func() { a.cmpExpandButton(c, p, taBox, form, ta, key, top) })
 		}
+		// A late attachment update must not take focus from another pane.
+		type bars struct {
+			key                       string
+			reply, attachments, picks bool
+		}
+		now := bars{key, a.n3aS().pending[key] != nil, len(a.cmp.atts[key]) > 0, len(a.cmp.picks[key]) > 0}
+		last := ui.Local(form, bars{}, func() bars { return now })
+		if last.key == key && *last != now && form.FocusWithin() {
+			ta.Focus()
+		}
+		*last = now
 		if f := a.cmp.refFocus; f != nil && *f == key {
 			ta.Focus() // insertReferenceTokens' focus (cmpRefInsertExternal)
 			a.cmp.refFocus = nil
@@ -442,16 +448,6 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 			}
 			a.poAction(c, p, key, cur, &text, busy) // PromptOptimizeAction (prompt_optimize.go)
 			a.spAction(c, p, key, busy)             // SpeechInputAction (speech.go)
-			send := func() {
-				if !submit(text) {
-					return
-				}
-				text = ""
-				// While uploads are pending, stray typing would go to the first split pane.
-				if _, held := a.cmp.held[key]; held {
-					ta.Focus()
-				}
-			}
 			// QuickChat stops like the main window (its one steer-only button
 			// drew the stop square but was dead with an empty composer —
 			// Discord: foam); typed text still steers (cmpFollowUpSteers).
@@ -470,7 +466,11 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 					if qc || a.followUpSteerDefault() { // chat.followUpBehavior (composer_state.go); QuickChat always steers
 						label, tip = i18n.T("chat.steer", "Steer"), i18n.T("chat.steerGeneration", "Send now — steers the current response")
 					}
-					a.cmpSubmitButton(c, p, "ready", false, label, send, keyTip(tip))
+					a.cmpSubmitButton(c, p, "ready", false, label, func() {
+						if submit(text) {
+							text = ""
+						}
+					}, keyTip(tip))
 				}
 			} else {
 				status := "ready"
@@ -488,7 +488,11 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 				} else if expanded {
 					tip = []string{keyTip(label)}
 				}
-				a.cmpSubmitButton(c, p, status, !a.cmpCanSubmit(key, text) || a.ux1Guard(key) || a.ux1PointerGuard(key), label, send, tip...)
+				a.cmpSubmitButton(c, p, status, !a.cmpCanSubmit(key, text) || a.ux1Guard(key) || a.ux1PointerGuard(key), label, func() {
+					if submit(text) {
+						text = ""
+					}
+				}, tip...)
 			}
 		})
 		a.cmpSlashPicker(c, p, key, ta, &text, submit)

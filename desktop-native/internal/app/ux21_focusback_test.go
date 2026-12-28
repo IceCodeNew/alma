@@ -27,6 +27,8 @@ func TestUx21FocusBack(t *testing.T) {
 	if !a.f6.inCmp {
 		t.Fatal("click did not focus the composer")
 	}
+	tt.Type("secret")
+	a.draft["t2"] = "other draft"
 	o, _ := tt.Find("Other")
 	tt.ClickAt(o.X+o.W/2, o.Y+o.H/2)
 	tt.Frame()
@@ -37,6 +39,17 @@ func TestUx21FocusBack(t *testing.T) {
 	if !a.f6.inCmp {
 		t.Error("t2 opened from the sidebar without the caret in its composer")
 	}
+	checkScope := func(want string) {
+		t.Helper()
+		tt.Key(ui.Cmd, ui.KeyZ)
+		gd1Eq(t, a.draft[a.current], want)
+		tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+		gd1Eq(t, a.draft[a.current], want)
+	}
+	checkScope("other draft")
+	tt.Type("mine")
+	tt.Key(ui.Cmd, ui.KeyZ)
+	gd1Eq(t, a.draft["t2"], "other draft")
 	h, _ := tt.Find("Hello")
 	tt.ClickAt(h.X+h.W/2, h.Y+h.H/2)
 	tt.Frame()
@@ -44,4 +57,5 @@ func TestUx21FocusBack(t *testing.T) {
 	if !a.f6.inCmp {
 		t.Fatal("back in t1, the composer lost the focus")
 	}
+	checkScope("secret")
 }
