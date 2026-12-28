@@ -220,7 +220,7 @@ func TestHdcViewModeDockYieldsAgentTerminal(t *testing.T) {
 
 	a := New()
 	defer a.Close()
-	a.post = func(fn func()) { fn() }
+	a.post = func(func()) {} // A background model fetch must not update the headless view mid-frame.
 	a.current, a.cv.page = "", "/agents"
 
 	dock := &artState{hd: true, tab: artTabTerminal, open: true, lastCurrent: "hd:local:p1"}
