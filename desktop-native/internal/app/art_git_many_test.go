@@ -25,6 +25,7 @@ type artGMany struct {
 	a    *App
 	s    *artState
 	tt   *ui.Tester
+	mux  http.ServeMux
 	st   api.ArtGitStatus
 	list ui.Rect // where the list is in the window
 	most int     // the most rows one build made since it was last cleared
@@ -73,7 +74,7 @@ func artGManyStatus(conflicted, staged, unstaged int) api.ArtGitStatus {
 func newArtGMany(t *testing.T, st api.ArtGitStatus) *artGMany {
 	t.Helper()
 	m := &artGMany{st: st}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	m.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch p := r.URL.Path; {
 		case strings.HasSuffix(p, "/git/status"):
@@ -83,11 +84,8 @@ func newArtGMany(t *testing.T, st api.ArtGitStatus) *artGMany {
 		default:
 			json.NewEncoder(w).Encode(map[string]any{})
 		}
-	}))
-	return m.connect(t, srv)
-}
-
-func (m *artGMany) connect(t *testing.T, srv *httptest.Server) *artGMany {
+	})
+	srv := httptest.NewServer(&m.mux)
 	t.Cleanup(srv.Close)
 	m.a, _ = liveApp()
 	pump := remotePreviewPump(t, m.a)

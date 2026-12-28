@@ -5,6 +5,7 @@ package app
 // Merge), PostMergeDialog and ConflictResolutionPanel.
 
 import (
+	"cmp"
 	"strings"
 	"time"
 
@@ -715,11 +716,11 @@ func (a *App) artGConflicts(c *ui.Context, p *theme.Palette, s *artState) {
 				res, err := cl.ArtGitRebaseContinue(a.ctx, ws)
 				return func() {
 					st.continuing = false
-					if err != nil {
-						st.conflictErr = errText(err, "Failed to continue rebase")
+					if err != nil || !res.Success && !res.HasMoreConflicts {
+						st.conflictErr = errText(err, cmp.Or(res.Error, "Failed to continue rebase"))
 						return
 					}
-					if res != nil && res.HasConflicts {
+					if res.HasMoreConflicts {
 						if s.gitp.round == st {
 							s.gitp.round = nil
 							s.gitp.rebase = &api.ArtRebaseStatus{InProgress: true}

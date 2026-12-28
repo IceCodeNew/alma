@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildCommitMessageInstructions } from './commitMessagePrompt';
+import * as service from './gitService';
 import { gitPrefs, gitSettingsError } from './gitPrefs';
 import {
     branchRemote,
@@ -72,10 +73,18 @@ describe('local Git workflows', () => {
     };
 
     beforeEach(() => {
+        for (const name of Object.keys(process.env)) {
+            if (/^(GIT_|EDITOR$|VISUAL$)/i.test(name)) vi.stubEnv(name, undefined);
+        }
         vi.stubEnv('GIT_CONFIG_GLOBAL', os.devNull);
         vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
         vi.stubEnv('GIT_ALLOW_PROTOCOL', 'file');
         root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'alma-git-workflow-')));
+        vi.stubEnv('HOME', root);
+        vi.stubEnv('USERPROFILE', root);
+        vi.stubEnv('XDG_CONFIG_HOME', path.join(root, '.config'));
+        vi.stubEnv('LC_ALL', 'C');
+        vi.stubEnv('TERM', 'dumb');
         repo = path.join(root, 'app');
         git(root, 'init', '-q', '-b', 'main', repo);
         git(repo, 'config', 'user.name', 'Test');
@@ -234,7 +243,7 @@ describe('local Git workflows', () => {
         expect(git(fork, 'rev-parse', 'main')).toBe(git(repo, 'rev-parse', 'HEAD'));
     });
 
-    it('never overwrites a divergent remote branch', async () => {
+    it.each(['merge', 'apply'])('rejects a divergent push and tracks the %s rebase in a worktree', async backend => {
         const fork = remote('fork');
         git(repo, 'checkout', '-qb', 'other');
         stage('theirs');
@@ -245,6 +254,26 @@ describe('local Git workflows', () => {
         expect(await commit(repo, 'ours', prefs, true)).toMatchObject({ pushed: false, pushError: expect.any(String) });
         expect(git(fork, 'rev-parse', 'main')).toBe(git(repo, 'rev-parse', 'other'));
         expect(git(repo, 'log', '-1', '--format=%s')).toBe('ours');
+
+        stage('more');
+        git(repo, 'commit', '-qm', 'more');
+        const { path: wt } = await createWorktree(repo, backend);
+        git(repo, 'config', 'rebase.backend', backend);
+        const idle = { inProgress: false, progress: null };
+        expect(await service.isRebaseInProgress(wt)).toBe(false);
+        expect(await service.getRebaseStatus(wt)).toEqual(idle);
+        expect(await service.rebase(wt, 'other')).toMatchObject(backend === 'merge' ? { success: false, hasConflicts: true } : { success: false });
+        expect(await service.isRebaseInProgress(wt)).toBe(true);
+        for (const current of [1, 2]) {
+            const progress = backend === 'merge' ? { current, total: 2 } : null;
+            expect(await service.getRebaseStatus(wt)).toEqual({ inProgress: true, progress });
+            expect(await service.getRebaseProgress(wt)).toEqual(progress);
+            if (!progress) return;
+            await service.resolveConflict(wt, 'file', 'combined ' + current + '\n');
+            expect(await service.continueRebase(wt)).toEqual({ success: current === 2, hasMoreConflicts: current === 1 });
+        }
+        expect(await service.getRebaseStatus(wt)).toEqual(idle);
+        expect(await service.isRebaseInProgress(wt)).toBe(false);
     });
 
     it('does not push a different branch checked out by a post-commit hook', async () => {

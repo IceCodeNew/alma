@@ -7,7 +7,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -182,6 +181,9 @@ type ArtRebaseStatus struct {
 type ArtRebaseResult struct {
 	Success      bool `json:"success"`
 	HasConflicts bool `json:"hasConflicts"`
+
+	HasMoreConflicts bool   `json:"hasMoreConflicts,omitempty"`
+	Error            string `json:"error,omitempty"`
 }
 
 // ArtTerminalSession is one /api/terminal/sessions row.
@@ -742,20 +744,10 @@ func (c *Client) ArtGitRebase(ctx context.Context, id, onto string) (*ArtRebaseR
 	return &out, c.do(ctx, http.MethodPost, artWS(id)+"/git/rebase", body, &out)
 }
 
-// ArtGitRebaseContinue reports Git errors even when the server returns HTTP 200.
+// ArtGitRebaseContinue continues a rebase.
 func (c *Client) ArtGitRebaseContinue(ctx context.Context, id string) (*ArtRebaseResult, error) {
-	var out struct {
-		Success          bool   `json:"success"`
-		HasMoreConflicts bool   `json:"hasMoreConflicts"`
-		Error            string `json:"error"`
-	}
-	if err := c.do(ctx, http.MethodPost, artWS(id)+"/git/rebase/continue", nil, &out); err != nil {
-		return nil, err
-	}
-	if !out.Success && !out.HasMoreConflicts {
-		return nil, errors.New(out.Error)
-	}
-	return &ArtRebaseResult{Success: out.Success, HasConflicts: out.HasMoreConflicts}, nil
+	var out ArtRebaseResult
+	return &out, c.do(ctx, http.MethodPost, artWS(id)+"/git/rebase/continue", nil, &out)
 }
 
 // ArtGitRebaseAbort aborts a rebase.
