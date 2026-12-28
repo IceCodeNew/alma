@@ -33,8 +33,8 @@ func TestG388FakeSSH(t *testing.T) {
 	fmt.Fprintln(f, script)
 	f.Close()
 	switch {
-	case strings.Contains(script, "--git-path"):
-		fmt.Print(".git/rebase-merge\n.git/rebase-apply\n")
+	case strings.Contains(script, "--absolute-git-dir"):
+		fmt.Print("/srv/proj/.git\n")
 	case strings.Contains(script, "--diff-filter=U"):
 		fmt.Print("a.txt\n")
 	case strings.Contains(script, ":2:a.txt"):

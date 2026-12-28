@@ -432,24 +432,13 @@ func (a *App) artGPRActions(c *ui.Context, p *theme.Palette, s *artState, pr *ap
 	})
 }
 
-// A poll may see a rebase advance outside Alma, or predate a local Continue.
-func (st *artGitState) applyRebasePoll(before, now *api.ArtRebaseStatus) {
-	if now == nil || st.rebase != before {
-		return
-	}
-	if !now.InProgress || before != nil && before.Progress != nil && now.Progress != nil && *before.Progress != *now.Progress {
-		st.conflicts = nil
-	}
-	st.rebase = now
-}
-
 // artGRebaseStatus refetches whether a rebase is in progress.
 func (a *App) artGRebaseStatus(s *artState) {
 	st := &s.gitp
 	if st.rebaseBusy {
 		return
 	}
-	st.rebase, st.conflicts = nil, nil
+	st.rebase, st.round = nil, nil
 	st.rebaseBusy = true
 	a.artGGo(s, func(cl *api.Client, ws string) func() {
 		rb, err := cl.ArtGitRebaseStatus(a.ctx, ws)
@@ -573,85 +562,68 @@ func (a *App) artGPostMergeDialog(c *ui.Context, p *theme.Palette, s *artState) 
 
 // ---- ConflictResolutionPanel ----
 
-// Each stopped commit owns its requests. A late reply can only update the
-// round that started it, even after returning to the same repository.
+// Each stopped commit owns its callbacks, even after switching away and back.
 type artConflictRound struct {
-	files        []api.ArtConflictedFile // nil until the server returns an array
-	loadFailed   bool
-	resolutions  map[string]*api.ArtConflictResolution
-	resolving    map[string]bool
-	resolvingAll bool
-	conflictErr  string
-	conflictOpen map[string]bool
-	continuing   bool
-	aborting     bool
-}
-
-func (a *App) artGLoadConflicts(s *artState) {
-	st := &artConflictRound{}
-	s.gitp.conflicts = st
-	if s.cl(a) == nil {
-		st.loadFailed = true
-		return
-	}
-	a.artGGo(s, func(cl *api.Client, ws string) func() {
-		files, err := cl.ArtGitConflicts(a.ctx, ws)
-		return func() {
-			if err != nil || files == nil {
-				st.loadFailed = true
-				return
-			}
-			st.files = files
-			st.resolutions = map[string]*api.ArtConflictResolution{}
-			st.resolving = map[string]bool{}
-			st.conflictOpen = map[string]bool{}
-		}
-	})
+	conflicts     []api.ArtConflictedFile
+	conflictsDone bool
+	resolutions   map[string]*api.ArtConflictResolution
+	resolving     map[string]bool
+	resolvingAll  bool
+	conflictErr   string
+	conflictOpen  map[string]bool
+	continuing    bool
+	aborting      bool
 }
 
 func (a *App) artGConflicts(c *ui.Context, p *theme.Palette, s *artState) {
-	if s.gitp.conflicts == nil {
-		a.artGLoadConflicts(s)
-	}
-	st := s.gitp.conflicts
-	if st.loadFailed {
-		artDiffCentered(c, p, artGICircleAlert, p.Destructive, i18n.T("artifactsUi.conflicts", "Conflicts"), true,
-			i18n.T("artifactsUi.failedFileChanges", "Failed to load file changes"), func() {
-				if artGBtn(c.Key("retry"), p, artGOutline, 26, 8.45, false, artGIRefreshCw, false, i18n.T("artifactsUi.retry", "Retry"), false).Clicked() {
-					a.artGLoadConflicts(s)
+	st := s.gitp.round
+	if st == nil {
+		st = &artConflictRound{conflictsDone: s.cl(a) == nil}
+		s.gitp.round = st
+		st.resolutions, st.resolving, st.conflictOpen = map[string]*api.ArtConflictResolution{}, map[string]bool{}, map[string]bool{}
+		a.artGGo(s, func(cl *api.Client, ws string) func() {
+			files, err := cl.ArtGitConflicts(a.ctx, ws)
+			return func() {
+				st.conflictsDone = true
+				if err == nil {
+					st.conflicts = files
 				}
-			})
-		return
+			}
+		})
 	}
-	if st.files == nil {
-		artGFill(c, i18n.T("artifactsUi.loadingConflicts", "Loading conflicts..."), p)
-		return
-	}
-	done := func(more bool) {
-		if s.gitp.conflicts != st {
-			return
-		}
-		s.gitp.conflicts = nil
-		if more {
-			s.gitp.rebase = &api.ArtRebaseStatus{InProgress: true}
+	done := func() {
+		if s.gitp.round != st {
 			return
 		}
 		a.artGRebaseStatus(s)
 		a.artGChanged(s)
 	}
-	if len(st.files) == 0 {
+	if !st.conflictsDone {
+		artGFill(c, i18n.T("artifactsUi.loadingConflicts", "Loading conflicts..."), p)
+		return
+	}
+	if st.conflicts == nil {
+		artDiffCentered(c, p, artGICircleAlert, p.Destructive, i18n.T("artifactsUi.conflicts", "Conflicts"), true,
+			i18n.T("artifactsUi.failedFileChanges", "Failed to load file changes"), func() {
+				if artGBtn(c.Key("retry"), p, artGOutline, 26, 8.45, false, artGIRefreshCw, false, i18n.T("artifactsUi.retry", "Retry"), false).Clicked() {
+					s.gitp.round = nil
+				}
+			})
+		return
+	}
+	if len(st.conflicts) == 0 {
 		ui.Column(c).Grow(1).FillWidth().Padding(13).Gap(9.75).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			ui.Icon(c, artGICheck).Size(26, 26).TextColor(artGGreen500)
 			ui.Text(c, i18n.T("artifactsUi.noConflicts", "No conflicts to resolve")).FontSize(textSm).LineHeight(lhSm).TextColor(p.MutedForeground)
 			if artGBtn(c.Key("cont"), p, artGPrimary, 29.25, 13, false, nil, false, i18n.T("common.continue", "Continue"), false).Clicked() {
-				done(false)
+				done()
 			}
 		})
 		return
 	}
 	allResolved := true
 	resolvingOne := false
-	for _, f := range st.files {
+	for _, f := range st.conflicts {
 		if st.resolutions[f.Path] == nil {
 			allResolved = false
 		}
@@ -664,7 +636,7 @@ func (a *App) artGConflicts(c *ui.Context, p *theme.Palette, s *artState) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Row(c).Gap(6.5).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, artGITriangleAlert).Size(13, 13).TextColor(artGYellow500)
-				ui.Text(c, i18n.T("artifactsUi.conflictsCount", "{{n}} conflict(s)", "n", len(st.files))).FontSize(textSm).FontWeight(500).LineHeight(lhSm).TextColor(p.Foreground)
+				ui.Text(c, i18n.T("artifactsUi.conflictsCount", "{{n}} conflict(s)", "n", len(st.conflicts))).FontSize(textSm).FontWeight(500).LineHeight(lhSm).TextColor(p.Foreground)
 			})
 			icon := artGIWandSparkles
 			if st.resolvingAll {
@@ -693,7 +665,7 @@ func (a *App) artGConflicts(c *ui.Context, p *theme.Palette, s *artState) {
 		if st.resolvingAll {
 			ui.Column(c).FillWidth().Margin(6.5, 0, 0, 0).Gap(3.25).Children(func() {
 				ui.Box(c).FillWidth().Height(3.25).Radius(9999).Background(p.Primary.Alpha(0.2))
-				ui.Text(c, i18n.T("artifactsUi.resolvingProgress", "Resolving {{current}} of {{total}}...", "current", 0, "total", len(st.files))).
+				ui.Text(c, i18n.T("artifactsUi.resolvingProgress", "Resolving {{current}} of {{total}}...", "current", 0, "total", len(st.conflicts))).
 					FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground)
 			})
 		}
@@ -701,7 +673,7 @@ func (a *App) artGConflicts(c *ui.Context, p *theme.Palette, s *artState) {
 	// List
 	ui.Scroll(c.Key("art-git-cf-list")).Grow(1).Shrink(1).MinHeight(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Padding(9.75).Gap(6.5).Children(func() {
-			for _, f := range st.files {
+			for _, f := range st.conflicts {
 				a.artGConflictItem(c.Key("cf-"+f.Path), p, s, f)
 			}
 		})
@@ -728,7 +700,7 @@ func (a *App) artGConflicts(c *ui.Context, p *theme.Palette, s *artState) {
 						st.conflictErr = errText(err, "Failed to abort rebase")
 						return
 					}
-					done(false)
+					done()
 				}
 			})
 		}
@@ -747,7 +719,14 @@ func (a *App) artGConflicts(c *ui.Context, p *theme.Palette, s *artState) {
 						st.conflictErr = errText(err, "Failed to continue rebase")
 						return
 					}
-					done(res != nil && res.HasConflicts)
+					if res != nil && res.HasConflicts {
+						if s.gitp.round == st {
+							s.gitp.round = nil
+							s.gitp.rebase = &api.ArtRebaseStatus{InProgress: true}
+						}
+						return
+					}
+					done()
 				}
 			})
 		}
@@ -757,7 +736,7 @@ func (a *App) artGConflicts(c *ui.Context, p *theme.Palette, s *artState) {
 // artGConflictItem is ConflictFileItem: a collapsible row with its AI
 // wand, then the resolution's confidence and explanation.
 func (a *App) artGConflictItem(c *ui.Context, p *theme.Palette, s *artState, f api.ArtConflictedFile) {
-	st := s.gitp.conflicts
+	st := s.gitp.round
 	res := st.resolutions[f.Path]
 	open := st.conflictOpen[f.Path]
 	box := ui.Column(c).FillWidth().Radius(radiusMd).Clip()

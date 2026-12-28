@@ -957,12 +957,8 @@ func (s *Service) rebaseStatus(w http.ResponseWriter, r *http.Request, _ []byte,
 	if err != nil || g == nil {
 		return err
 	}
-	dir := g.rebaseDir()
-	var progress any
-	if dir != "" {
-		progress = g.rebaseProgress(dir)
-	}
-	httpx.JSON(w, r, 200, obj("inProgress", dir != "", "progress", progress))
+	in, progress := g.rebaseStatus()
+	httpx.JSON(w, r, 200, obj("inProgress", in, "progress", progress))
 	return nil
 }
 

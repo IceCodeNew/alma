@@ -283,7 +283,7 @@ func TestGitRunner(t *testing.T) {
 	if _, err := g.runAllowed([]int{0}, 0, "rev-parse", "--verify", "nope^{commit}"); err == nil {
 		t.Fatal("bad ref verified")
 	}
-	if g.rebaseDir() != "" {
+	if in, progress := g.rebaseStatus(); in || progress != nil {
 		t.Fatal("rebase in progress")
 	}
 	missing := &git{cwd: filepath.Join(dir, "missing")}

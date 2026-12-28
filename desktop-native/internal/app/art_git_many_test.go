@@ -84,10 +84,17 @@ func newArtGMany(t *testing.T, st api.ArtGitStatus) *artGMany {
 			json.NewEncoder(w).Encode(map[string]any{})
 		}
 	}))
+	return m.connect(t, srv)
+}
+
+func (m *artGMany) connect(t *testing.T, srv *httptest.Server) *artGMany {
 	t.Cleanup(srv.Close)
 	m.a, _ = liveApp()
+	pump := remotePreviewPump(t, m.a)
+	m.a.postQuiet = m.a.post
 	m.a.client = api.NewClient(srv.URL)
 	m.tt = ui.NewTester(func(c *ui.Context) {
+		pump()
 		g := &m.a.artS().gitp
 		g.rowsBuilt = 0
 		m.a.View(c)

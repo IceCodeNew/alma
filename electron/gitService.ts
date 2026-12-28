@@ -1456,24 +1456,9 @@ export async function rebase(workspacePath: string, onto: string): Promise<{ suc
     }
 }
 
-// The folder that holds a stopped rebase, or null. Git says where it is: a
-// worktree's .git is a file, and its folder is in the main repository.
-async function rebaseDir(workspacePath: string): Promise<string | null> {
-    try {
-        const output = await runGit(workspacePath, ['rev-parse', '--git-path', 'rebase-merge', '--git-path', 'rebase-apply']);
-        const dirs = output
-            .split('\n')
-            .filter(Boolean)
-            .map(p => path.resolve(workspacePath, p));
-        return dirs.find(p => fs.existsSync(p)) ?? null;
-    } catch {
-        return null;
-    }
-}
-
 // Check if a rebase is in progress
 export async function isRebaseInProgress(workspacePath: string): Promise<boolean> {
-    return (await rebaseDir(workspacePath)) !== null;
+    return (await getRebaseStatus(workspacePath)).inProgress;
 }
 
 // Get list of conflicted files
@@ -1581,9 +1566,10 @@ export async function skipRebaseCommit(workspacePath: string): Promise<void> {
 }
 
 export async function getRebaseStatus(workspacePath: string) {
-    const dir = await rebaseDir(workspacePath);
-    // The apply backend can stop for conflicts without writing progress counters.
-    return { inProgress: dir !== null, progress: dir ? readRebaseProgress(dir) : null };
+    const output = await runGit(workspacePath, ['rev-parse', '--absolute-git-dir']).catch(() => '');
+    const gitDir = output.replace(/\n$/, '');
+    const dir = gitDir && ['rebase-merge', 'rebase-apply'].map(name => path.join(gitDir, name)).find(fs.existsSync);
+    return { inProgress: !!dir, progress: dir ? readRebaseProgress(dir) : null };
 }
 
 export async function getRebaseProgress(workspacePath: string): Promise<{ current: number; total: number } | null> {

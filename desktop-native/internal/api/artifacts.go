@@ -742,8 +742,7 @@ func (c *Client) ArtGitRebase(ctx context.Context, id, onto string) (*ArtRebaseR
 	return &out, c.do(ctx, http.MethodPost, artWS(id)+"/git/rebase", body, &out)
 }
 
-// ArtGitRebaseContinue continues a rebase. The server answers 200 with
-// git's message when git refuses to.
+// ArtGitRebaseContinue reports Git errors even when the server returns HTTP 200.
 func (c *Client) ArtGitRebaseContinue(ctx context.Context, id string) (*ArtRebaseResult, error) {
 	var out struct {
 		Success          bool   `json:"success"`
@@ -767,9 +766,9 @@ func (c *Client) ArtGitRebaseAbort(ctx context.Context, id string) error {
 // ArtGitConflicts lists conflicted files.
 func (c *Client) ArtGitConflicts(ctx context.Context, id string) ([]ArtConflictedFile, error) {
 	var out struct {
-		Conflicts []ArtConflictedFile `json:"conflicts"`
+		Files []ArtConflictedFile `json:"conflicts"`
 	}
-	return out.Conflicts, c.do(ctx, http.MethodGet, artWS(id)+"/git/conflicts", nil, &out)
+	return out.Files, c.do(ctx, http.MethodGet, artWS(id)+"/git/conflicts", nil, &out)
 }
 
 // ArtGitResolveConflict writes a resolution for one file.

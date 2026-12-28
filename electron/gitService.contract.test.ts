@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,10 +13,9 @@ const git = (cwd: string, ...args: string[]) =>
 
 beforeAll(() => {
     tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'alma-git-contract-')));
-    // Both the fixtures and gitService spawn Git. A parent Git process can
-    // pass down its own repository, index, editor and configuration overrides.
+    // The fixture and the service must not inherit a parent Git process's index or editor.
     for (const name of Object.keys(process.env)) {
-        if (/^GIT_/i.test(name)) vi.stubEnv(name, undefined);
+        if (/^(GIT_|EDITOR$|VISUAL$)/i.test(name)) vi.stubEnv(name, undefined);
     }
     vi.stubEnv('HOME', tmp);
     vi.stubEnv('USERPROFILE', tmp);
@@ -26,8 +25,6 @@ beforeAll(() => {
     vi.stubEnv('GIT_ALLOW_PROTOCOL', 'file');
     vi.stubEnv('LC_ALL', 'C');
     vi.stubEnv('TERM', 'dumb');
-    vi.stubEnv('VISUAL', undefined);
-    vi.stubEnv('EDITOR', undefined);
 
     repo = path.join(tmp, 'repo');
     fs.mkdirSync(repo);
@@ -92,50 +89,37 @@ describe('getBranches', () => {
     });
 });
 
-describe('rebase in a worktree', () => {
-    let worktree: string;
+it.each(['merge', 'apply'])('tracks a stopped %s rebase in a worktree', async backend => {
+    const upstream = backend + '-base';
+    const main = path.join(tmp, upstream);
+    const wt = path.join(tmp, backend);
+    git(repo, 'worktree', 'add', '-q', '-b', upstream, main);
+    git(repo, 'worktree', 'add', '-q', '-b', backend, wt);
+    git(wt, 'config', 'rebase.backend', backend);
+    for (const [dir, text] of [[main, 'main'], [wt, 'one'], [wt, 'two']]) {
+        fs.writeFileSync(path.join(dir, 'a.txt'), text + '\n');
+        git(dir, 'commit', '-qam', text);
+    }
 
-    beforeEach(() => {
-        const root = fs.mkdtempSync(path.join(tmp, 'rebase-'));
-        const main = path.join(root, 'main');
-        worktree = path.join(root, 'worktree');
-        const commitText = (dir: string, text: string) => {
-            fs.writeFileSync(path.join(dir, 'a.txt'), text);
-            git(dir, 'add', 'a.txt');
-            git(dir, 'commit', '-q', '-m', text);
-        };
-        git(tmp, 'init', '-q', main);
-        git(main, 'config', 'user.email', 'test@example.invalid');
-        git(main, 'config', 'user.name', 'Alma Test');
-        commitText(main, 'base\n');
-        git(main, 'worktree', 'add', '-q', '-b', 'topic', worktree);
-        commitText(main, 'main\n');
-        commitText(worktree, 'one\n');
-        commitText(worktree, 'two\n');
-    });
-
-    it('is reported and continues through each conflict with no editor to open', async () => {
-        expect(await isRebaseInProgress(worktree)).toBe(false);
-        expect(await getRebaseStatus(worktree)).toEqual({ inProgress: false, progress: null });
-        expect(await rebase(worktree, 'main')).toEqual({ success: false, hasConflicts: true });
-        expect(await isRebaseInProgress(worktree)).toBe(true);
-        expect(await getRebaseStatus(worktree)).toEqual({ inProgress: true, progress: { current: 1, total: 2 } });
-        expect(await getRebaseProgress(worktree)).toEqual({ current: 1, total: 2 });
-        await resolveConflict(worktree, 'a.txt', 'main and one\n');
-        expect(await continueRebase(worktree)).toEqual({ success: false, hasMoreConflicts: true });
-        expect(await getRebaseStatus(worktree)).toEqual({ inProgress: true, progress: { current: 2, total: 2 } });
-        expect(await getRebaseProgress(worktree)).toEqual({ current: 2, total: 2 });
-        await resolveConflict(worktree, 'a.txt', 'main and two\n');
-        expect(await continueRebase(worktree)).toEqual({ success: true, hasMoreConflicts: false });
-        expect(await getRebaseStatus(worktree)).toEqual({ inProgress: false, progress: null });
-        expect(await isRebaseInProgress(worktree)).toBe(false);
-    });
-
-    it('reports a stopped apply rebase even when Git provides no progress counters', async () => {
-        git(worktree, 'config', 'rebase.backend', 'apply');
-        await rebase(worktree, 'main');
-        expect(await getRebaseStatus(worktree)).toEqual({ inProgress: true, progress: null });
-    });
+    const idle = { inProgress: false, progress: null };
+    expect(await isRebaseInProgress(wt)).toBe(false);
+    expect(await getRebaseStatus(wt)).toEqual(idle);
+    const start = await rebase(wt, upstream);
+    expect(await isRebaseInProgress(wt)).toBe(true);
+    if (backend === 'apply') {
+        expect(await getRebaseStatus(wt)).toEqual({ inProgress: true, progress: null });
+        return;
+    }
+    expect(start).toEqual({ success: false, hasConflicts: true });
+    for (const current of [1, 2]) {
+        const progress = { current, total: 2 };
+        expect(await getRebaseStatus(wt)).toEqual({ inProgress: true, progress });
+        expect(await getRebaseProgress(wt)).toEqual(progress);
+        await resolveConflict(wt, 'a.txt', 'combined ' + current + '\n');
+        expect(await continueRebase(wt)).toEqual({ success: current === 2, hasMoreConflicts: current === 1 });
+    }
+    expect(await getRebaseStatus(wt)).toEqual(idle);
+    expect(await isRebaseInProgress(wt)).toBe(false);
 });
 
 describe('commit error message', () => {

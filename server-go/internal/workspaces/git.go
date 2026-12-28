@@ -12,8 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -874,24 +872,6 @@ func exists(p string) bool {
 	return err == nil
 }
 
-// rebaseDir is the folder that holds a stopped rebase, or "". Git says where
-// it is: a worktree's .git is a file, and its folder is in the main repository.
-func (g *git) rebaseDir() string {
-	out, err := g.run("rev-parse", "--git-path", "rebase-merge", "--git-path", "rebase-apply")
-	if err != nil {
-		return ""
-	}
-	for _, p := range splitLines(out) {
-		if !path.IsAbs(p) && !filepath.IsAbs(p) {
-			p = g.join(p)
-		}
-		if g.exists(p) {
-			return p
-		}
-	}
-	return ""
-}
-
 func (g *git) readIntFile(p string) any {
 	b, err := g.readFile(p)
 	if err != nil {
@@ -904,16 +884,28 @@ func (g *git) readIntFile(p string) any {
 	return f
 }
 
-func (g *git) rebaseProgress(dir string) any {
-	msgnum, end := g.pathJoin(dir, "msgnum"), g.pathJoin(dir, "end")
+func (g *git) rebaseStatus() (bool, any) {
+	dir, err := g.run("rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return false, nil
+	}
+	dir = strings.TrimSuffix(dir, "\n")
+	base := g.pathJoin(dir, "rebase-merge")
+	if !g.exists(base) {
+		base = g.pathJoin(dir, "rebase-apply")
+		if !g.exists(base) {
+			return false, nil
+		}
+	}
+	msgnum, end := g.pathJoin(base, "msgnum"), g.pathJoin(base, "end")
 	if !g.exists(msgnum) || !g.exists(end) {
-		return nil
+		return true, nil
 	}
 	cur, total := g.readIntFile(msgnum), g.readIntFile(end)
 	if cur == errParse || total == errParse {
-		return nil
+		return true, nil
 	}
-	return obj("current", cur, "total", total)
+	return true, obj("current", cur, "total", total)
 }
 
 func (g *git) conflicts() ([]any, error) {

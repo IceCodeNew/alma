@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func gitOf(repo string, changed int) api.ArtGitStatus {
 
 func newArtGReposRig(t *testing.T, repos ...api.ArtGitRepo) *artGReposRig {
 	t.Helper()
-	r := &artGReposRig{artGMany: newArtGMany(t, api.ArtGitStatus{}), repos: repos}
+	r := &artGReposRig{repos: repos}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -70,9 +71,8 @@ func newArtGReposRig(t *testing.T, repos ...api.ArtGitRepo) *artGReposRig {
 			json.NewEncoder(w).Encode(map[string]any{"success": true})
 		}
 	}))
-	t.Cleanup(srv.Close)
 	artPrefSet(artGReposKey, map[string]string{}) // another test's pick
-	r.a.client = api.NewClient(srv.URL)
+	r.artGMany = new(artGMany).connect(t, srv)
 	r.s.wsPath = "/work/shop"
 	return r
 }
@@ -113,6 +113,107 @@ func (r *artGReposRig) shot(t *testing.T, name string) {
 	}
 	defer f.Close()
 	png.Encode(f, r.tt.Image())
+}
+
+func TestArtGitListsConflicts(t *testing.T) {
+	for failAt, name := range []string{"two commits", "retry first list", "retry next list"} {
+		t.Run(name, func(t *testing.T) { testArtGitConflicts(t, int32(failAt), false) })
+	}
+}
+
+func TestArtGitEmptyConflicts(t *testing.T) {
+	testArtGitConflicts(t, 0, true)
+}
+
+func testArtGitConflicts(t *testing.T, failAt int32, empty bool) {
+	fxWithLang(t, "en")
+	var lists, continued atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch q.Method + " " + strings.TrimPrefix(q.URL.Path, "/api/workspaces/w1") {
+		case "GET ":
+			w.Write([]byte(`{"id":"w1","isWorktree":true,"worktreeBranch":"topic"}`))
+		case "GET /git/status":
+			json.NewEncoder(w).Encode(gitOf("topic", 0))
+		case "GET /git/rebase/status":
+			w.Write([]byte(`{"inProgress":true,"progress":{"current":1,"total":2}}`))
+		case "GET /git/conflicts":
+			switch {
+			case lists.Add(1) == failAt:
+				w.WriteHeader(500)
+				w.Write([]byte(`{"error":"could not read the index"}`))
+			case empty:
+				w.Write([]byte(`{"conflicts":[]}`))
+			case continued.Load() >= 2:
+				w.Write([]byte(`{"conflicts":[{"path":"draft.txt"}]}`))
+			default:
+				w.Write([]byte(`{"conflicts":[{"path":"notes.txt"}]}`))
+			}
+		case "POST /git/conflicts/resolve-all-ai":
+			w.Write([]byte(`{"results":[{"filePath":"notes.txt","resolvedContent":"both","explanation":"Kept both.","confidence":"high"}]}`))
+		case "POST /git/rebase/continue":
+			if continued.Add(1) == 1 {
+				w.Write([]byte(`{"success":false,"hasMoreConflicts":false,"error":"the commit hook said no"}`))
+			} else {
+				w.Write([]byte(`{"success":false,"hasMoreConflicts":true}`))
+			}
+		default:
+			w.Write([]byte(`{}`))
+		}
+	}))
+	r := &artGReposRig{artGMany: new(artGMany).connect(t, srv)}
+	r.s.setGitRepo("w1", "")
+	r.a.artSetOpen(true)
+	has, click := r.tt.HasText, r.tt.Click
+	const none, failure = "No conflicts to resolve", "Failed to load file changes"
+	wait := func(text string) {
+		r.until(t, text, func() bool {
+			if !empty && (has(none) || continued.Load() >= 2 && has("notes.txt") && !has("high")) {
+				t.Fatalf("empty or stale list: %q", r.tt.Texts())
+			}
+			return has(text)
+		})
+	}
+	if empty {
+		wait(none)
+		if !has("Continue") || has("Retry") || has(failure) {
+			t.Fatalf("empty list: %q", r.tt.Texts())
+		}
+		return
+	}
+	stale := func() bool {
+		return has("notes.txt") || has("high") || has("Kept both.") || has("the commit hook said no")
+	}
+	list := func(n int32, file string) {
+		if n == failAt {
+			wait("Retry")
+			r.frames(8)
+			if lists.Load() != n || !has("Conflicts") || !has(failure) || !has("Retry") ||
+				has(none) || has("Continue") || has("1 conflict(s)") || stale() {
+				t.Fatalf("after %d list requests: %q", lists.Load(), r.tt.Texts())
+			}
+			r.shot(t, "conflicts-load-failed")
+			c3Must(t, click("Retry"))
+		}
+		wait(file)
+		if !has("1 conflict(s)") || has("Retry") || n == 2 && stale() {
+			t.Fatalf("conflicts for %s: %q", file, r.tt.Texts())
+		}
+	}
+	list(1, "notes.txt")
+	r.shot(t, "conflicts-listed")
+	c3Must(t, click("Resolve All with AI"))
+	wait("high")
+	r.shot(t, "conflicts-resolved")
+	c3Must(t, click("notes.txt"))
+	wait("Kept both.")
+	c3Must(t, click("Continue Rebase"))
+	wait("the commit hook said no")
+	if !has("notes.txt") || !has("high") || !has("Kept both.") {
+		t.Fatalf("failed Continue lost the resolution: %q", r.tt.Texts())
+	}
+	c3Must(t, click("Continue Rebase"))
+	list(2, "draft.txt")
 }
 
 // A folder that isn't a repository but holds some opens on the one with

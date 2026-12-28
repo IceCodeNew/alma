@@ -132,7 +132,7 @@ type artGitState struct {
 	prRetry  int  // Create PR's follow-up PR fetches left
 
 	// ConflictResolutionPanel
-	conflicts *artConflictRound
+	round *artConflictRound
 
 	// PostMergeDialog
 	postMerge     bool
@@ -237,15 +237,14 @@ func (a *App) artGRefresh(s *artState, fetch bool) {
 	st.statusBusy = true
 	st.statusAt = time.Now().Add(artGitPoll)
 	worktree := st.worktree && !st.rebaseBusy
-	rebase := st.rebase
+	before := st.rebase
 	unpushed := st.unpushed
 	a.artGGo(s, func(c *api.Client, ws string) func() {
 		g, err := c.ArtGitStatus(a.ctx, ws, fetch)
 		var rb *api.ArtRebaseStatus
+		var rbErr error
 		if worktree {
-			if status, err := c.ArtGitRebaseStatus(a.ctx, ws); err == nil {
-				rb = status
-			}
+			rb, rbErr = c.ArtGitRebaseStatus(a.ctx, ws)
 		}
 		return func() {
 			st.statusBusy = false
@@ -255,7 +254,13 @@ func (a *App) artGRefresh(s *artState, fetch bool) {
 				}
 				return
 			}
-			st.applyRebasePoll(rebase, rb)
+			// A local Continue can supersede the poll while Git is running.
+			if rbErr == nil && rb != nil && st.rebase == before {
+				if !rb.InProgress || before != nil && before.Progress != nil && rb.Progress != nil && *before.Progress != *rb.Progress {
+					st.round = nil
+				}
+				st.rebase = rb
+			}
 			// Both servers answer a git status that failed or timed out with
 			// no branch. What the last one said still holds.
 			if g.IsGitRepo && g.Branch == nil && st.status != nil {

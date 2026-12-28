@@ -129,6 +129,41 @@ func TestGitWorkflowRebase(t *testing.T) {
 	}
 }
 
+func TestWorktreeRebaseThroughConflicts(t *testing.T) {
+	repo, db, r := workflowRepo(t)
+	t.Setenv("GIT_EDITOR", "")
+	os.Unsetenv("GIT_EDITOR") // Even an empty GIT_EDITOR overrides core.editor.
+	t.Setenv("VISUAL", "false")
+	t.Setenv("EDITOR", "false")
+	wt := t.TempDir()
+	gitAt(t, repo, "worktree", "add", "-b", "topic", wt)
+	if _, err := db.Exec(`UPDATE workspaces SET path=?, is_worktree=1 WHERE id='w'`, wt); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []struct{ dir, text string }{{repo, "main"}, {wt, "one"}, {wt, "two"}} {
+		mpWrite(t, change.dir, "a.txt", change.text+"\n")
+		gitAt(t, change.dir, "add", "a.txt")
+		gitAt(t, change.dir, "commit", "-m", change.text)
+	}
+	want := func(method, op, body, answer string) {
+		t.Helper()
+		if got := jsonx.MarshalString(routetest.Obj(t, r, method, workflowGit+op, body, 200)); got != answer {
+			t.Fatalf("%s %s = %s, want %s", method, op, got, answer)
+		}
+	}
+	const idle = `{"inProgress":false,"progress":null}`
+
+	want("GET", "rebase/status", "", idle)
+	want("POST", "rebase", `{"onto":"main"}`, `{"success":false,"hasConflicts":true}`)
+	want("GET", "rebase/status", "", `{"inProgress":true,"progress":{"current":1,"total":2}}`)
+	want("POST", "conflicts/resolve", `{"filePath":"a.txt","content":"main and one\n"}`, `{"success":true}`)
+	want("POST", "rebase/continue", "", `{"success":false,"hasMoreConflicts":true}`)
+	want("GET", "rebase/status", "", `{"inProgress":true,"progress":{"current":2,"total":2}}`)
+	want("POST", "conflicts/resolve", `{"filePath":"a.txt","content":"main and two\n"}`, `{"success":true}`)
+	want("POST", "rebase/continue", "", `{"success":true,"hasMoreConflicts":false}`)
+	want("GET", "rebase/status", "", idle)
+}
+
 func TestGitWorkflowWorktrees(t *testing.T) {
 	repo, db, r := workflowRepo(t)
 	origin := workflowRemote(t, repo, "origin")
