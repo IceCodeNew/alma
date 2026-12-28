@@ -47,9 +47,13 @@ func TestUx21FocusBack(t *testing.T) {
 		gd1Eq(t, a.draft[a.current], want)
 	}
 	checkScope("other draft")
+	tt.Command("selectAll")
 	tt.Type("mine")
 	tt.Key(ui.Cmd, ui.KeyZ)
 	gd1Eq(t, a.draft["t2"], "other draft")
+	tt.Command("redo")
+	gd1Eq(t, a.draft["t2"], "mine")
+	tt.Command("undo")
 	h, _ := tt.Find("Hello")
 	tt.ClickAt(h.X+h.W/2, h.Y+h.H/2)
 	tt.Frame()

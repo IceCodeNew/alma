@@ -11,78 +11,65 @@ import (
 )
 
 func TestComposerBlanks(t *testing.T) {
-	const merge = "合并 pr {{ repo }} {{ pr no. }}。之后清理分支"
-	const three = "{{a}} then {{b}} then {{c}}"
-	start := func(content string, paced bool) (*App, *ui.Tester) {
-		a, tt := expandApp(t, 1200, 800, "")
-		a.cmp.prompts = []api.Prompt{{ID: "p1", Name: "squash-merge", Content: content}}
-		tt.Type("/squash")
-		tt.SetPaced(paced)
-		tt.Key(0, ui.KeyEnter)
-		return a, tt
-	}
-	a, tt := start(merge, false)
-	tt.Key(0, ui.KeyBackspace)
-	gd1Eq(t, a.draft["t1"], "合并 pr {{ pr no. }}。之后清理分支 ")
-	tt.Type("XY")
-	gd1Eq(t, a.draft["t1"], "合并 pr XY。之后清理分支 ")
-	tt.Command("undo")
-	tt.Command("undo")
-	gd1Eq(t, a.draft["t1"], merge+" ")
-	tt.Type("yetone/alma")
+	const prompt = "合并 {{ repo }} 后 {{ pr no. }} 再 {{清理}}。"
+	a, tt := expandApp(t, 1200, 800, "")
+	a.cmp.prompts = []api.Prompt{{ID: "p1", Name: "squash-merge", Content: prompt}}
+	tt.Type("/squash")
+	tt.SetPaced(true)
+	tt.Key(0, ui.KeyEnter)
+	tt.Type("alma")
 	tt.Key(0, ui.KeyTab)
-	tt.Type("#67")
-	gd1Eq(t, a.draft["t1"], "合并 pr yetone/alma #67。之后清理分支 ")
+	tt.Key(0, ui.KeyBackspace)
+	tt.Type("删除")
+	tt.SetPaced(false)
+	tt.Frame()
+	tt.Type("!")
+	gd1Eq(t, a.draft["t1"], "合并 alma 后 再 删除!。 ")
 	gd1Eq(t, tt.HasText("Tab next · ⌫ skip"), false)
+	for _, want := range []string{
+		"合并 alma 后 再 删除。 ",
+		"合并 alma 后 再 {{清理}}。 ",
+		"合并 alma 后 {{ pr no. }} 再 {{清理}}。 ",
+		prompt + " ",
+	} {
+		tt.Command("undo")
+		gd1Eq(t, a.draft["t1"], want)
+	}
 
-	a, tt = start("{{who}} merges", false)
-	tt.Key(0, ui.KeyDelete)
+	nrClickLast(t, tt, "Skip pr no.")
 	tt.Type("XY")
-	gd1Eq(t, a.draft["t1"], "XYmerges ")
-
-	a, tt = start(three, false)
-	nrClickLast(t, tt, "Skip b")
-	gd1Eq(t, a.draft["t1"], "{{a}} then then {{c}} ")
-	tt.Type("XY")
-	gd1Eq(t, a.draft["t1"], "{{a}} then then XY ")
+	gd1Eq(t, a.draft["t1"], "合并 {{ repo }} 后 再 XY。 ")
 	tt.Command("undo")
+	gd1Eq(t, a.draft["t1"], "合并 {{ repo }} 后 再 {{清理}}。 ")
 	tt.Command("undo")
-	gd1Eq(t, a.draft["t1"], three+" ")
+	gd1Eq(t, a.draft["t1"], prompt+" ")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(ui.Shift, ui.KeyTab)
 	tt.Type("B")
-	gd1Eq(t, a.draft["t1"], "{{a}} then B then {{c}} ")
-	saved := a.draft["t1"]
+	gd1Eq(t, a.draft["t1"], "合并 {{ repo }} 后 B 再 {{清理}}。 ")
 	a.draft["t1"] = ""
 	tt.Frame()
-	a.draft["t1"] = saved
+	a.draft["t1"] = "{{ repo }} merges {{清理}} "
 	tt.ClickAt(700, 200)
 	gd1Eq(t, a.f6.inCmp, false)
-	nrClickLast(t, tt, "Fill in a")
+	nrClickLast(t, tt, "Fill in 清理")
 	tt.Type("A")
+	nrClickLast(t, tt, "Fill in repo")
+	tt.Key(0, ui.KeyDelete)
+	tt.Type("XY")
 	tt.Key(0, ui.KeyEnd)
-	tt.Type("{{other}}")
-	_, hasC := tt.Find("Skip c")
-	_, hasOther := tt.Find("Skip other")
-	gd1Eq(t, hasC && !hasOther, true)
+	tt.Type("{{ pr no. }} {{other}}")
+	_, known := tt.Find("Skip pr no.")
+	_, other := tt.Find("Skip other")
+	gd1Eq(t, known && !other, true)
 	tt.Key(0, ui.KeyBackspace)
-	gd1Eq(t, a.draft["t1"], "A then B then {{c}} {{other}")
+	gd1Eq(t, a.draft["t1"], "XYmerges A {{ pr no. }} {{other}")
 	tt.Key(0, ui.KeyTab)
 	gd1Eq(t, a.f6.inCmp, false)
-
-	a, tt = start(three, true)
-	tt.Type("one")
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyBackspace)
-	tt.Type("three")
-	tt.SetPaced(false)
-	tt.Frame()
-	tt.Type("!")
-	gd1Eq(t, a.draft["t1"], "one then then three! ")
 }
 
-func TestComposerFocusAndUndo(t *testing.T) {
+func TestComposerAttachmentFocus(t *testing.T) {
 	a, tt := inputBugApp(t)
 	a.draft["t2"], a.draft["t1"] = "hello", "other draft"
 	a.cmp.caret, a.cmp.caretKey = 2, "t2"
