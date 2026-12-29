@@ -335,7 +335,7 @@ func (a *App) cmpWsMoreRow(c *ui.Context, p *theme.Palette, key string, disabled
 // cmpWorkspace is the picked project's chip and the project card, which
 // hangs from the chip, or from the + (more) when its menu opened it. With
 // no project there is no chip: the + menu has the row.
-func (a *App) cmpWorkspace(c *ui.Context, p *theme.Palette, key string, disabled bool, more ui.Element, home bool) {
+func (a *App) cmpWorkspace(c *ui.Context, p *theme.Palette, key string, disabled bool, more ui.Element, home bool) (named ui.Element) {
 	w := a.cmpWs()
 	if w.at.IsZero() {
 		a.cmpWsLoad(false, nil)
@@ -366,7 +366,7 @@ func (a *App) cmpWorkspace(c *ui.Context, p *theme.Palette, key string, disabled
 		if hostDown {
 			a.cmpWsLocked(c, p, cur, sel, isDefault, icon, hostID, hostDown)
 		}
-		return
+		return ui.Element{}
 	}
 
 	hasWs := sel.id != "" && cur != nil
@@ -386,6 +386,7 @@ func (a *App) cmpWorkspace(c *ui.Context, p *theme.Palette, key string, disabled
 	b := more
 	if chip {
 		t := a.cmpWsChipButton(c, p, cur, icon, isDefault, hostDown, disabled || w.picking, home)
+		named = t
 		if !w.pinned {
 			b = t
 		}
@@ -433,6 +434,7 @@ func (a *App) cmpWorkspace(c *ui.Context, p *theme.Palette, key string, disabled
 		panel.Children(func() { a.cmpWsBody(c, p, key, sel, cur, hasWs, hostID, hostDown) })
 	})
 	w.in = panel.Hovered()
+	return named
 }
 
 // cmpWsChipButton names the picked project in the toolbar.
