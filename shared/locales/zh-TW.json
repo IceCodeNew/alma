@@ -3615,6 +3615,10 @@
             "poweredByAlmaDesc": "Alma 寫的 PR 描述、Issue 和文件末尾帶一個小徽章",
             "leadFixCI": "CI 失敗時交回討論串修",
             "leadFixCIDesc": "統籌模式下，討論串的 PR 沒過 CI 就由它自己接著修，三次還沒修好才來找你",
+            "cloneSingleBranch": "僅複製預設分支",
+            "cloneDepth": "複製深度",
+            "cloneDepthDesc": "每個分支取得的提交數。設為 0 可取得完整歷史。",
+            "cloneRecurseSubmodules": "複製所有子模組，包括巢狀子模組",
             "snapshotIgnoreMode": "快照忽略規則寫到",
             "snapshotIgnoreModeDesc": "讓 .alma-snapshots 不會進到你的提交裡",
             "snapshotIgnoreOff": "不寫"
@@ -4689,6 +4693,16 @@
     "workspace": {
         "title": "專案",
         "selectWorkspace": "選擇專案",
+        "selectGitHub": "選擇 GitHub 儲存庫…",
+        "githubTitle": "複製 GitHub 儲存庫",
+        "githubSearch": "搜尋儲存庫…",
+        "githubEmpty": "沒有符合的儲存庫",
+        "githubParent": "選擇上層目錄…",
+        "githubClone": "複製",
+        "githubCloning": "正在複製…",
+        "githubLoadFailed": "無法載入儲存庫。請檢查網路連線並執行 gh auth status。",
+        "githubExists": "此路徑已存在，請選擇其他上層目錄。",
+        "githubCloneFailed": "複製失敗。請檢查 Git 存取權限和目標目錄。",
         "selectDirectory": "選擇目錄…",
         "remote": {
             "selectRemoteFolder": "遠端資料夾…",

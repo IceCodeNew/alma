@@ -3601,6 +3601,10 @@
             "poweredByAlmaDesc": "Alma が書く PR の説明、Issue、ドキュメントの末尾に小さなバッジを付けます",
             "leadFixCI": "CI の失敗はスレッドに直させる",
             "leadFixCIDesc": "リードモードでは、PR の CI が失敗したスレッドが自分で直し、3 回直せなかったときだけ知らせます",
+            "cloneSingleBranch": "デフォルトブランチのみクローン",
+            "cloneDepth": "クローンの深さ",
+            "cloneDepthDesc": "ブランチごとに取得するコミット数。0 で履歴をすべて取得します。",
+            "cloneRecurseSubmodules": "入れ子を含むすべてのサブモジュールをクローン",
             "snapshotIgnoreMode": "スナップショットの無視設定の書き込み先",
             "snapshotIgnoreModeDesc": ".alma-snapshots をコミットに含めません",
             "snapshotIgnoreOff": "書き込まない"
@@ -4685,6 +4689,16 @@
     "workspace": {
         "title": "プロジェクト",
         "selectWorkspace": "プロジェクトを選択",
+        "selectGitHub": "GitHub リポジトリを選択…",
+        "githubTitle": "GitHub リポジトリをクローン",
+        "githubSearch": "リポジトリを検索…",
+        "githubEmpty": "一致するリポジトリがありません",
+        "githubParent": "親フォルダを選択…",
+        "githubClone": "クローン",
+        "githubCloning": "クローン中…",
+        "githubLoadFailed": "リポジトリを読み込めません。接続を確認し、gh auth status を実行してください。",
+        "githubExists": "このパスはすでに存在します。別の親フォルダを選択してください。",
+        "githubCloneFailed": "クローンできませんでした。Git のアクセス権と保存先を確認してください。",
         "selectDirectory": "ディレクトリを選択…",
         "remote": {
             "selectRemoteFolder": "リモートフォルダ…",

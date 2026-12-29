@@ -3620,6 +3620,10 @@
             "poweredByAlmaDesc": "Mô tả PR, issue và tài liệu Alma viết sẽ kết thúc bằng một huy hiệu nhỏ",
             "leadFixCI": "Gửi CI lỗi trở lại cuộc trò chuyện",
             "leadFixCIDesc": "Ở chế độ lead, cuộc trò chuyện có PR bị CI lỗi sẽ tự sửa, và chỉ hỏi bạn sau ba lần thử",
+            "cloneSingleBranch": "Chỉ sao chép nhánh mặc định",
+            "cloneDepth": "Độ sâu sao chép",
+            "cloneDepthDesc": "Số commit cần lấy trên mỗi nhánh. Nhập 0 để lấy toàn bộ lịch sử.",
+            "cloneRecurseSubmodules": "Sao chép tất cả mô-đun con, kể cả mô-đun lồng nhau",
             "snapshotIgnoreMode": "Ghi quy tắc bỏ qua snapshot vào",
             "snapshotIgnoreModeDesc": "Giữ .alma-snapshots ngoài các commit của bạn",
             "snapshotIgnoreOff": "Không ghi"
@@ -4697,6 +4701,16 @@
     "workspace": {
         "title": "Dự án",
         "selectWorkspace": "Chọn dự án",
+        "selectGitHub": "Chọn kho GitHub…",
+        "githubTitle": "Sao chép kho GitHub",
+        "githubSearch": "Tìm kho…",
+        "githubEmpty": "Không có kho phù hợp",
+        "githubParent": "Chọn thư mục cha…",
+        "githubClone": "Sao chép",
+        "githubCloning": "Đang sao chép…",
+        "githubLoadFailed": "Không tải được các kho. Hãy kiểm tra kết nối và chạy gh auth status.",
+        "githubExists": "Đường dẫn đã tồn tại. Hãy chọn thư mục cha khác.",
+        "githubCloneFailed": "Không sao chép được. Hãy kiểm tra quyền truy cập Git và thư mục đích.",
         "selectDirectory": "Chọn thư mục…",
         "remote": {
             "selectRemoteFolder": "Thư mục từ xa…",

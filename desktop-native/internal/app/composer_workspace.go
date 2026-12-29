@@ -41,7 +41,8 @@ type cmpWsState struct {
 	hostErr     map[string]string
 	refreshing  bool
 	reconnect   bool
-	picking     bool // Select Directory is open
+	picking     bool // A folder is being picked or registered
+	clone       *githubPicker
 	q           string
 	p           cmpHover
 	in          bool
@@ -711,10 +712,16 @@ func (a *App) cmpWsBody(c *ui.Context, p *theme.Palette, key string, sel cmpWsSe
 		})
 	})
 
-	// footer: Select Directory..., Remote Folder...
-	ui.Column(c).Shrink(0).Gap(4.875).Padding(9.75).BorderWidth(1, 0, 0, 0).BorderColor(p.Border).Children(func() {
+	// Leave room for the project list above the three folder actions.
+	ui.Column(c).Shrink(0).Gap(3.25).Padding(cmpWsRowPadY, 9.75).BorderWidth(1, 0, 0, 0).BorderColor(p.Border).Children(func() {
 		if cmpWsFooterButton(c.Key("ws-dir"), p, cmpPlus, i18n.T("workspace.selectDirectory", "Select directory…"), w.picking).Clicked() && !w.picking {
 			a.cmpWsPickDirectory(key)
+		}
+		if !webBuild && !a.rcRemote() && cmpWsFooterButton(c.Key("ws-github"), p, luGitBranch,
+			i18n.T("workspace.selectGitHub", "Select GitHub repository…"), w.picking).Clicked() && !w.picking {
+			w.p.open = false
+			w.p.gen++
+			a.openGitHubPicker(key)
 		}
 		if cmpWsFooterButton(c.Key("ws-remote"), p, cmpServer, i18n.T("workspace.remote.selectRemoteFolder", "Remote folder…"), w.picking).Clicked() && !w.picking {
 			// RemoteFolderPicker: the SSH host browser dialog (tk_remote.go).
@@ -742,10 +749,12 @@ func (a *App) cmpWsBody(c *ui.Context, p *theme.Palette, key string, sel cmpWsSe
 	}
 }
 
+const cmpWsRowPadY = 4.875
+
 // cmpWsRow is one project in the list: px-2 py-1.5 rounded-md, muted/60
 // when selected, muted/50 on hover, with the check on the selected one.
 func (a *App) cmpWsRow(c *ui.Context, p *theme.Palette, icon *ui.SVG, name, tag, desc string, selected, keyed bool, fn func()) ui.Element {
-	row := ui.ButtonBase(c).Gap(6.5).Padding(4.875, 6.5).Radius(radiusMd).AlignItems(ui.Center).Label(name)
+	row := ui.ButtonBase(c).Gap(6.5).Padding(cmpWsRowPadY, 6.5).Radius(radiusMd).AlignItems(ui.Center).Label(name)
 	switch {
 	case row.Hovered():
 		row.Background(rowHover(p))
@@ -783,11 +792,11 @@ func cmpWsFooterButton(c *ui.Context, p *theme.Palette, icon *ui.SVG, label stri
 	return mgBtn(c, p, btnOpt{V: btnOutline, Sm: true, Icon: icon, Label: label, Disabled: disabled}).FillWidth().Justify(ui.Start)
 }
 
-// cmpWsToggleRow is the worktree / Artifacts row: border-t px-4 py-3, an
+// cmpWsToggleRow is the worktree / Artifacts row: an
 // icon, a title and description, and the switch. It reports a toggle.
 func cmpWsToggleRow(c *ui.Context, p *theme.Palette, icon *ui.SVG, title, desc string, on, disabled bool) bool {
 	toggled := false
-	ui.Row(c).Shrink(0).Padding(9.75, 13).Justify(ui.SpaceBetween).AlignItems(ui.Center).
+	ui.Row(c).Shrink(0).Padding(cmpWsRowPadY, 13).Justify(ui.SpaceBetween).AlignItems(ui.Center).
 		BorderWidth(1, 0, 0, 0).BorderColor(p.Border).Children(func() {
 		ui.Row(c).Gap(6.5).AlignItems(ui.Center).Shrink(1).Children(func() {
 			ic, fg := p.MutedForeground, p.Foreground
@@ -815,9 +824,15 @@ func (a *App) cmpWsPickDirectory(key string) {
 	if a.client == nil {
 		return
 	}
+	a.rcPickDir(a.cmpWsRegister(key), func() { w.picking = false })
+}
+
+// Both folder picking and cloning finish off the UI thread. Capture the
+// chat's client and composer before starting either operation.
+func (a *App) cmpWsRegister(key string) func(string) {
+	w, cl := a.cmpWs(), a.client
 	w.picking = true
-	cl := a.client
-	a.rcPickDir(func(dir string) { // rc_browse.go: the chat's computer's folders
+	return func(dir string) {
 		name := rcBase(dir)
 		if name == "" || name == "." || name == string(filepath.Separator) {
 			name = dir
@@ -835,11 +850,12 @@ func (a *App) cmpWsPickDirectory(key string) {
 		}
 		a.update(func() {
 			w.picking = false
+			w.clone = nil
 			if err != nil {
 				a.showError(err.Error())
 				return
 			}
-			if ws == nil {
+			if ws == nil || a.client != cl || a.cmpWsSelection(key).locked {
 				return
 			}
 			id := ws.ID
@@ -849,7 +865,7 @@ func (a *App) cmpWsPickDirectory(key string) {
 			w.p.gen++
 			a.cmpWsLoad(true, nil)
 		})
-	}, func() { w.picking = false })
+	}
 }
 
 // cmpWsCreateFields is what Main.tsx's submit carries onto the new

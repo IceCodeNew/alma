@@ -3629,6 +3629,10 @@
             "poweredByAlmaDesc": "В конце описаний PR, issue и документов, которые пишет Alma, — небольшой значок",
             "leadFixCI": "Возвращать беседе упавший CI",
             "leadFixCIDesc": "В режиме координации беседа сама чинит CI своего PR, а к вам обращается только после трёх попыток",
+            "cloneSingleBranch": "Клонировать только основную ветку",
+            "cloneDepth": "Глубина клонирования",
+            "cloneDepthDesc": "Число коммитов в каждой ветке. Для полной истории укажите 0.",
+            "cloneRecurseSubmodules": "Клонировать все подмодули, включая вложенные",
             "snapshotIgnoreMode": "Где игнорировать снимки",
             "snapshotIgnoreModeDesc": "Чтобы .alma-snapshots не попадали в коммиты",
             "snapshotIgnoreOff": "Нигде"
@@ -4722,6 +4726,16 @@
     "workspace": {
         "title": "Проекты",
         "selectWorkspace": "Выберите проект",
+        "selectGitHub": "Выбрать репозиторий GitHub…",
+        "githubTitle": "Клонировать репозиторий GitHub",
+        "githubSearch": "Поиск репозиториев…",
+        "githubEmpty": "Нет подходящих репозиториев",
+        "githubParent": "Выбрать родительскую папку…",
+        "githubClone": "Клонировать",
+        "githubCloning": "Клонирование…",
+        "githubLoadFailed": "Не удалось загрузить репозитории. Проверьте соединение и выполните gh auth status.",
+        "githubExists": "Путь уже существует. Выберите другую родительскую папку.",
+        "githubCloneFailed": "Не удалось клонировать. Проверьте доступ к Git и целевую папку.",
         "selectDirectory": "Выбрать папку…",
         "remote": {
             "selectRemoteFolder": "Удалённая папка…",

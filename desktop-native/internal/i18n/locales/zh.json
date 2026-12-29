@@ -3621,6 +3621,10 @@
             "poweredByAlmaDesc": "Alma 写的 PR 描述、Issue 和文档末尾带一个小徽章",
             "leadFixCI": "CI 失败时交回线程修",
             "leadFixCIDesc": "统筹模式下，线程的 PR 没过 CI 就由它自己接着修，三次还没修好才来找你",
+            "cloneSingleBranch": "仅克隆默认分支",
+            "cloneDepth": "克隆深度",
+            "cloneDepthDesc": "每个分支获取的提交数。设为 0 可获取完整历史。",
+            "cloneRecurseSubmodules": "克隆所有子模块，包括嵌套子模块",
             "snapshotIgnoreMode": "快照忽略规则写到",
             "snapshotIgnoreModeDesc": "让 .alma-snapshots 不会进到你的提交里",
             "snapshotIgnoreOff": "不写"
@@ -4701,6 +4705,16 @@
     "workspace": {
         "title": "项目",
         "selectWorkspace": "选择项目",
+        "selectGitHub": "选择 GitHub 仓库…",
+        "githubTitle": "克隆 GitHub 仓库",
+        "githubSearch": "搜索仓库…",
+        "githubEmpty": "没有匹配的仓库",
+        "githubParent": "选择父目录…",
+        "githubClone": "克隆",
+        "githubCloning": "正在克隆…",
+        "githubLoadFailed": "无法加载仓库。请检查网络连接并运行 gh auth status。",
+        "githubExists": "该路径已存在，请选择其他父目录。",
+        "githubCloneFailed": "克隆失败。请检查 Git 访问权限和目标目录。",
         "selectDirectory": "选择目录…",
         "remote": {
             "selectRemoteFolder": "远程文件夹…",

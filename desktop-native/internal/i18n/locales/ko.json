@@ -3623,6 +3623,10 @@
             "poweredByAlmaDesc": "Alma가 쓴 PR 설명, 이슈, 문서 끝에 작은 배지를 붙여요",
             "leadFixCI": "실패한 CI를 스레드로 돌려보내기",
             "leadFixCIDesc": "lead 모드에서 PR이 CI를 통과하지 못하면 스레드가 직접 고쳐요. 세 번 시도해도 안 될 때만 물어봐요",
+            "cloneSingleBranch": "기본 브랜치만 복제",
+            "cloneDepth": "복제 깊이",
+            "cloneDepthDesc": "브랜치마다 가져올 커밋 수예요. 전체 기록을 가져오려면 0을 입력하세요.",
+            "cloneRecurseSubmodules": "중첩된 하위 모듈까지 모두 복제",
             "snapshotIgnoreMode": "스냅샷 무시 규칙을 적을 곳",
             "snapshotIgnoreModeDesc": ".alma-snapshots가 커밋에 들어가지 않게 해요",
             "snapshotIgnoreOff": "적지 않음"
@@ -4703,6 +4707,16 @@
     "workspace": {
         "title": "프로젝트",
         "selectWorkspace": "프로젝트 선택",
+        "selectGitHub": "GitHub 저장소 선택…",
+        "githubTitle": "GitHub 저장소 복제",
+        "githubSearch": "저장소 검색…",
+        "githubEmpty": "일치하는 저장소가 없어요",
+        "githubParent": "상위 폴더 선택…",
+        "githubClone": "복제",
+        "githubCloning": "복제 중…",
+        "githubLoadFailed": "저장소를 불러오지 못했어요. 연결을 확인하고 gh auth status를 실행하세요.",
+        "githubExists": "이미 존재하는 경로예요. 다른 상위 폴더를 선택하세요.",
+        "githubCloneFailed": "복제하지 못했어요. Git 접근 권한과 대상 폴더를 확인하세요.",
         "selectDirectory": "디렉터리 선택…",
         "remote": {
             "selectRemoteFolder": "원격 폴더…",
