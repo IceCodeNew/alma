@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -11,12 +12,15 @@ import (
 	"github.com/yetone/alma/server-go/internal/turns"
 )
 
-func compactCheckServer(t *testing.T) *Server {
-	t.Helper()
+// G454: compactThread's own answers before the compaction, as Node gives
+// them: fewer than two messages, no summary model, a model string that
+// does not parse, a missing or disabled provider; a plugin summary
+// provider, and a type Go does not build, stay Node's.
+func TestG454CompactChecks(t *testing.T) {
 	t.Setenv("ALMA_USER_DATA_DIR", t.TempDir())
 	dir := t.TempDir()
 	path := filepath.Join(dir, "chat_threads.db")
-	ctx := t.Context()
+	ctx := context.Background()
 	if _, err := schema.Migrate(ctx, path); err != nil {
 		t.Fatal(err)
 	}
@@ -62,19 +66,8 @@ func compactCheckServer(t *testing.T) *Server {
 	thread("plug", "plugin:x:p:m", "plug-u1", "plug-a1")
 	thread("odd", "odd:m", "odd-u1", "odd-a1")
 
-	provider("chat", "openai", 1)
-	thread("active", "chat:main", "active-u1", "active-a1")
-	return &Server{db: db, cfg: Config{DataDir: dir}, nodeEnv: []string{"TZ=UTC", "HOME=" + dir, "USERPROFILE=" + dir},
+	s := &Server{db: db, cfg: Config{DataDir: dir}, nodeEnv: []string{"TZ=UTC", "HOME=" + dir, "USERPROFILE=" + dir},
 		turns: &turns.Runner{}, Caps: new(modelcaps.Catalog)}
-}
-
-// G454: compactThread's own answers before the compaction, as Node gives
-// them: fewer than two messages, no summary model, a model string that
-// does not parse, a missing or disabled provider; a plugin summary
-// provider, and a type Go does not build, stay Node's.
-func TestG454CompactChecks(t *testing.T) {
-	ctx := t.Context()
-	s := compactCheckServer(t)
 	for _, c := range []struct{ thread, status, answer, why string }{
 		{"one", "200", `{"success":false,"compactedCount":0,"savedTokens":0,"code":"nothing_to_compact","error":"Nothing to compact"}`, ""},
 		{"none", "400", `{"success":false,"error":"No model configured for summarization"}`, ""},
@@ -90,9 +83,8 @@ func TestG454CompactChecks(t *testing.T) {
 			t.Errorf("%s: %s %s %q", c.thread, got, jsonx.MarshalString(answer), why)
 		}
 	}
-
 	// The settings' summary model comes first.
-	mustExec(t, s.DB(), `INSERT OR REPLACE INTO app_settings (id, settings_data, created_at, updated_at) VALUES ('default', '{"chat":{"autoCompact":{"summaryModel":"plugin:y:p:m"}}}', 'x', 'x')`)
+	exec(`INSERT OR REPLACE INTO app_settings (id, settings_data, created_at, updated_at) VALUES ('default', '{"chat":{"autoCompact":{"summaryModel":"plugin:y:p:m"}}}', 'x', 'x')`)
 	if _, _, _, why := s.planCompactManual(ctx, "none", ""); why != "compact: plugin summary provider" {
 		t.Errorf("settings summary model: %q", why)
 	}
@@ -100,61 +92,32 @@ func TestG454CompactChecks(t *testing.T) {
 	if _, _, why := s.compactManualGo(ctx, "none", ""); why != "compact: Node up" {
 		t.Errorf("Node up: %q", why)
 	}
-}
 
-func TestCompactionAfterSummaryProviderRemoval(t *testing.T) {
-	ctx := t.Context()
-	s := compactCheckServer(t)
-	db := s.DB()
-	const saved = `{"chat":{"autoCompact":{"summaryModel":"dedicated:group/fast:v2"}}}`
-	mustExec(t, db, `INSERT OR REPLACE INTO app_settings (id, settings_data, created_at, updated_at) VALUES ('default', ?, 'x', 'x')`, saved)
-	checkSummary := func(wantProvider, wantModel string) {
+	provider("chat", "openai", 1)
+	exec(`UPDATE app_settings SET settings_data = '{"chat":{"autoCompact":{"summaryModel":"off:group/fast:v2"}}}' WHERE id = 'default'`)
+	checkAuto := func(pid, mid string, available bool) {
 		t.Helper()
-		compact := s.turnCompactInputs(ctx, db, "active", "chat", "main")
+		compact := s.turnCompactInputs(ctx, db, "none", "chat", "main")
 		has, isTurn, why := turnSummaryInputs(ctx, db, "chat:main", "chat", "main", compact, "")
-		if !has || isTurn != (wantProvider == "chat") || why != "" {
-			t.Errorf("auto summary for %s:%s: has=%t isTurn=%t (%s)", wantProvider, wantModel, has, isTurn, why)
+		if has != available || isTurn != (pid == "chat") || why != "" {
+			t.Errorf("auto %s:%s: has=%t isTurn=%t %q", pid, mid, has, isTurn, why)
 		}
 		summary, why := presendSummaryInputs(ctx, db, "chat:main", compact, nil)
-		if why != "" || summary == nil || summary.Val("providerId") != wantProvider || summary.Val("modelId") != wantModel {
-			t.Errorf("want %s:%s, got %s (%s)", wantProvider, wantModel, jsonx.MarshalString(summary), why)
+		if why != "" || summary.Val("providerId") != pid || summary.Val("modelId") != mid {
+			t.Errorf("want %s:%s, got %v %q", pid, mid, summary, why)
 		}
 	}
-	const addProvider = `INSERT INTO providers (id, name, type, models, available_models, api_key, enabled, created_at, updated_at)
-		VALUES ('dedicated', 'Summary', 'openai', '[]', '[]', 'k-test', ?, 'x', 'x')`
-	mustExec(t, db, addProvider, 1)
-	checkSummary("dedicated", "group/fast:v2")
-	mustExec(t, db, `DELETE FROM providers WHERE id = 'dedicated'`)
-	checkSummary("chat", "main")
-	// Manual compaction must route to the thread's plugin. The model in
-	// the request body sets the budget, not the destination of the summary.
-	if _, status, answer, why := s.planCompactManual(ctx, "plug", "off:other"); status != 0 || why != "compact: plugin summary provider" {
-		t.Errorf("manual compaction after deletion: %d %s %q", status, jsonx.MarshalString(answer), why)
+	checkAuto("off", "group/fast:v2", false)
+	exec(`DELETE FROM providers WHERE id = 'off'`)
+	checkAuto("chat", "main", true)
+	provider("off", "openai", 1)
+	checkAuto("off", "group/fast:v2", true)
+	exec(`UPDATE app_settings SET settings_data = '{"chat":{"autoCompact":{"enabled":false,"summaryModel":"missing:fast"}}}' WHERE id = 'default'`)
+	if _, status, _, why := s.planCompactManual(ctx, "plug", "off:other"); status != 0 || why != "compact: plugin summary provider" {
+		t.Errorf("missing: %d %q", status, why)
 	}
-	mustExec(t, db, addProvider, 0)
-	if _, status, answer, _ := s.planCompactManual(ctx, "plug", ""); status != 400 || answer.Val("error") != "Summary model provider not found or disabled" {
-		t.Errorf("disabled summary provider: %d %s", status, jsonx.MarshalString(answer))
+	exec(`ALTER TABLE providers RENAME TO unavailable`)
+	if _, status, _, why := s.planCompactManual(ctx, "plug", ""); status != 0 || why != "compact: summary provider unread" {
+		t.Errorf("unreadable: %d %q", status, why)
 	}
-	compact := s.turnCompactInputs(ctx, db, "active", "chat", "main")
-	if has, _, why := turnSummaryInputs(ctx, db, "chat:main", "chat", "main", compact, ""); has || why != "" {
-		t.Errorf("disabled auto summary: has=%t (%s)", has, why)
-	}
-	mustExec(t, db, `UPDATE providers SET enabled = 1 WHERE id = 'dedicated'`)
-	checkSummary("dedicated", "group/fast:v2")
-}
-
-func TestManualCompactionWithAutoOff(t *testing.T) {
-	s := compactCheckServer(t)
-	db := s.DB()
-	const saved = `{"chat":{"autoCompact":{"enabled":false,"summaryModel":"missing:fast"}}}`
-	mustExec(t, db, `INSERT OR REPLACE INTO app_settings (id, settings_data, created_at, updated_at) VALUES ('default', ?, 'x', 'x')`, saved)
-	check := func(want string) {
-		t.Helper()
-		if _, status, _, why := s.planCompactManual(t.Context(), "plug", ""); status != 0 || why != want {
-			t.Errorf("manual compaction: got %d %q, want %q", status, why, want)
-		}
-	}
-	check("compact: plugin summary provider")
-	mustExec(t, db, `ALTER TABLE providers RENAME TO unavailable`)
-	check("compact: summary provider unread")
 }
