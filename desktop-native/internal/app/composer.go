@@ -21,7 +21,7 @@ type (
 
 // composer is ChatComposer: the queued messages over PromptInput, a
 // rounded form (a file drop target) with the attachments, the textarea
-// and the toolbar. home is the hero's narrow muted variant.
+// and the toolbar. home is the hero's muted variant.
 func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 	if a.backendErr != "" {
 		return
@@ -394,7 +394,7 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 				} else {
 					more = a.cmpMore(c, p, key, cmpMoreFor{home: home, tools: tools, project: tools && !sideDock, noFiles: attDisabled, disabled: busy})
 					if tools && !sideDock {
-						a.cmpWorkspace(c, p, key, busy, more)
+						a.cmpWorkspace(c, p, key, busy, more, home)
 					}
 					a.cmpGoalAction(c, p, key, cur, false, more) // held by the server until the turn ends
 					if tools {
@@ -415,6 +415,7 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 				if m != nil && m.Capabilities.ImageOutput && !qc {
 					a.cmpImageAspect(c, p, key, m, busy)
 				}
+				a.cmpModelChip(c, p, key, cur, showLabel, home)
 				if !home && !qc {
 					a.contextGauge(c, p) // a side chat has it too (Discord: Kayphoon)
 				}
@@ -691,7 +692,7 @@ func cmpChipLogoColor(p *theme.Palette, ptype, picon string) ui.Color {
 
 // cmpModelChip is PromptInputModelCombobox's trigger: the provider logo,
 // the model's label and a chevron.
-func (a *App) cmpModelChip(c *ui.Context, p *theme.Palette, key, cur string, showLabel bool) {
+func (a *App) cmpModelChip(c *ui.Context, p *theme.Palette, key, cur string, showLabel, home bool) {
 	label := ""
 	ptype, picon := "", ""
 	for i := range a.cmp.models {
@@ -737,7 +738,10 @@ func (a *App) cmpModelChip(c *ui.Context, p *theme.Palette, key, cur string, sho
 		// what gives up room in a narrow toolbar (truncate): it ends in an
 		// ellipsis instead of being cut off at the toolbar's edge.
 		if showLabel || ptype == "" {
-			lbl := ui.Text(c.Key("lbl"), label).FontSize(textXs).LineHeight(lhXs).FontWeight(500).TextColor(fg).MarginStart(m2If(ptype != "", float32(5), 0)).MaxLines(1).Ellipsis("…").MaxWidth(200).MinWidth(0)
+			lbl := ui.Text(c.Key("lbl"), label).FontSize(textXs).LineHeight(lhXs).FontWeight(500).TextColor(fg).MarginStart(m2If(ptype != "", float32(5), 0)).MaxLines(1).Ellipsis("…").MinWidth(0)
+			if !home {
+				lbl.MaxWidth(200)
+			}
 			mcBlurSettle(c, lbl, label, false)
 		}
 		if showLabel {

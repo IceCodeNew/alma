@@ -236,7 +236,7 @@ func (a *App) a1HomeSuggestions(c *ui.Context, p *theme.Palette) {
 			target = 19.5 + 22.75
 		}
 	}
-	wrap := ui.Column(c.Key("a1-hero-sugg")).WidthPercent(100).MaxWidth(494).MinWidth(0).Clip() // as wide as the composer above (mainpane.go)
+	wrap := ui.Column(c.Key("a1-hero-sugg")).WidthPercent(100).MaxWidth(494).MinWidth(0).Clip()
 	ui.Local(wrap, a1SuggMountKey{}, func() bool { wrap.Jump(a1SuggHKey{}, target); return true })
 	h := wrap.AnimateWith(a1SuggHKey{}, target, 450*time.Millisecond, a1EaseSugg)
 	wrap.Height(h)

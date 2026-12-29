@@ -335,7 +335,7 @@ func (a *App) cmpWsMoreRow(c *ui.Context, p *theme.Palette, key string, disabled
 // cmpWorkspace is the picked project's chip and the project card, which
 // hangs from the chip, or from the + (more) when its menu opened it. With
 // no project there is no chip: the + menu has the row.
-func (a *App) cmpWorkspace(c *ui.Context, p *theme.Palette, key string, disabled bool, more ui.Element) {
+func (a *App) cmpWorkspace(c *ui.Context, p *theme.Palette, key string, disabled bool, more ui.Element, home bool) {
 	w := a.cmpWs()
 	if w.at.IsZero() {
 		a.cmpWsLoad(false, nil)
@@ -385,7 +385,7 @@ func (a *App) cmpWorkspace(c *ui.Context, p *theme.Palette, key string, disabled
 	}
 	b := more
 	if chip {
-		t := a.cmpWsChipButton(c, p, cur, icon, isDefault, hostDown, disabled || w.picking)
+		t := a.cmpWsChipButton(c, p, cur, icon, isDefault, hostDown, disabled || w.picking, home)
 		if !w.pinned {
 			b = t
 		}
@@ -436,7 +436,7 @@ func (a *App) cmpWorkspace(c *ui.Context, p *theme.Palette, key string, disabled
 }
 
 // cmpWsChipButton names the picked project in the toolbar.
-func (a *App) cmpWsChipButton(c *ui.Context, p *theme.Palette, cur *api.CmpWorkspace, icon *ui.SVG, isDefault, hostDown, disabled bool) ui.Element {
+func (a *App) cmpWsChipButton(c *ui.Context, p *theme.Palette, cur *api.CmpWorkspace, icon *ui.SVG, isDefault, hostDown, disabled, home bool) ui.Element {
 	b := cmpAction(c, p, i18n.T("workspace.selectWorkspace", "Select project"), disabled)
 	fg := p.Foreground.Alpha(0.85)
 	if b.Hovered() && !disabled {
@@ -448,7 +448,10 @@ func (a *App) cmpWsChipButton(c *ui.Context, p *theme.Palette, cur *api.CmpWorks
 	return b.Children(func() {
 		ui.Icon(c, chipIcon).Size(13, 13).Shrink(0).TextColor(fg)
 		if !isDefault {
-			ui.Text(c, name).FontSize(11).FontWeight(500).LineHeight(1.3).MaxWidth(maxW).MinWidth(0).Shrink(1).MaxLines(1).Ellipsis("…").TextColor(fg)
+			label := ui.Text(c, name).FontSize(11).FontWeight(500).LineHeight(1.3).MinWidth(0).Shrink(1).MaxLines(1).Ellipsis("…").TextColor(fg)
+			if !home {
+				label.MaxWidth(maxW)
+			}
 		}
 		if hostDown {
 			ui.Box(c).Size(4.875, 4.875).Radius(2.4375).Background(cmpAmber500).Shrink(0)

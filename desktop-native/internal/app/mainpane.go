@@ -136,10 +136,12 @@ func (a *App) home(c *ui.Context, p *theme.Palette) {
 			LineHeight(32.5/29.25).LetterSpacing(-0.73).TextColor(p.Foreground).Margin(19.5, 0, 0, 0))
 		a.mpHeroFade(c, ui.Text(c, i18n.T("main.heroSubtitle", "An idea, a half-thought, a paste — Alma takes it from there.")).
 			FontSize(textSm).LineHeight(lhSm).TextColor(p.MutedForeground).Margin(9.7, 0, 0, 0))
-		// Main.tsx's w-full inside max-w-2xl px-8: as wide as 494 where
-		// there is room, narrower with the window. A fixed Width(494) kept
-		// the composer at 494 in a narrow window, past the pane's edge.
-		a.mpHeroFade(c, ui.Column(c).WidthPercent(100).MaxWidth(494).MinWidth(0).Margin(26, 0, 0, 0)).Children(func() {
+		// Use the pane's available width up to the user's Chat Width.
+		col := ui.Column(c).WidthPercent(100).MinWidth(0).Margin(26, 0, 0, 0)
+		if maxW := a.ccwMaxW(); maxW > 0 {
+			col.MaxWidth(maxW)
+		}
+		a.mpHeroFade(c, col).Children(func() {
 			a.composer(c, p, true)
 		})
 		a.a1HomeSuggestions(c, p) // a1_main.go
