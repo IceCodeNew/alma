@@ -14,8 +14,8 @@
  * the model's context window dies with a provider "prompt is too long" error
  * and the whole turn is lost, instead of being summarized and continued.
  *
- * A deleted provider leaves a stale summary model in storage. Treat that
- * override as absent for this request only. Preserve an explicit opt-out.
+ * `resolveAutoCompactSettings` fills in only what is ABSENT. A user who turned
+ * compaction off has `enabled: false` stored, and that is preserved.
  */
 
 export interface AutoCompactSettings {
@@ -30,13 +30,6 @@ export const AUTO_COMPACT_DEFAULTS: AutoCompactSettings = {
     threshold: 80,
     keepRecentMessages: 4,
 };
-
-// The server supplies the lookup so shared settings code need not load SQLite.
-let summaryProviderMissing: ((model: string) => boolean) | undefined;
-
-export function setSummaryProviderMissingCheck(check: typeof summaryProviderMissing): void {
-    summaryProviderMissing = check;
-}
 
 /**
  * Resolve `settings.chat.autoCompact` against the shipped defaults.
@@ -54,6 +47,6 @@ export function resolveAutoCompactSettings(parsedSettings: unknown): AutoCompact
             typeof stored.keepRecentMessages === 'number' && Number.isFinite(stored.keepRecentMessages)
                 ? stored.keepRecentMessages
                 : AUTO_COMPACT_DEFAULTS.keepRecentMessages,
-        summaryModel: typeof stored.summaryModel === 'string' && !summaryProviderMissing?.(stored.summaryModel) ? stored.summaryModel : undefined,
+        summaryModel: typeof stored.summaryModel === 'string' ? stored.summaryModel : undefined,
     };
 }

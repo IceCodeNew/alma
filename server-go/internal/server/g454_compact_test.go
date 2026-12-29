@@ -111,8 +111,12 @@ func TestCompactionAfterSummaryProviderRemoval(t *testing.T) {
 	checkSummary := func(wantProvider, wantModel string) {
 		t.Helper()
 		compact := s.turnCompactInputs(ctx, db, "active", "chat", "main")
+		has, isTurn, why := turnSummaryInputs(ctx, db, "chat:main", "chat", "main", compact, "")
+		if !has || isTurn != (wantProvider == "chat") || why != "" {
+			t.Errorf("auto summary for %s:%s: has=%t isTurn=%t (%s)", wantProvider, wantModel, has, isTurn, why)
+		}
 		summary, why := presendSummaryInputs(ctx, db, "chat:main", compact, nil)
-		if summary == nil || summary.Val("providerId") != wantProvider || summary.Val("modelId") != wantModel {
+		if why != "" || summary == nil || summary.Val("providerId") != wantProvider || summary.Val("modelId") != wantModel {
 			t.Errorf("want %s:%s, got %s (%s)", wantProvider, wantModel, jsonx.MarshalString(summary), why)
 		}
 	}
@@ -128,9 +132,29 @@ func TestCompactionAfterSummaryProviderRemoval(t *testing.T) {
 		t.Errorf("manual compaction after deletion: %d %s %q", status, jsonx.MarshalString(answer), why)
 	}
 	mustExec(t, db, addProvider, 0)
-	if _, status, _, _ := s.planCompactManual(ctx, "plug", ""); status != 400 {
-		t.Errorf("disabled summary provider: got %d, want 400", status)
+	if _, status, answer, _ := s.planCompactManual(ctx, "plug", ""); status != 400 || answer.Val("error") != "Summary model provider not found or disabled" {
+		t.Errorf("disabled summary provider: %d %s", status, jsonx.MarshalString(answer))
+	}
+	compact := s.turnCompactInputs(ctx, db, "active", "chat", "main")
+	if has, _, why := turnSummaryInputs(ctx, db, "chat:main", "chat", "main", compact, ""); has || why != "" {
+		t.Errorf("disabled auto summary: has=%t (%s)", has, why)
 	}
 	mustExec(t, db, `UPDATE providers SET enabled = 1 WHERE id = 'dedicated'`)
 	checkSummary("dedicated", "group/fast:v2")
+}
+
+func TestManualCompactionWithAutoOff(t *testing.T) {
+	s := compactCheckServer(t)
+	db := s.DB()
+	const saved = `{"chat":{"autoCompact":{"enabled":false,"summaryModel":"missing:fast"}}}`
+	mustExec(t, db, `INSERT OR REPLACE INTO app_settings (id, settings_data, created_at, updated_at) VALUES ('default', ?, 'x', 'x')`, saved)
+	check := func(want string) {
+		t.Helper()
+		if _, status, _, why := s.planCompactManual(t.Context(), "plug", ""); status != 0 || why != want {
+			t.Errorf("manual compaction: got %d %q, want %q", status, why, want)
+		}
+	}
+	check("compact: plugin summary provider")
+	mustExec(t, db, `ALTER TABLE providers RENAME TO unavailable`)
+	check("compact: summary provider unread")
 }

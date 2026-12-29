@@ -45,7 +45,7 @@ func (s *Server) turnCompactInputs(ctx context.Context, db *sql.DB, threadID, pr
 		}
 	}
 	c.Settings = turnprep.AutoCompact(settings)
-	// Match initCompactionSettings: a missing provider row means use the
+	// Match resolveCompactionSettings: a missing provider row means use the
 	// conversation model for this request, without changing the saved choice.
 	sm, _ := c.Settings.Val("summaryModel").(string)
 	if pid, _, ok := embeddings.ParseModelString(sm); ok && !strings.HasPrefix(pid, "plugin:") {

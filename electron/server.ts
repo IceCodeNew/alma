@@ -309,7 +309,7 @@ import { assembleDocument as assembleWidgetDocument } from '../shared/components
 import { resolveAihubmixOpenAIBaseURL } from '../shared/lib/aihubmix';
 import { createAihubmixChatLanguageModel, createAihubmixResponsesLanguageModel } from './aihubmix-language-model';
 import { getAihubmixModelCatalog, getAihubmixModelMetadata } from './aihubmix-model-catalog';
-import { resolveAutoCompactSettings } from '../shared/lib/autoCompactDefaults';
+import { resolveCompactionSettings } from './compaction-settings';
 import base46Themes from '../shared/themes/base46/themes.json';
 import { recipeTurnEnd, runRecipeEvaluation, scheduleRecipeEvaluation } from './references/recipes';
 import { goalTurnEnd } from './go-goal';
@@ -17843,7 +17843,7 @@ Write it in the same language as the user's message (or the agent's reply if the
             // Get settings
             const settingsResult = databaseService.getSettings();
             const parsedSettings = settingsResult ? JSON.parse(settingsResult.settingsData) : null;
-            const autoCompactSettings = resolveAutoCompactSettings(parsedSettings);
+            const autoCompactSettings = resolveCompactionSettings(parsedSettings, databaseService.getSqlite());
 
             // Determine summary model: dedicated compaction model if set, else the CONVERSATION
             // model (not the small/cheap tool model, whose poor summaries effectively wipe context).
@@ -30015,7 +30015,7 @@ ${memoryList}`;
         // === AUTO COMPACT: Setup (hoist variables for prepareStep access) ===
         const settingsResult = databaseService.getSettings();
         const parsedSettings = settingsResult ? JSON.parse(settingsResult.settingsData) : null;
-        const autoCompactSettings = resolveAutoCompactSettings(parsedSettings);
+        const autoCompactSettings = resolveCompactionSettings(parsedSettings, databaseService.getSqlite());
         // request build R7a: the pre-send compaction (set below when it can run).
         let presendCompaction: (() => Promise<void>) | undefined;
         let presendDecideInput: (() => Omit<TurnCompactDecideInput, 'messages'>) | undefined;
@@ -35061,7 +35061,7 @@ ${memoryList}`;
                             // Get settings for compaction
                             const settingsResult = databaseService.getSettings();
                             const parsedSettings = settingsResult ? JSON.parse(settingsResult.settingsData) : null;
-                            const autoCompactSettings = resolveAutoCompactSettings(parsedSettings);
+                            const autoCompactSettings = resolveCompactionSettings(parsedSettings, databaseService.getSqlite());
                             autoCompactEnabledForRecovery = !!autoCompactSettings?.enabled;
 
                             if (!autoCompactSettings?.enabled) {

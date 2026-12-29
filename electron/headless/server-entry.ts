@@ -83,9 +83,6 @@ async function serve(options: CliOptions) {
         // was retired (c9c4da5c3); since then nothing read or wrote the file.
         const [{ initContextLimits }, { app }] = await Promise.all([import('../contextLimits.js'), import('./electron-shim.js')]);
         initContextLimits(app.getPath('userData'));
-        const { initCompactionSettings } = await import('../compaction-settings.js');
-        const { databaseService } = await import('../database-sqlite.js');
-        initCompactionSettings(() => databaseService.getSqlite());
         const server = new APIServer(options.port);
         runningServer = server;
         const actualPort = await server.start();
