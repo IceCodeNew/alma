@@ -136,7 +136,6 @@ func (a *App) home(c *ui.Context, p *theme.Palette) {
 			LineHeight(32.5/29.25).LetterSpacing(-0.73).TextColor(p.Foreground).Margin(19.5, 0, 0, 0))
 		a.mpHeroFade(c, ui.Text(c, i18n.T("main.heroSubtitle", "An idea, a half-thought, a paste — Alma takes it from there.")).
 			FontSize(textSm).LineHeight(lhSm).TextColor(p.MutedForeground).Margin(9.7, 0, 0, 0))
-		// Use the pane's available width up to the user's Chat Width.
 		col := ui.Column(c).WidthPercent(100).MinWidth(0).Margin(26, 0, 0, 0)
 		if maxW := a.ccwMaxW(); maxW > 0 {
 			col.MaxWidth(maxW)

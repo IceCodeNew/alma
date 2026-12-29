@@ -366,7 +366,7 @@ func (a *App) cmpWorkspace(c *ui.Context, p *theme.Palette, key string, disabled
 		if hostDown {
 			a.cmpWsLocked(c, p, cur, sel, isDefault, icon, hostID, hostDown)
 		}
-		return ui.Element{}
+		return
 	}
 
 	hasWs := sel.id != "" && cur != nil

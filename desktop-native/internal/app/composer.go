@@ -694,15 +694,11 @@ func cmpChipLogoColor(p *theme.Palette, ptype, picon string) ui.Color {
 	return p.Foreground
 }
 
-// cmpShareLabels lets both names shrink together. The model is last on
-// home, so the space from its start to the row's clip edge plus the
-// project's width excludes the other actions, even when they change.
+// The model is last, so measure its space to the row's clip edge.
 func cmpShareLabels(row, project, model ui.Element, showLabel bool) {
 	r := row.LayoutBounds()
 	room := project.LayoutBounds().W + r.X + r.W - cmpRingRoom - model.LayoutBounds().X
-	// Exclude padding, gaps and icons. Without a provider logo the
-	// compact model button has only padding. Split the first few
-	// characters evenly, then let flex distribute the rest.
+	// Reserve equal prefixes after padding and icons; flex shares the rest.
 	const projectChrome = 28
 	modelChrome := m2If(showLabel, float32(60), 20)
 	prefix := min(40, (room-projectChrome-modelChrome)/2)
