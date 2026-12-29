@@ -343,9 +343,10 @@ func (a *App) ux17ToggleWorkspace() {
 		return
 	}
 	key := a.current
-	if a.cmpWsSelection(key).locked || (key != "" && a.generating[key]) || a.cmp.submitting {
+	if w.picking || a.cmpWsSelection(key).locked || (key != "" && a.generating[key]) || a.cmp.submitting {
 		return
 	}
+	h.owner = key
 	h.open = true
 	h.gen++
 	w.focusReq = true

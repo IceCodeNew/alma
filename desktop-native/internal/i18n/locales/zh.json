@@ -4715,6 +4715,7 @@
         "githubLoadFailed": "无法加载仓库。请检查网络连接并运行 gh auth status。",
         "githubExists": "该路径已存在，请选择其他父目录。",
         "githubCloneFailed": "克隆失败。请检查 Git 访问权限和目标目录。",
+        "githubIncomplete": "克隆未完成，已保留文件。请移走该目录或选择其他父目录后重试。",
         "selectDirectory": "选择目录…",
         "remote": {
             "selectRemoteFolder": "远程文件夹…",

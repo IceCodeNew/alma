@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,7 @@ type cmpWsState struct {
 	refreshing  bool
 	reconnect   bool
 	picking     bool // A folder is being picked or registered
+	pickGen     uint64
 	clone       *githubPicker
 	q           string
 	p           cmpHover
@@ -824,38 +826,79 @@ func (a *App) cmpWsPickDirectory(key string) {
 	if a.client == nil {
 		return
 	}
-	a.rcPickDir(a.cmpWsRegister(key), func() { w.picking = false })
+	a.rcPickDir(a.cmpWsRegister(a.ctx, key), func() { w.picking = false })
 }
 
-// Both folder picking and cloning finish off the UI thread. Capture the
-// chat's client and composer before starting either operation.
-func (a *App) cmpWsRegister(key string) func(string) {
+// A folder can already be registered, for example after a canceled selection.
+func cmpWsFindOrCreate(ctx context.Context, cl *api.Client, dir string) (*api.CmpWorkspace, error) {
+	name := rcBase(dir)
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		name = dir
+	}
+	ws, err := cl.CmpCreateWorkspace(ctx, dir, name)
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		return ws, err
+	}
+	list, listErr := cl.CmpWorkspaces(ctx)
+	if listErr != nil {
+		return nil, listErr
+	}
+	for i := range list {
+		if list[i].RemoteHostID == nil && list[i].Path == dir {
+			return &list[i], nil
+		}
+	}
+	return nil, err
+}
+
+// Between frames current is the main chat, even for a picker opened in a pane.
+func (a *App) cmpWsTargetVisible(key string) bool {
+	if a.rcFront() != a {
+		return false
+	}
+	if a.cvRoute() == "/team" {
+		st := cvTeamStates[a]
+		return key != "" && st != nil && st.pane.thread == key
+	}
+	return a.cvRoute() == key || a.cvSplitShowsThread(key)
+}
+
+// Both folder picking and cloning finish off the UI thread. Don't replace
+// a newer project choice or apply a result after switching chats.
+func (a *App) cmpWsRegister(ctx context.Context, key string) func(string) {
 	w, cl := a.cmpWs(), a.client
+	gen, project := w.pickGen, a.cmpWsSelection(key).id
+	// Reopening a pane raises its entry fence without navigating the main chat.
+	ts := a.states[key]
+	var entry int64
+	if ts != nil {
+		entry = ts.entryFence
+	}
 	w.picking = true
 	return func(dir string) {
-		name := rcBase(dir)
-		if name == "" || name == "." || name == string(filepath.Separator) {
-			name = dir
-		}
-		ws, err := cl.CmpCreateWorkspace(a.ctx, dir, name)
-		if err != nil && strings.Contains(err.Error(), "already exists") {
-			if list, err2 := cl.CmpWorkspaces(a.ctx); err2 == nil {
-				for i := range list {
-					if list[i].Path == dir {
-						ws, err = &list[i], nil
-						break
-					}
-				}
-			}
-		}
+		ws, err := cmpWsFindOrCreate(ctx, cl, dir)
 		a.update(func() {
 			w.picking = false
-			w.clone = nil
+			if ctx.Err() != nil {
+				return
+			}
+			if b := w.clone; b != nil && b.busy {
+				b.cancel()
+				w.clone = nil
+			}
+			if a.client != cl || a.cmp.ws != w || w.pickGen != gen || !a.cmpWsTargetVisible(key) {
+				return
+			}
+			if ts != nil && (a.states[key] != ts || ts.entryFence != entry) {
+				return
+			}
 			if err != nil {
 				a.showError(err.Error())
 				return
 			}
-			if ws == nil || a.client != cl || a.cmpWsSelection(key).locked {
+			// Messages lock an existing project, not the first binding.
+			sel := a.cmpWsSelection(key)
+			if ws == nil || sel.id != project || (sel.locked && sel.id != "") {
 				return
 			}
 			id := ws.ID

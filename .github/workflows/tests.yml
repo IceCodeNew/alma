@@ -150,11 +150,11 @@ jobs:
           go-version-file: desktop-native/go.mod
           cache-dependency-path: desktop-native/go.sum
 
-      - name: Ledger and entry-motion tests
+      - name: Ledger, entry-motion and GitHub clone tests
         working-directory: desktop-native
         run: |
           go test -count=1 ./internal/ledger
-          go test -count=1 ./internal/app -run 'TestMp|TestSentMessageFloatsInOnce|TestArrivedMessageFloatsInOnce|TestEntryMotionIsEarnedNotDrawn|TestSendKey'
+          go test -count=1 ./internal/app -run 'TestMp|TestSentMessageFloatsInOnce|TestArrivedMessageFloatsInOnce|TestEntryMotionIsEarnedNotDrawn|TestSendKey|TestGitHubClone'
 
   android-chat-fences:
     # The Android chat list's row identity (postmortem/364): rows keyed by

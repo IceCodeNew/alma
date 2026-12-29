@@ -4711,6 +4711,7 @@
         "githubLoadFailed": "Không tải được các kho. Hãy kiểm tra kết nối và chạy gh auth status.",
         "githubExists": "Đường dẫn đã tồn tại. Hãy chọn thư mục cha khác.",
         "githubCloneFailed": "Không sao chép được. Hãy kiểm tra quyền truy cập Git và thư mục đích.",
+        "githubIncomplete": "Chưa sao chép xong. Các tệp vẫn được giữ lại. Hãy di chuyển thư mục hoặc chọn thư mục mẹ khác rồi thử lại.",
         "selectDirectory": "Chọn thư mục…",
         "remote": {
             "selectRemoteFolder": "Thư mục từ xa…",

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"net/http"
@@ -82,7 +83,7 @@ func TestGitHubCloneProtectsDestination(t *testing.T) {
 
 // Route only this test's Git traffic to local repositories. file:// (not
 // a plain path) exercises real shallow fetches, including a second branch.
-func githubCloneFixture(t *testing.T) (string, func(string, ...string) string) {
+func githubCloneFixture(t *testing.T, history int) (string, func(string, ...string) string) {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
@@ -115,7 +116,7 @@ func githubCloneFixture(t *testing.T) (string, func(string, ...string) string) {
 	}
 	source := filepath.Join(root, "Hello-World.git")
 	git(source, "branch", "other")
-	for range 100 {
+	for range history {
 		git(source, "commit", "--allow-empty", "-m", "history")
 	}
 	parent := filepath.Join(root, "Projects & docs")
@@ -125,9 +126,63 @@ func githubCloneFixture(t *testing.T) (string, func(string, ...string) string) {
 	return parent, git
 }
 
-func TestGitHubCloneFromPicker(t *testing.T) {
+func githubClonePicker(t *testing.T, parent string) (*App, <-chan func()) {
+	t.Helper()
 	fxWithLang(t, "en")
-	parent, git := githubCloneFixture(t)
+	a := New()
+	t.Cleanup(a.Close)
+	updates := make(chan func(), 8)
+	a.post = func(fn func()) { updates <- fn }
+	ctx, cancel := context.WithCancel(a.ctx)
+	t.Cleanup(cancel)
+	a.cmpWs().clone = &githubPicker{parent: parent, ctx: ctx, cancel: cancel}
+	return a, updates
+}
+
+func TestGitHubCloneSplitMenu(t *testing.T) {
+	fxWithLang(t, "en")
+	a := New()
+	defer a.Close()
+	a.cmpInit()
+	a.current = "main"
+	p := theme.Light()
+	busy := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Gap(400).Children(func() {
+			a.cmpWorkspace(c.Key("main"), p, "main", false)
+			a.cmpWorkspace(c.Key("side"), p, "side", busy)
+		})
+	}, 800, 600)
+	frames := func() {
+		for range 6 {
+			tt.Advance(50 * time.Millisecond)
+			tt.Frame()
+		}
+	}
+	frames()
+	buttons := tt.FindAll("Select project")
+	if len(buttons) != 2 {
+		t.Fatalf("project triggers: %v", buttons)
+	}
+	left := buttons[0]
+	tt.ClickAt(left.X+left.W/2, left.Y+left.H/2)
+	frames()
+	const action = "Select GitHub repository…"
+	// FindAll returns both the button and its text. Both belong on the left.
+	for _, r := range tt.FindAll(action) {
+		if r.X >= buttons[1].X {
+			t.Fatal("GitHub action opened in the other pane too")
+		}
+	}
+	busy = true
+	frames()
+	if !tt.HasText(action) {
+		t.Fatal("a busy sibling closed the project menu")
+	}
+}
+
+func TestGitHubCloneFromPicker(t *testing.T) {
+	parent, git := githubCloneFixture(t, 100)
 	dir := filepath.Join(parent, "Hello-World")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/workspaces" {
@@ -141,14 +196,11 @@ func TestGitHubCloneFromPicker(t *testing.T) {
 		w.Write([]byte(`[]`))
 	}))
 	defer server.Close()
-	a := New()
-	defer a.Close()
+	a, updates := githubClonePicker(t, parent)
 	a.client = api.NewClient(server.URL)
-	updates := make(chan func(), 32)
-	a.post = func(fn func()) { updates <- fn }
-	a.cmpWs().clone = &githubPicker{repos: []string{"octocat/Spoon-Knife", "octocat/Hello-World"}, parent: parent, cancel: func() {}}
+	a.cmpWs().clone.repos = []string{"octocat/Spoon-Knife", "octocat/Hello-World"}
 	p := theme.Light()
-	tt := ui.NewTester(func(c *ui.Context) { a.githubDialog(c, p, "") }, 720, 560)
+	tt := ui.NewTester(func(c *ui.Context) { a.rcOverlays(c, p) }, 720, 560)
 	frames := func() {
 		for range 8 {
 			tt.Advance(50 * time.Millisecond)
@@ -196,8 +248,212 @@ func TestGitHubCloneFromPicker(t *testing.T) {
 	}
 }
 
+func TestGitHubCloneRegisterFirstProject(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			w.Write([]byte(`{"id":"first"}`))
+		case http.MethodPut:
+			var patch map[string]string
+			if err := json.UnmarshalRead(r.Body, &patch); err != nil || r.URL.Path != "/api/threads/chat" || patch["workspaceId"] != "first" {
+				t.Errorf("unexpected thread update: %s %v %v", r.URL, patch, err)
+			}
+			w.Write([]byte(`{"id":"chat","workspaceId":"first"}`))
+		default:
+			w.Write([]byte(`[]`))
+		}
+	}))
+	defer server.Close()
+	for _, view := range []string{"chat", "split", "team"} {
+		t.Run(view, func(t *testing.T) {
+			a := New()
+			defer a.Close()
+			a.client = api.NewClient(server.URL)
+			data := &api.ThreadWithMessages{Thread: api.Thread{ID: "chat"}, Messages: []api.Message{{ID: "sent"}}}
+			a.states["chat"] = &threadState{id: "chat", data: data}
+			updates := make(chan func(), 8)
+			a.post = func(fn func()) { updates <- fn }
+			a.current = "chat"
+			var pane *cvSplitPane
+			switch view {
+			case "split":
+				a.current = "main"
+				pane = a.cvSplitPaneOf("chat")
+			case "team":
+				a.current, a.cv.page = "", "/team"
+				cvTeamStates[a] = &cvTeamState{}
+				defer delete(cvTeamStates, a)
+				pane = &cvTeamStates[a].pane.pc
+			}
+			// A secondary chat is current only while its pane renders.
+			pick := func() {
+				if pane == nil {
+					a.cmpWsRegister(a.ctx, "chat")(t.TempDir())
+					return
+				}
+				if view == "team" {
+					cvTeamStates[a].pane.thread = "chat"
+				} else {
+					a.cvs.trees = cvSplitInsert(nil, "main", "chat", "right")
+				}
+				a.routed = a.current
+				a.cvSplitSwap(pane, "chat")
+				register := a.cmpWsRegister(a.ctx, "chat")
+				a.cvSplitSwap(pane, a.routed)
+				a.routed = ""
+				register(t.TempDir())
+			}
+			if pane != nil {
+				pick()
+				if view == "team" {
+					cvTeamStates[a].pane.thread = "other"
+				} else {
+					a.cvs.trees = cvSplitRemove(a.cvs.trees, "chat")
+				}
+				(<-updates)()
+				if a.cmpWs().byID["first"] != nil || a.cmpWs().picking {
+					t.Fatal("a closed pane accepted the registration or left the picker busy")
+				}
+				pick()
+				// Both cvSplitLeaf and cvTeamPaneChat raise the fence on re-entry.
+				a.states["chat"].raiseEntryFence()
+				(<-updates)()
+				if a.cmpWs().byID["first"] != nil {
+					t.Fatal("reopening the pane revived a stale registration")
+				}
+			}
+			pick()
+			waitFor(t, "first project in the chat", func() bool {
+				select {
+				case update := <-updates:
+					update()
+				default:
+				}
+				return a.cmpWsSelection("chat").id == "first"
+			})
+			if a.cmpWsSelection("main").id != "" || len(data.Messages) != 1 || data.Messages[0].ID != "sent" {
+				t.Fatal("binding the folder changed another chat or message history")
+			}
+		})
+	}
+}
+
+func TestGitHubCloneStaleRegistration(t *testing.T) {
+	dir := t.TempDir()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusConflict)
+			w.Write([]byte(`{"error":"Workspace with this path already exists"}`))
+			return
+		}
+		json.MarshalWrite(w, []api.CmpWorkspace{
+			{ID: "remote", Path: dir, RemoteHostID: new("other-host")},
+			{ID: "existing", Path: dir},
+		})
+	}))
+	defer server.Close()
+	t.Setenv("ALMA_NATIVE_PREFS", filepath.Join(t.TempDir(), "prefs.json"))
+	for _, tc := range []struct{ chat, project, want string }{
+		{"", "", "existing"}, {"other", "", ""}, {"back", "", ""}, {"computer", "", ""}, {"", "newer", "newer"},
+	} {
+		a := New()
+		t.Cleanup(a.Close)
+		a.client = api.NewClient(server.URL)
+		updates := make(chan func(), 8)
+		a.post = func(fn func()) { updates <- fn }
+		register := a.cmpWsRegister(a.ctx, "")
+		register(dir)
+		switch tc.chat {
+		case "computer":
+			a.rcCommit("other-host")
+			a.rcCommit("")
+		case "back":
+			a.current = "other"
+			a.openThread("")
+		default:
+			a.current = tc.chat
+		}
+		if tc.project != "" {
+			a.cmpWsPatch("", map[string]any{"workspaceId": tc.project})
+		}
+		(<-updates)()
+		if got := a.cmpWsSelection("").id; got != tc.want || a.cmpWs().picking {
+			t.Errorf("chat %q, project %q: got %q, want %q", tc.chat, tc.project, got, tc.want)
+		}
+	}
+}
+
+func TestGitHubCloneCancelRegistration(t *testing.T) {
+	parent, _ := githubCloneFixture(t, 0)
+	registered := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/workspaces" {
+			close(registered)
+		}
+		w.Write([]byte(`{"id":"late"}`))
+	}))
+	defer server.Close()
+	a, updates := githubClonePicker(t, parent)
+	a.client = api.NewClient(server.URL)
+	b := a.cmpWs().clone
+	b.repo = "octocat/Hello-World"
+	dir := filepath.Join(parent, "Hello-World")
+	a.startGitHubClone(b, dir)
+	// Cancel after the server has replied, before the UI applies its response.
+	select {
+	case <-registered:
+	case <-time.After(15 * time.Second):
+		t.Fatal("clone did not reach workspace registration")
+	}
+	waitFor(t, "registration result", func() bool { return len(updates) > 0 })
+	// The window must still offer Cancel when the originating pane isn't drawn.
+	tt := ui.NewTester(func(c *ui.Context) { a.rcOverlays(c, theme.Light()) }, 720, 560)
+	for range 8 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	if err := tt.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	(<-updates)()
+	if a.cmpWsSelection("").id != "" || a.cmpWs().picking || a.cmpWs().clone != nil {
+		t.Fatalf("canceled registration selected %q or left picker busy", a.cmpWsSelection("").id)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "child", "child", ".git")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGitHubCloneIncompleteCheckout(t *testing.T) {
+	parent, _ := githubCloneFixture(t, 0)
+	leaf := filepath.Join(filepath.Dir(parent), "leaf.git")
+	if err := os.Rename(leaf, leaf+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	a, updates := githubClonePicker(t, parent)
+	b := a.cmpWs().clone
+	b.repo = "octocat/Hello-World"
+	dir := filepath.Join(parent, "Hello-World")
+	a.startGitHubClone(b, dir)
+	waitFor(t, "nested checkout failure", func() bool { return len(updates) > 0 })
+	(<-updates)()
+	if b.busy || a.cmpWs().picking || !strings.Contains(b.err, "another parent folder") {
+		t.Fatalf("no recovery instructions: %q", b.err)
+	}
+	if err := cloneGitHub(t.Context(), parent, b.repo, nil); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("retry overwrote partial checkout: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "child", ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cloneGitHub(t.Context(), t.TempDir(), b.repo, []string{"--no-recurse-submodules"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGitHubCloneAllBranches(t *testing.T) {
-	_, git := githubCloneFixture(t)
+	_, git := githubCloneFixture(t, 100)
 	a := &App{}
 	for _, tc := range []struct {
 		depth int

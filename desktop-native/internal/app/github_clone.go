@@ -3,23 +3,50 @@ package app
 import (
 	"bufio"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/yetone/alma/desktop-native/internal/daemon"
 	"github.com/yetone/alma/desktop-native/internal/lazyre"
 )
+
+// Attaching to an existing server can leave the desktop with Finder's short
+// PATH. Resolve the command and Git's gh helper with the same search path.
+func githubCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		return cmd
+	}
+	home, _ := os.UserHomeDir()
+	path := daemon.MergePath(runtime.GOOS, home, os.Getenv("PATH"))
+	if errors.Is(cmd.Err, exec.ErrNotFound) {
+		for _, dir := range filepath.SplitList(path) {
+			if filepath.IsAbs(dir) {
+				if bin, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+					cmd = exec.CommandContext(ctx, bin, args...)
+					break
+				}
+			}
+		}
+	}
+	cmd.Env = append(os.Environ(), "PATH="+path)
+	return cmd
+}
 
 // /user/repos includes collaborations and organization memberships, not
 // just repositories owned by the account. Keep only names, never API bodies.
 func githubRepos(ctx context.Context, add func([]string)) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "gh", "api", "--hostname", "github.com", "--paginate",
+	cmd := githubCommand(ctx, "gh", "api", "--hostname", "github.com", "--paginate",
 		"user/repos?per_page=100&sort=pushed", "--jq", ".[].full_name")
+	gd1HideConsole(cmd)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -41,13 +68,10 @@ func githubRepos(ctx context.Context, add func([]string)) error {
 	if scan.Err() != nil {
 		cancel()
 	}
-	if err := cmd.Wait(); err != nil {
-		return err
-	}
 	if len(page) > 0 {
 		add(page)
 	}
-	return scan.Err()
+	return errors.Join(scan.Err(), cmd.Wait())
 }
 
 var githubFullName = lazyre.New(`^[a-zA-Z0-9][a-zA-Z0-9_-]*/[a-zA-Z0-9_.-]+$`)
@@ -90,7 +114,11 @@ func (a *App) githubCloneFlags() []string {
 	return flags
 }
 
+var errGitHubIncomplete = errors.New("incomplete GitHub checkout")
+
 func cloneGitHub(ctx context.Context, parent, repo string, flags []string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
 	dir := githubDestination(parent, repo)
 	if dir == "" {
 		return os.ErrInvalid
@@ -105,11 +133,14 @@ func cloneGitHub(ctx context.Context, parent, repo string, flags []string) error
 	args := []string{"-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential", "clone"}
 	args = append(args, flags...)
 	args = append(args, "--", "https://github.com/"+repo+".git", dir)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd := githubCommand(ctx, "git", args...)
+	githubCloneProcessTree(cmd)
+	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0")
 	if err := cmd.Run(); err != nil {
 		if info, e := os.Lstat(dir); e == nil && info.IsDir() {
-			_ = os.Remove(dir)
+			if e := os.Remove(dir); e != nil && !errors.Is(e, os.ErrNotExist) {
+				return errors.Join(errGitHubIncomplete, err)
+			}
 		}
 		return err
 	}

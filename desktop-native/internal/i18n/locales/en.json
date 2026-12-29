@@ -4717,6 +4717,7 @@
         "githubLoadFailed": "Couldn’t load repositories. Check your connection and run gh auth status.",
         "githubExists": "This path already exists. Choose another parent folder.",
         "githubCloneFailed": "Clone failed. Check Git access and the destination folder.",
+        "githubIncomplete": "Incomplete clone. Your files are still there. Move the folder or choose another parent folder to retry.",
         "selectDirectory": "Select directory…",
         "remote": {
             "selectRemoteFolder": "Remote folder…",

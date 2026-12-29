@@ -69,7 +69,6 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 		}
 	}
 	a.tkRemoteDialog(c, p) // RemoteFolderPicker (tk_remote.go)
-	a.githubDialog(c, p, key)
 	// Home has the setup card (chatview_home.go), a second pane has none.
 	if noModel && (!home || a.routed != "") {
 		a.cmpNoModelHint(c, p)

@@ -4712,6 +4712,7 @@
     "githubLoadFailed": "Depolar yüklenemedi. Bağlantınızı kontrol edip gh auth status komutunu çalıştırın.",
     "githubExists": "Bu yol zaten var. Başka bir üst klasör seçin.",
     "githubCloneFailed": "Klonlama başarısız. Git erişimini ve hedef klasörü kontrol edin.",
+    "githubIncomplete": "Klonlama tamamlanmadı. Dosyalarınız korundu. Yeniden denemek için klasörü taşıyın veya başka bir üst klasör seçin.",
     "selectDirectory": "Dizin Seçin…",
     "remote": {
       "selectRemoteFolder": "Uzak Klasör…",
