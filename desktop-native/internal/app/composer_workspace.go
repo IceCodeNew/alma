@@ -714,8 +714,7 @@ func (a *App) cmpWsBody(c *ui.Context, p *theme.Palette, key string, sel cmpWsSe
 		})
 	})
 
-	// Leave room for the project list above the three folder actions.
-	ui.Column(c).Shrink(0).Gap(3.25).Padding(cmpWsRowPadY, 9.75).BorderWidth(1, 0, 0, 0).BorderColor(p.Border).Children(func() {
+	ui.Column(c).Shrink(0).Gap(3.25).Padding(4.875, 9.75).BorderWidth(1, 0, 0, 0).BorderColor(p.Border).Children(func() {
 		if cmpWsFooterButton(c.Key("ws-dir"), p, cmpPlus, i18n.T("workspace.selectDirectory", "Select directory…"), w.picking).Clicked() && !w.picking {
 			a.cmpWsPickDirectory(key)
 		}
@@ -751,12 +750,10 @@ func (a *App) cmpWsBody(c *ui.Context, p *theme.Palette, key string, sel cmpWsSe
 	}
 }
 
-const cmpWsRowPadY = 4.875
-
 // cmpWsRow is one project in the list: px-2 py-1.5 rounded-md, muted/60
 // when selected, muted/50 on hover, with the check on the selected one.
 func (a *App) cmpWsRow(c *ui.Context, p *theme.Palette, icon *ui.SVG, name, tag, desc string, selected, keyed bool, fn func()) ui.Element {
-	row := ui.ButtonBase(c).Gap(6.5).Padding(cmpWsRowPadY, 6.5).Radius(radiusMd).AlignItems(ui.Center).Label(name)
+	row := ui.ButtonBase(c).Gap(6.5).Padding(4.875, 6.5).Radius(radiusMd).AlignItems(ui.Center).Label(name)
 	switch {
 	case row.Hovered():
 		row.Background(rowHover(p))
@@ -794,11 +791,9 @@ func cmpWsFooterButton(c *ui.Context, p *theme.Palette, icon *ui.SVG, label stri
 	return mgBtn(c, p, btnOpt{V: btnOutline, Sm: true, Icon: icon, Label: label, Disabled: disabled}).FillWidth().Justify(ui.Start)
 }
 
-// cmpWsToggleRow is the worktree / Artifacts row: an
-// icon, a title and description, and the switch. It reports a toggle.
 func cmpWsToggleRow(c *ui.Context, p *theme.Palette, icon *ui.SVG, title, desc string, on, disabled bool) bool {
 	toggled := false
-	ui.Row(c).Shrink(0).Padding(cmpWsRowPadY, 13).Justify(ui.SpaceBetween).AlignItems(ui.Center).
+	ui.Row(c).Shrink(0).Padding(4.875, 13).Justify(ui.SpaceBetween).AlignItems(ui.Center).
 		BorderWidth(1, 0, 0, 0).BorderColor(p.Border).Children(func() {
 		ui.Row(c).Gap(6.5).AlignItems(ui.Center).Shrink(1).Children(func() {
 			ic, fg := p.MutedForeground, p.Foreground
@@ -829,28 +824,6 @@ func (a *App) cmpWsPickDirectory(key string) {
 	a.rcPickDir(a.cmpWsRegister(a.ctx, key), func() { w.picking = false })
 }
 
-// A folder can already be registered, for example after a canceled selection.
-func cmpWsFindOrCreate(ctx context.Context, cl *api.Client, dir string) (*api.CmpWorkspace, error) {
-	name := rcBase(dir)
-	if name == "" || name == "." || name == string(filepath.Separator) {
-		name = dir
-	}
-	ws, err := cl.CmpCreateWorkspace(ctx, dir, name)
-	if err == nil || !strings.Contains(err.Error(), "already exists") {
-		return ws, err
-	}
-	list, listErr := cl.CmpWorkspaces(ctx)
-	if listErr != nil {
-		return nil, listErr
-	}
-	for i := range list {
-		if list[i].RemoteHostID == nil && list[i].Path == dir {
-			return &list[i], nil
-		}
-	}
-	return nil, err
-}
-
 // Between frames current is the main chat, even for a picker opened in a pane.
 func (a *App) cmpWsTargetVisible(key string) bool {
 	if a.rcFront() != a {
@@ -863,8 +836,6 @@ func (a *App) cmpWsTargetVisible(key string) bool {
 	return a.cvRoute() == key || a.cvSplitShowsThread(key)
 }
 
-// Both folder picking and cloning finish off the UI thread. Don't replace
-// a newer project choice or apply a result after switching chats.
 func (a *App) cmpWsRegister(ctx context.Context, key string) func(string) {
 	w, cl := a.cmpWs(), a.client
 	gen, project := w.pickGen, a.cmpWsSelection(key).id
@@ -876,15 +847,30 @@ func (a *App) cmpWsRegister(ctx context.Context, key string) func(string) {
 	}
 	w.picking = true
 	return func(dir string) {
-		ws, err := cmpWsFindOrCreate(ctx, cl, dir)
+		name := rcBase(dir)
+		if name == "" || name == "." || name == string(filepath.Separator) {
+			name = dir
+		}
+		ws, err := cl.CmpCreateWorkspace(ctx, dir, name)
+		if err != nil && strings.Contains(err.Error(), "already exists") {
+			if list, err2 := cl.CmpWorkspaces(ctx); err2 == nil {
+				for i := range list {
+					if list[i].RemoteHostID == nil && list[i].Path == dir {
+						ws, err = &list[i], nil
+						break
+					}
+				}
+			} else {
+				err = err2
+			}
+		}
 		a.update(func() {
 			w.picking = false
 			if ctx.Err() != nil {
 				return
 			}
 			if b := w.clone; b != nil && b.busy {
-				b.cancel()
-				w.clone = nil
+				w.closeGitHub()
 			}
 			if a.client != cl || a.cmp.ws != w || w.pickGen != gen || !a.cmpWsTargetVisible(key) {
 				return
@@ -896,7 +882,6 @@ func (a *App) cmpWsRegister(ctx context.Context, key string) func(string) {
 				a.showError(err.Error())
 				return
 			}
-			// Messages lock an existing project, not the first binding.
 			sel := a.cmpWsSelection(key)
 			if ws == nil || sel.id != project || (sel.locked && sel.id != "") {
 				return

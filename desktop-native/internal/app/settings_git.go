@@ -78,13 +78,8 @@ func (a *App) settingsGit(c *ui.Context, p *theme.Palette) {
 		}, func() {
 			s.toggleRow(c, p, "settings-git-single-branch", "git.cloneSingleBranch",
 				T("settings.git.cloneSingleBranch", "Clone only the default branch"), "", false)
-			depth := T("settings.git.cloneDepth", "Clone depth")
-			a2Mark(c, p, "settings-git-clone-depth", sRowOf(c.Key("clone-depth"), p, sRowSpec{
-				title: depth, desc: T("settings.git.cloneDepthDesc", "Number of commits per branch. Use 0 for full history."),
-				reset: s.resetFor("git.cloneDepth"), control: func() {
-					s.netSNumber(c, p, "git.cloneDepth", depth, "", 0, maxCloneDepth, 1).Width(100)
-				},
-			}))
+			s.numRow(c, p, "settings-git-clone-depth", "git.cloneDepth", T("settings.git.cloneDepth", "Clone depth"),
+				T("settings.git.cloneDepthDesc", "Number of commits per branch. Use 0 for full history."), "", 0, maxCloneDepth, 1)
 			s.toggleRow(c, p, "settings-git-submodules", "git.cloneRecurseSubmodules",
 				T("settings.git.cloneRecurseSubmodules", "Clone all submodules, including nested ones"), "", false)
 			a2Mark(c, p, "settings-git-snapshot-ignore", sRow(c.Key("snapshot-ignore-mode"), p,
