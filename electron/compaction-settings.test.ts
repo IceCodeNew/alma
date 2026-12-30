@@ -1,10 +1,10 @@
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, it, onTestFinished } from 'vitest';
 import { resolveCompactionSettings } from './compaction-settings';
 
 it.each([false, true])('ignores the summary model only while its provider is missing (enabled: %s)', enabled => {
-    const db = new Database(':memory:');
-    onTestFinished(() => void db.close());
+    const db = new DatabaseSync(':memory:');
+    onTestFinished(() => db.close());
     const summaryModel = 'dedicated:group/fast:v2';
     const saved = { chat: { autoCompact: { enabled, summaryModel } } };
     const resolve = () => resolveCompactionSettings(saved, db);

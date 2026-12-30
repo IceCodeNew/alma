@@ -99,12 +99,9 @@ func TestG454CompactChecks(t *testing.T) {
 		t.Helper()
 		compact := s.turnCompactInputs(ctx, db, "none", "chat", "main")
 		has, isTurn, why := turnSummaryInputs(ctx, db, "chat:main", "chat", "main", compact, "")
-		if has != available || isTurn != (pid == "chat") || why != "" {
-			t.Errorf("auto %s:%s: has=%t isTurn=%t %q", pid, mid, has, isTurn, why)
-		}
-		summary, why := presendSummaryInputs(ctx, db, "chat:main", compact, nil)
-		if why != "" || summary.Val("providerId") != pid || summary.Val("modelId") != mid {
-			t.Errorf("want %s:%s, got %v %q", pid, mid, summary, why)
+		summary, pwhy := presendSummaryInputs(ctx, db, "chat:main", compact, nil)
+		if has != available || isTurn != (pid == "chat") || why != "" || pwhy != "" || summary.Val("providerId") != pid || summary.Val("modelId") != mid {
+			t.Errorf("auto %s:%s: has=%t isTurn=%t %q / %v %q", pid, mid, has, isTurn, why, summary, pwhy)
 		}
 	}
 	checkAuto("off", "group/fast:v2", false)
