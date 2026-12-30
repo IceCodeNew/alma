@@ -693,11 +693,8 @@ func (c *Client) ArtGitPush(ctx context.Context, id, remote, branch string, setU
 	return c.do(ctx, http.MethodPost, artWS(id)+"/git/push", body, nil)
 }
 
-// A retry must not fall back to Git's current push.default or another checkout.
 func (c *Client) ArtGitRetryPush(ctx context.Context, id, remote, branch, targetID string, setUpstream bool) error {
-	body := map[string]any{
-		"retry": true, "remote": remote, "branch": "refs/heads/" + branch, "setUpstream": setUpstream,
-	}
+	body := map[string]any{"retry": true, "remote": remote, "branch": "refs/heads/" + branch, "setUpstream": setUpstream}
 	if targetID != "" {
 		body["pushTargetId"] = targetID
 	}

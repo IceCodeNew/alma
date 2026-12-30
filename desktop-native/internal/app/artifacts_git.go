@@ -197,22 +197,18 @@ func artGStr(p *string) string {
 // the repository chosen in it, and applies what it returns there, unless the
 // dock left that one.
 func (a *App) artGGo(s *artState, work func(c *api.Client, ws string) func()) {
-	artGRun(a, s, work, func(apply func(), current bool) {
-		if current && apply != nil {
-			apply()
-		}
-	})
-}
-
-func artGRun[T any](a *App, s *artState, work func(*api.Client, string) T, finish func(T, bool)) {
-	c, ws, gen, repo := s.cl(a), s.wsID, s.gitGen, s.gitp.repo
+	c, gen := s.cl(a), s.gitGen
+	ws, repo := s.wsID, s.gitp.repo
 	if c == nil || ws == "" {
 		return
 	}
 	go func() {
 		apply := artGWork(work, c.InRepo(repo), ws)
 		a.update(func() {
-			finish(apply, s.gitGen == gen && s.wsID == ws && s.gitp.ws == ws && s.gitp.repo == repo && s.cl(a) == c)
+			if s.gitGen != gen || s.wsID != ws || s.gitp.ws != ws || s.gitp.repo != repo || s.cl(a) != c || apply == nil {
+				return
+			}
+			apply()
 		})
 	}()
 }
@@ -292,7 +288,8 @@ func (a *App) artGRefresh(s *artState, fetch bool) {
 			}
 			// Pushed from somewhere else. A status asked for before the
 			// commit doesn't know of it yet.
-			if unpushed != nil && st.unpushed == unpushed && unpushed.published(g) {
+			if u := unpushed; u != nil && st.unpushed == u && u.targetID == "" && artGStr(g.Branch) == u.branch && g.Ahead == 0 &&
+				(g.PushRemote != "" && g.PushBranch == u.branch && (u.remote == "" || g.PushRemote == u.remote) || g.PushRemote == "" && u.remote == "" && artGStr(g.Upstream) != "") {
 				s.clearGitPush(a)
 			}
 		}

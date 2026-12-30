@@ -195,7 +195,7 @@ func workflowCommit(t *testing.T, repo string, r *router.Registry) *jsonx.Object
 
 func commitBody(t *testing.T, repo string, r *router.Registry, body string) *jsonx.Object {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(repo, "change"), []byte(gitAt(t, repo, "rev-parse", "HEAD")), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "change"), []byte("work"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gitAt(t, repo, "add", "change")
@@ -287,12 +287,9 @@ func TestGitWorkflowCommitNoRemote(t *testing.T) {
 	gitAt(t, repo, "init", "--bare", "-b", "main", bare)
 	gitAt(t, repo, "remote", "add", "fork", bare)
 	for _, field := range []string{"remote", "branch", "pushTargetId"} {
-		for _, value := range []any{false, 0, nil, true, 1, []any{}, obj("name", "private"),
-			bare, "file://" + bare, "https://example.invalid/?token=private"} {
-			body := obj("retry", true, "branch", "refs/heads/main")
-			body.Set(field, value)
-			out := routetest.Obj(t, r, "POST", workflowGit+"push", body.String(), 500)
-			if strings.Contains(out.String(), "private") || gitAt(t, bare, "branch", "--list") != "" {
+		for _, value := range []any{false, 0, nil, true, 1, []any{}, obj("name", "private"), bare, "file://" + bare, "https://example.invalid/?token=private"} {
+			body := obj("retry", true, "branch", "refs/heads/main", field, value)
+			if out := routetest.Obj(t, r, "POST", workflowGit+"push", body.String(), 500); strings.Contains(out.String(), "private") || gitAt(t, bare, "branch", "--list") != "" {
 				t.Fatal(body, out)
 			}
 		}
@@ -301,9 +298,15 @@ func TestGitWorkflowCommitNoRemote(t *testing.T) {
 	if gitAt(t, bare, "rev-parse", "main") != result.Val("hash") || gitAt(t, repo, "rev-parse", "--abbrev-ref", "@{u}") != "fork/main" {
 		t.Fatal("retry did not use the new remote")
 	}
-	gitAt(t, repo, "branch", "--unset-upstream")
+}
+
+func TestGitWorkflowCommit(t *testing.T) {
+	repo, _, r := workflowRepo(t)
+	bare := filepath.Join(t.TempDir(), "bare repo.git")
+	gitAt(t, repo, "init", "--bare", "-b", "main", bare)
+	gitAt(t, repo, "remote", "add", "fork", bare)
 	routetest.Want(t, r, "PUT", "/api/settings", `{"git":{"pushAfterCommit":true,"defaultRemote":"missing"}}`, 200)
-	result = workflowCommit(t, repo, r)
+	result := workflowCommit(t, repo, r)
 	if result.Val("pushed") != true || result.Has("pushError") || gitAt(t, bare, "rev-parse", "main") != result.Val("hash") {
 		t.Fatalf("commit not published: %s", jsonx.MarshalString(result))
 	}
@@ -547,8 +550,7 @@ func TestGitWorkflowPullRequest(t *testing.T) {
 }
 
 func TestGitWorkflowRetry(t *testing.T) {
-	const address = "https://example.invalid/fork/app.git"
-	const id = "18b11ff579515c224844882363212dc26b3f4d0ac91a69ec810b5820645b9a10"
+	const address, id = "https://example.invalid/fork/app.git", "18b11ff579515c224844882363212dc26b3f4d0ac91a69ec810b5820645b9a10"
 	for _, branch := range []string{"main", "topic", "url"} {
 		t.Run(branch, func(t *testing.T) {
 			repo, _, r := workflowRepo(t)
@@ -589,12 +591,12 @@ func TestGitWorkflowRetry(t *testing.T) {
 					t.Fatal(result, st)
 				}
 			} else {
-				if result.Val("pushRemote") != strings.TrimSuffix(filepath.Base(dest), ".git") ||
-					result.Val("pushSetUpstream") != (branch == "topic") || result.Has("pushTargetId") {
+				destName := map[string]string{"main": "origin", "topic": "fork"}[branch]
+				if result.Val("pushRemote") != destName || result.Val("pushSetUpstream") != (branch == "topic") || result.Has("pushTargetId") {
 					t.Fatal(result)
 				}
-				body.Set("remote", result.Val("pushRemote"))
-				body.Set("setUpstream", result.Val("pushSetUpstream"))
+				body.Set("remote", destName)
+				body.Set("setUpstream", branch == "topic")
 			}
 			retry := routetest.Obj(t, r, "POST", workflowGit+"push", `{}`, 500)
 			if msg, _ := retry.Val("error").(string); !strings.Contains(msg, "https://example.invalid") || strings.Contains(msg, "user:") {

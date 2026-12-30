@@ -200,8 +200,7 @@ func TestGitPanelCommit(t *testing.T) {
 				case "POST /api/workspaces/w/git/push":
 					want := map[string]any{"setUpstream": true}
 					if tc.retry {
-						want["retry"], want["branch"] = true, "refs/heads/topic"
-						want["remote"] = map[string]string{"rejected": "fork", "back after failure": "fork"}[tc.name]
+						want["retry"], want["branch"], want["remote"] = true, "refs/heads/topic", map[string]string{"rejected": "fork", "back after failure": "fork"}[tc.name]
 						if tc.name == "configured URL" {
 							want["pushTargetId"], want["setUpstream"] = "selected", false
 						}
@@ -255,10 +254,10 @@ func TestGitPanelCommit(t *testing.T) {
 				if tc.name == "back after failure" {
 					finish()
 				}
-				for _, other := range []struct{ ws, repo string }{{"w", "second"}, {"next", "first"}} {
+				for _, other := range [][2]string{{"w", "second"}, {"next", "first"}} {
 					gen := s.gitGen
-					s.wsID = other.ws
-					a.artGShowRepo(s, other.repo)
+					s.wsID = other[0]
+					a.artGShowRepo(s, other[1])
 					s.gitp.status = &api.ArtGitStatus{Branch: new("topic")}
 					s.restoreGitPush(a)
 					if s.gitp.unpushed != nil || s.gitGen == gen || s.gitp.branchBusy() {

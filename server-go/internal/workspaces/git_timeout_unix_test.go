@@ -21,31 +21,24 @@ func TestGitWorkflowStopGroupReturnsEarly(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	waited := make(chan error, 1)
-	go func() { waited <- cmd.Wait() }()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
 	start := time.Now()
 	stopGroup(cmd.Process.Pid, 5*time.Second)
-	if err := <-waited; time.Since(start) > 3*time.Second || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGTERM {
+	if err := <-done; time.Since(start) > 3*time.Second || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGTERM {
 		t.Fatalf("expected prompt SIGTERM, got %v after %v", err, time.Since(start))
 	}
 }
 
 func TestGitWorkflowRetryTimeout(t *testing.T) {
 	repo, _, r := workflowRepo(t)
-	alias := "alias.finished=!echo done; sleep 3 & exit 0"
-	if out, err := (&git{cwd: repo}).runTimeout(500*time.Millisecond, "-c", alias, "finished"); err != nil || out != "done\n" {
+	if out, err := (&git{cwd: repo}).runTimeout(500*time.Millisecond, "-c", "alias.finished=!echo done; sleep 3 & exit 0", "finished"); err != nil || out != "done\n" {
 		t.Fatalf("completed Git command: %q, %v", out, err)
 	}
 	bare := workflowRemote(t, repo, "origin")
 	before := gitAt(t, bare, "rev-parse", "main")
 	gitAt(t, repo, "commit", "--allow-empty", "-m", "local")
-	// The hook needs time to clean up. Its child ignores TERM and holds no pipes.
-	const hook = `#!/bin/sh
-trap 'sleep 0.1; echo $child >cleanup; exit 1' TERM
-(trap '' TERM; exec sleep 52) >/dev/null 2>&1 &
-child=$!
-wait
-`
+	const hook = "#!/bin/sh\ntrap 'sleep 0.1; echo $child >cleanup; exit 1' TERM\n(trap '' TERM; exec sleep 52) >/dev/null 2>&1 &\nchild=$!\nwait\n"
 	if err := os.WriteFile(filepath.Join(bare, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +52,7 @@ wait
 	if _, err := fmt.Sscan(string(data), &pid); err != nil || pid <= 1 || gitAt(t, bare, "rev-parse", "main") != before {
 		t.Fatal("hook did not clean up or retry advanced the branch")
 	}
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		if syscall.Kill(pid, 0) == syscall.ESRCH {
 			return
 		}

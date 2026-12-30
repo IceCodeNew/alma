@@ -20,7 +20,7 @@ func setProcessGroup(cmd *exec.Cmd) {
 // killGroup is process.kill(-pid, 'SIGTERM'), guarded against <= 1 or own pgid.
 func killGroup(pid int) { stopGroup(pid, 0) }
 
-// Only Git needs escalation after a grace period for removing lock files.
+// stopGroup sends SIGTERM and escalates to SIGKILL after grace if still alive.
 func stopGroup(pid int, grace time.Duration) {
 	if pid <= 1 || pid == syscall.Getpgrp() {
 		return
@@ -30,7 +30,6 @@ func stopGroup(pid int, grace time.Duration) {
 		return
 	}
 	for deadline := time.Now().Add(grace); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		// Another process can get the number of a group that is gone.
 		if syscall.Kill(-pid, 0) == syscall.ESRCH {
 			return
 		}

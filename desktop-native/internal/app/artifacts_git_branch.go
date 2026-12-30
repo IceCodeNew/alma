@@ -419,3 +419,73 @@ func (a *App) artGCheckout(s *artState, name string) {
 		}
 	})
 }
+
+type artGPushKey struct {
+	client   *api.Client
+	ws, repo string
+}
+
+type artGPushState struct {
+	pending             *artGUnpushed
+	committing, pushing bool
+}
+
+func (s *artState) restoreGitPush(a *App) {
+	st := &s.gitp
+	if job := s.gitPushes[artGPushKey{s.cl(a), s.wsID, st.repo}]; job != nil {
+		st.committing, st.pushBusy, st.unpushed = job.committing, job.pushing, nil
+		if job.pending != nil && st.status != nil && artGStr(st.status.Branch) == job.pending.branch {
+			st.unpushed = job.pending
+		}
+	}
+}
+
+func (s *artState) clearGitPush(a *App) {
+	s.gitp.unpushed = nil
+	key := artGPushKey{s.cl(a), s.wsID, s.gitp.repo}
+	if job := s.gitPushes[key]; job != nil && (job.committing || job.pushing) {
+		job.pending = nil
+	} else {
+		delete(s.gitPushes, key)
+	}
+}
+
+// Only the retry survives a rebind, never the old draft or its errors.
+func (a *App) artGPublish(s *artState, work func(*api.Client, string) func(*artGitState)) {
+	key, gen, st := artGPushKey{s.cl(a), s.wsID, s.gitp.repo}, s.gitGen, &s.gitp
+	if key.client == nil || key.ws == "" {
+		st.committing, st.pushBusy = false, false
+		return
+	}
+	if s.gitPushes == nil {
+		s.gitPushes = map[artGPushKey]*artGPushState{}
+	}
+	job := &artGPushState{st.unpushed, st.committing, st.pushBusy}
+	s.gitPushes[key] = job
+	go func() {
+		apply := artGWork(work, key.client.InRepo(key.repo), key.ws)
+		a.update(func() {
+			if s.gitPushes[key] != job {
+				return
+			}
+			job.committing, job.pushing = false, false
+			same := key == (artGPushKey{s.cl(a), s.wsID, s.gitp.repo}) && s.gitp.ws == key.ws
+			target := st
+			if !same || s.gitGen != gen {
+				target = &artGitState{}
+			}
+			if apply != nil {
+				target.unpushed = job.pending
+				apply(target)
+				job.pending = target.unpushed
+			}
+			if same {
+				s.restoreGitPush(a)
+				a.artGChanged(s)
+			}
+			if job.pending == nil {
+				delete(s.gitPushes, key)
+			}
+		})
+	}()
+}

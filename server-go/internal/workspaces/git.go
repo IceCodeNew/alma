@@ -447,12 +447,14 @@ func (g *git) status() (*jsonx.Object, error) {
 		if errors.Is(err, errSpawn) {
 			return nil, err
 		}
-		if err != nil || remote == "" {
+		if err == nil && remote == "" {
 			if remote, err = g.defaultRemote(); err != nil {
 				return nil, err
 			}
-		} else if remote, err = g.selectRemote(remote); errors.Is(err, errSpawn) {
-			return nil, err
+		} else if err == nil {
+			if remote, err = g.selectRemote(remote); errors.Is(err, errSpawn) {
+				return nil, err
+			}
 		}
 		if remote != "" {
 			ref := "refs/remotes/" + remote + "/" + br

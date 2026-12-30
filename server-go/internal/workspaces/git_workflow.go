@@ -52,9 +52,6 @@ func (g *git) remoteOr(def string) string {
 // branchRemote prefers the branch's own remote even without an Alma setting.
 func (g *git) branchRemote(ref string) (string, error) {
 	if own, err := g.pushRemote(ref); err != nil || own != "" {
-		if err == nil && !gitprefs.ValidName(own) && !pushURL.MatchString(own) {
-			return "", errUnknownRemote
-		}
 		return own, err
 	}
 	return g.remoteOr(""), nil
@@ -151,10 +148,7 @@ func (g *git) currentBranchRef() (string, error) {
 // last one counts.
 func (g *git) pushRemote(ref string) (string, error) {
 	branch := "branch." + strings.TrimPrefix(ref, "refs/heads/")
-	// Exit 1 means unset. Other errors must not redirect a push to a fallback.
-	// Do not interpolate the branch into Git's regex dialect: branch names can
-	// contain regex metacharacters, and Git's basic regex is not Go's regexp.
-	// Read the fixed branch-key prefix once, then select this branch exactly.
+	// Read a fixed prefix instead of interpolating branch names into Git's regex.
 	out, err := g.runAllowed([]int{0, 1}, 3*time.Second, "config", "-z", "--get-regexp",
 		`^(remote\.pushdefault|branch\.)`)
 	if err != nil {
@@ -169,7 +163,10 @@ func (g *git) pushRemote(ref string) (string, error) {
 	if remote == "" && config[branch+".merge"] == ref && config[branch+".remote"] != "." {
 		remote = config[branch+".remote"]
 	}
-	return remote, optionLike(remote)
+	if remote != "" && !gitprefs.ValidName(remote) && !pushURL.MatchString(remote) {
+		return "", errUnknownRemote
+	}
+	return remote, nil
 }
 
 var errUnknownRemote = &gitError{"This repository does not have the remote to push to."}

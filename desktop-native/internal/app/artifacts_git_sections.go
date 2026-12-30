@@ -50,10 +50,7 @@ func (a *App) artGCommitBox(c *ui.Context, p *theme.Palette, s *artState) {
 						(st.status != nil && st.status.Branch != nil && branch != *st.status.Branch) {
 						st.pushBranchChanged()
 					} else {
-						st.unpushed = &artGUnpushed{
-							branch: branch, remote: result.PushRemote, reason: result.PushError,
-							targetID: result.PushTargetID, setUpstream: result.PushSetUpstream,
-						}
+						st.unpushed = &artGUnpushed{branch: branch, remote: result.PushRemote, reason: result.PushError, targetID: result.PushTargetID, setUpstream: result.PushSetUpstream}
 					}
 				case result.Pushed != nil:
 					st.unpushed = nil
