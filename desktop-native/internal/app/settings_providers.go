@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"maps"
 	"net/url"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -83,6 +85,9 @@ type provTestRes struct {
 
 type provModelsErr struct{ msg, details string }
 
+// Compare reloads with the catalog at Fetch time, not an optimistic edit.
+type provPreview struct{ stored, rows []provModel }
+
 // provState is the tab's state (pageState "providers").
 type provState struct {
 	agyQuota   agyQuotaState            // agy_quota.go
@@ -100,6 +105,7 @@ type provState struct {
 
 	modelSearch string
 	avail       map[string][]provModel // availableModelsWithCapabilities
+	preview     map[string]provPreview // display only; never sent as availableModels
 	loadingMod  map[string]bool
 	modelsErr   map[string]provModelsErr
 	errDetails  map[string]bool // the error's details are open
@@ -167,6 +173,7 @@ func (a *App) provState() *provState {
 	st := pageState[provState](&a.sw, "providers")
 	if st.avail == nil {
 		st.avail = map[string][]provModel{}
+		st.preview = map[string]provPreview{}
 		st.loadingMod = map[string]bool{}
 		st.modelsErr = map[string]provModelsErr{}
 		st.errDetails = map[string]bool{}
@@ -489,49 +496,71 @@ func (a *App) provLoad(st *provState) {
 	}()
 }
 
-// mergeList is the rawProviders → providers transform: records under an
-// optimistic write keep their local copy; stored availableModels seed the
-// capability list unless a fetch already filled it.
+// Keep optimistic writes and previews across unrelated reloads. A changed
+// server catalog supersedes the preview, even if only capabilities changed.
 func (st *provState) mergeList(ps []api.ProvConfig) {
 	now := time.Now()
 	out := make([]api.ProvConfig, 0, len(ps))
 	for _, p := range ps {
-		if t, ok := st.updating[p.ID]; ok && now.Before(t) {
-			if old := st.byID(p.ID); old != nil {
-				out = append(out, *old)
-				continue
-			}
+		old := st.byID(p.ID)
+		if old != nil && now.Before(st.updating[p.ID]) {
+			out = append(out, *old)
+			continue
 		}
 		if p.Models == nil {
 			p.Models = []string{}
 		}
-		if _, ok := st.avail[p.ID]; !ok || !st.availFetched(p.ID) {
-			var ms []provModel
-			for _, m := range p.AvailableModels {
-				c := provModel{}
-				for k, v := range m {
-					c[k] = v
-				}
-				if _, ok := c["name"]; !ok || provMName(c) == "" {
-					c["name"] = provMID(c)
-				}
-				if c["capabilities"] == nil {
-					c["capabilities"] = map[string]any{}
-				}
-				ms = append(ms, c)
-			}
-			st.avail[p.ID] = ms
+		var previous []provModel
+		if preview, ok := st.preview[p.ID]; ok {
+			previous = preview.stored
+		} else if old != nil {
+			previous = old.AvailableModels
+		}
+		if old == nil || !reflect.DeepEqual(previous, p.AvailableModels) {
+			delete(st.preview, p.ID)
+			st.avail[p.ID] = provRefreshModels(p.AvailableModels, old, st.avail[p.ID])
 		}
 		out = append(out, p)
 	}
 	st.list = out
 }
 
-// availFetched tells a fetched capability list (kept across reloads)
-// from one seeded from the stored record.
-func (st *provState) availFetched(id string) bool {
-	_, ok := st.avail[id+"\x00fetched"]
-	return ok
+// /providers supplies effective capabilities. Fetch and Model Options also
+// know the detected defaults, which are valid only for matching results.
+func provRefreshModels(stored []provModel, old *api.ProvConfig, cached []provModel) []provModel {
+	byID := make(map[string]provModel, len(cached))
+	sparse := map[string]bool{}
+	if old != nil {
+		for _, m := range cached {
+			byID[provMID(m)] = m
+		}
+		for _, m := range old.AvailableModels {
+			if m["capabilities"] == nil {
+				sparse[provMID(m)] = true
+			}
+		}
+	}
+	rows := make([]provModel, 0, len(stored))
+	for _, m := range stored {
+		id := provMID(m)
+		c := provModel{}
+		maps.Copy(c, m)
+		if provMName(c) == "" {
+			c["name"] = id
+		}
+		prev := byID[id]
+		if c["capabilities"] == nil && sparse[id] {
+			c["capabilities"] = prev["capabilities"]
+		}
+		if auto := prev["autoDetectedCapabilities"]; auto != nil && c["autoDetectedCapabilities"] == nil && reflect.DeepEqual(c["capabilities"], prev["capabilities"]) {
+			c["autoDetectedCapabilities"] = auto
+		}
+		if c["capabilities"] == nil {
+			c["capabilities"] = map[string]any{}
+		}
+		rows = append(rows, c)
+	}
+	return rows
 }
 
 // provPatch is apiClient.updateProvider: optimistic local edit, then the

@@ -26,6 +26,13 @@ type provModelsCfg struct {
 	plugin bool   // its models come with its account
 }
 
+func (st *provState) provModelRows(id string, stored []provModel) []provModel {
+	if rows := st.preview[id].rows; len(rows) > 0 {
+		return rows
+	}
+	return stored
+}
+
 // provFiltered is filteredModels: valid available models plus orphaned
 // enabled ids, filtered by the search, enabled first then by id. An id
 // stored twice is one row: Magpie listed a model that chats and draws twice
@@ -34,7 +41,7 @@ type provModelsCfg struct {
 func (st *provState) provFiltered(prov *api.ProvConfig) []provModel {
 	var out []provModel
 	seen := map[string]bool{}
-	for _, m := range prov.AvailableModels {
+	for _, m := range st.provModelRows(prov.ID, prov.AvailableModels) {
 		if id := provMID(m); id != "" && !seen[id] {
 			out = append(out, m)
 			seen[id] = true
@@ -99,7 +106,7 @@ func (st *provState) provSortSnap(id string, ids, enabled map[string]bool) *prov
 
 // provCapsFor is the availableModelsWithCapabilities entry for an id.
 func (st *provState) provCapsFor(id, mid string) provModel {
-	for _, m := range st.avail[id] {
+	for _, m := range st.provModelRows(id, st.avail[id]) {
 		if provMID(m) == mid {
 			return m
 		}
@@ -113,7 +120,7 @@ func (a *App) provModelsSection(c *ui.Context, p *theme.Palette, st *provState, 
 	id := prov.ID
 	loading := st.loadingMod[id]
 	merr, hasErr := st.modelsErr[id]
-	has := len(prov.AvailableModels) > 0 || len(prov.Models) > 0
+	has := len(st.provModelRows(id, prov.AvailableModels)) > 0 || len(prov.Models) > 0
 	// An ACP agent lists its models itself: with none yet, the card asks
 	// it once, so a key pasted on Command Code is followed by its models
 	// rather than an empty list behind a Fetch button (Discord: ndemonctur).
@@ -454,41 +461,59 @@ func (a *App) provFetchModels(st *provState, id string) {
 				st.modelsErr[id] = e
 				return
 			}
-			if r.Warning != "" {
-				a.showToast(r.Warning)
+			if enable := a.provApplyFetchedModels(st, id, r); enable != nil {
+				a.provSetModels(st, id, enable)
+			} else if !r.Preview {
+				a.provLoad(st)
+				a.provModelsChanged()
 			}
-			var ms []provModel
-			if r.Models != nil {
-				for _, m := range r.Models {
-					ms = append(ms, provModel(m))
-				}
-			} else {
-				for _, item := range r.Data {
-					d, name := a2ModelIDName(item) // a2_settings.go: extractModelId
-					ms = append(ms, provModel{"id": d, "name": name, "capabilities": map[string]any{}, "isManual": false})
-				}
-			}
-			avail := make([]map[string]any, 0, len(ms))
-			for _, m := range ms {
-				avail = append(avail, map[string]any{"id": provMID(m), "name": provMName(m), "isManual": provBool(m["isManual"])})
-			}
-			x := st.byID(id)
-			if x != nil {
-				x.AvailableModels = avail
-			}
-			st.avail[id] = ms
-			st.avail[id+"\x00fetched"] = nil
-			// An ACP agent's list is the agent's own few models: with none
-			// switched on yet, all of them go on, so the chat's model menu
-			// has the agent's models without ticking each (Discord: ndemonctur).
-			if x != nil && x.Type == "acp" && len(x.Models) == 0 && len(ms) > 0 {
-				a.provSetModels(st, id, provBulkModelIDs(nil, ms, false))
-				return
-			}
-			a.provLoad(st)
-			a.provModelsChanged()
 		})
 	}()
+}
+
+func (a *App) provApplyFetchedModels(st *provState, id string, r *api.ProvModels) []string {
+	if r.Warning != "" {
+		a.showToast(r.Warning)
+	}
+	ms := r.Models
+	if ms == nil {
+		for _, item := range r.Data {
+			d, name := a2ModelIDName(item) // a2_settings.go: extractModelId
+			ms = append(ms, provModel{"id": d, "name": name, "capabilities": map[string]any{}, "isManual": false})
+		}
+	}
+	x := st.byID(id)
+	if x == nil {
+		return nil
+	}
+	if r.Preview {
+		// A partial result adds choices without replacing the list used by saves.
+		seen := make(map[string]bool, len(ms))
+		for _, m := range ms {
+			seen[provMID(m)] = true
+		}
+		for _, m := range st.avail[id] {
+			if !seen[provMID(m)] {
+				ms = append(ms, m)
+			}
+		}
+		st.preview[id] = provPreview{stored: x.AvailableModels, rows: ms}
+		return nil
+	}
+	delete(st.preview, id)
+	avail := make([]provModel, 0, len(ms))
+	for _, m := range ms {
+		avail = append(avail, provModel{"id": provMID(m), "name": provMName(m), "isManual": provBool(m["isManual"])})
+	}
+	x.AvailableModels = avail
+	st.avail[id] = ms
+	// An ACP agent's list is the agent's own few models: with none
+	// switched on yet, all of them go on, so the chat's model menu
+	// has the agent's models without ticking each (Discord: ndemonctur).
+	if x.Type == "acp" && len(x.Models) == 0 && len(ms) > 0 {
+		return provBulkModelIDs(nil, ms, false)
+	}
+	return nil
 }
 
 // ---- VirtualModelsList ----
@@ -1374,8 +1399,9 @@ func (a *App) provOptsLevels(c *ui.Context, p *theme.Palette, d *provOptsDlg) {
 
 // provModelCount is how many models a provider lists, one id once.
 func (st *provState) provModelCount(prov *api.ProvConfig) int {
-	seen := make(map[string]bool, len(prov.AvailableModels))
-	for _, m := range prov.AvailableModels {
+	rows := st.provModelRows(prov.ID, prov.AvailableModels)
+	seen := make(map[string]bool, len(rows))
+	for _, m := range rows {
 		if id := provMID(m); id != "" {
 			seen[id] = true
 		}

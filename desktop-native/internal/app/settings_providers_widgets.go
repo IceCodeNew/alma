@@ -538,7 +538,7 @@ func (a *App) provModelCombobox(c *ui.Context, p *theme.Palette, st *provState, 
 // or straight away while its models aren't known.
 func (a *App) provTestButton(c *ui.Context, p *theme.Palette, st *provState, prov *api.ProvConfig, disabled bool) {
 	var all []provModel
-	for _, m := range st.avail[prov.ID] {
+	for _, m := range st.provModelRows(prov.ID, st.avail[prov.ID]) {
 		if strings.TrimSpace(provMID(m)) != "" {
 			all = append(all, m)
 		}

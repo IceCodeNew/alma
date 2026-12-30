@@ -118,6 +118,7 @@ type ProvModels struct {
 	Data    []any            `json:"data"` // ids, or model objects from some providers
 	Models  []map[string]any `json:"models,omitempty"`
 	Warning string           `json:"warning,omitempty"`
+	Preview bool             `json:"preview,omitzero"`
 }
 
 // ProvMCPServer is one GET /api/mcp-servers entry, as far as the ACP
