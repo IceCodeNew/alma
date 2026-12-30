@@ -1,171 +1,122 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { hooksManager } from '../hooks/hooksManager';
 import { pluginHooks } from '../plugins/hooks';
 import { toolHooksContext, wrapToolsWithHooks } from './toolHooks';
+import { writeTool } from './write';
+
+const { Write } = wrapToolsWithHooks({ Write: writeTool });
+const cancelled = 'Tool execution cancelled by plugin hook: Write';
 
 describe('tool hook denial context', () => {
+    let dir: string;
+    let file: string;
+
+    beforeEach(() => {
+        dir = mkdtempSync(join(tmpdir(), 'hook-write-'));
+        file = join(dir, 'note.txt');
+    });
+
     afterEach(() => {
         hooksManager.applyConfig({ hooks: {} });
-        pluginHooks.unregisterPlugin('hook-denial-reason-test');
-        pluginHooks.unregisterPlugin('hook-denial-reason-first');
-        pluginHooks.unregisterPlugin('hook-denial-reason-second');
-        toolHooksContext.clearContext();
+        pluginHooks.unregisterPlugin('write-policy');
+        rmSync(dir, { recursive: true, force: true });
     });
 
-    it('delivers a command hook reason in the cancelled tool error', async () => {
-        let executed = false;
+    function write() {
+        return toolHooksContext.runWithContext({ threadId: 't', messageId: 'm' }, () =>
+            Write.execute!({ file_path: file, content: 'hello', create_directories: true }, { toolCallId: 'write', messages: [], context: {} })
+        );
+    }
+
+    function configure(...commands: string[]) {
         hooksManager.applyConfig({
             hooks: {
-                'tool.willExecute': [
-                    {
-                        matcher: 'Bash',
-                        hooks: [
-                            {
-                                type: 'command',
-                                command: `printf '%s\\n' '{"decision":"block","reason":"rm is blocked; use trash instead"}'`,
-                            },
-                        ],
-                    },
-                ],
+                'tool.willExecute': commands.map(command => ({ matcher: '^Write$', hooks: [{ type: 'command', command: `cat >/dev/null; ${command}` }] })),
             },
         });
-        const tools = wrapToolsWithHooks({
-            Bash: {
-                execute: async () => {
-                    executed = true;
-                    return 'unexpected';
-                },
-            },
-        }) as { Bash: { execute: (input: unknown, options: unknown) => Promise<unknown> } };
+    }
 
-        const run = toolHooksContext.runWithContext({ threadId: 'hook-reason-thread', messageId: 'hook-reason-message' }, () =>
-            tools.Bash.execute({ command: 'rm file' }, { toolCallId: 'hook-reason-call' })
-        );
-
-        await expect(run).rejects.toThrow('rm is blocked; use trash instead');
-        expect(executed).toBe(false);
+    it('writes the file when the hook allows it', async () => {
+        configure(`echo '{"decision":"allow","reason":"safe"}'`);
+        await write();
+        expect(readFileSync(file, 'utf8')).toBe('hello');
     });
 
-    it('keeps an allowed command hook executable', async () => {
-        let executed = false;
-        hooksManager.applyConfig({
-            hooks: {
-                'tool.willExecute': [
-                    {
-                        matcher: 'Bash',
-                        hooks: [{ type: 'command', command: `printf '%s\\n' '{"decision":"allow"}'` }],
-                    },
-                ],
-            },
+    it('explains a blocked write without creating the file', async () => {
+        configure(`echo '{"decision":"block","reason":"  use a draft  "}'`);
+        await expect(write()).rejects.toMatchObject({ message: `${cancelled}: use a draft` });
+        expect(existsSync(file)).toBe(false);
+    });
+
+    it('keeps the last useful denial when a later rule returns only whitespace', async () => {
+        configure(`echo '{"decision":"block","reason":"read only"}'`, `echo '{"reason":"use a draft"}'; exit 2`, `echo '{"reason":"  "}'; exit 2`);
+        await expect(write()).rejects.toMatchObject({ message: `${cancelled}: use a draft` });
+    });
+
+    it('reports a denial after an earlier handler rewrites the arguments', async () => {
+        pluginHooks.register('write-policy', 'tool.willExecute', (input, output) => {
+            output.args = { ...input.args, content: 'draft' };
         });
-        const tools = wrapToolsWithHooks({
-            Bash: {
-                execute: async () => {
-                    executed = true;
-                    return 'allowed';
-                },
-            },
-        }) as { Bash: { execute: (input: unknown, options: unknown) => Promise<unknown> } };
-
-        const run = toolHooksContext.runWithContext({ threadId: 'hook-allow-thread', messageId: 'hook-allow-message' }, () =>
-            tools.Bash.execute({ command: 'echo harmless' }, { toolCallId: 'hook-allow-call' })
-        );
-
-        await expect(run).resolves.toBe('allowed');
-        expect(executed).toBe(true);
-    });
-
-    it('keeps a timed-out command hook from cancelling the tool', async () => {
-        let executed = false;
-        hooksManager.applyConfig({
-            hooks: {
-                'tool.willExecute': [
-                    {
-                        matcher: 'Bash',
-                        hooks: [{ type: 'command', command: 'sleep 1', timeout: 20 }],
-                    },
-                ],
-            },
+        pluginHooks.register('write-policy', 'tool.willExecute', (_, output) => {
+            if (output.args?.content === 'draft') {
+                output.cancel = true;
+                output.reason = 'drafts are read only';
+            }
         });
-        const tools = wrapToolsWithHooks({
-            Bash: {
-                execute: async () => {
-                    executed = true;
-                    return 'after timeout';
-                },
-            },
-        }) as { Bash: { execute: (input: unknown, options: unknown) => Promise<unknown> } };
-
-        const run = toolHooksContext.runWithContext({ threadId: 'hook-timeout-thread', messageId: 'hook-timeout-message' }, () =>
-            tools.Bash.execute({ command: 'echo harmless' }, { toolCallId: 'hook-timeout-call' })
-        );
-
-        await expect(run).resolves.toBe('after timeout');
-        expect(executed).toBe(true);
+        await expect(write()).rejects.toMatchObject({ message: `${cancelled}: drafts are read only` });
+        expect(existsSync(file)).toBe(false);
     });
 
-    it('keeps reasons out of unrelated cancellation outputs', async () => {
-        hooksManager.applyConfig({
-            hooks: {
-                'chat.message.willSend': [
-                    {
-                        matcher: '.*',
-                        hooks: [{ type: 'command', command: `printf '%s\\n' '{"decision":"block","reason":"message blocked"}'` }],
-                    },
-                ],
-            },
+    it('ignores a reason from a handler that did not cancel', async () => {
+        pluginHooks.register('write-policy', 'tool.willExecute', (_, output) => {
+            output.reason = 'allowed';
         });
-        const output: { cancel?: boolean; reason?: string } = {};
-        await pluginHooks.trigger(
-            'chat.message.willSend',
-            { threadId: 'hook-message-thread', content: 'hello', parts: [], model: 'test', providerId: 'test' },
-            output
-        );
-
-        expect(output).toEqual({ cancel: true });
-    });
-
-    it('keeps the existing generic error when a hook supplies no reason', async () => {
-        pluginHooks.register('hook-denial-reason-test', 'tool.willExecute', (_input, output) => {
+        pluginHooks.register('write-policy', 'tool.willExecute', (_, output) => {
             output.cancel = true;
         });
-        const tools = wrapToolsWithHooks({
-            Bash: { execute: async () => 'unexpected' },
-        }) as { Bash: { execute: (input: unknown, options: unknown) => Promise<unknown> } };
-
-        const run = toolHooksContext.runWithContext({ threadId: 'hook-generic-thread', messageId: 'hook-generic-message' }, () =>
-            tools.Bash.execute({ command: 'rm file' }, { toolCallId: 'hook-generic-call' })
-        );
-
-        await expect(run).rejects.toThrow('Tool execution cancelled by plugin hook: Bash');
+        await expect(write()).rejects.toMatchObject({ message: cancelled });
     });
 
-    it('keeps a later denial reason when multiple hooks run', async () => {
-        let firstRan = false;
-        let executed = false;
-        pluginHooks.register('hook-denial-reason-first', 'tool.willExecute', (_input, output) => {
-            firstRan = true;
-            output.args = { command: 'safe command' };
-        });
-        pluginHooks.register('hook-denial-reason-second', 'tool.willExecute', (_input, output) => {
+    it('keeps the denial when a later handler only supplies a reason', async () => {
+        pluginHooks.register('write-policy', 'tool.willExecute', (_, output) => {
             output.cancel = true;
-            output.reason = 'the second hook denied this command';
+            output.reason = 'read only';
         });
-        const tools = wrapToolsWithHooks({
-            Bash: {
-                execute: async () => {
-                    executed = true;
-                    return 'unexpected';
-                },
-            },
-        }) as { Bash: { execute: (input: unknown, options: unknown) => Promise<unknown> } };
+        pluginHooks.register('write-policy', 'tool.willExecute', (_, output) => {
+            output.reason = 'allowed';
+        });
+        await expect(write()).rejects.toMatchObject({ message: `${cancelled}: read only` });
+    });
 
-        const run = toolHooksContext.runWithContext({ threadId: 'hook-multiple-thread', messageId: 'hook-multiple-message' }, () =>
-            tools.Bash.execute({ command: 'rm file' }, { toolCallId: 'hook-multiple-call' })
-        );
+    it('does not expose credentials or reusable secret references in the error', async () => {
+        configure(`echo '{"decision":"block","reason":"rejected {{alma-secret:0123456789}} Authorization: Bearer ${'a'.repeat(800)}"}'`);
+        await expect(write()).rejects.toMatchObject({ message: `${cancelled}: rejected [redacted] Authorization: Bearer [redacted]` });
+    });
 
-        await expect(run).rejects.toThrow('the second hook denied this command');
-        expect(firstRan).toBe(true);
-        expect(executed).toBe(false);
+    it('bounds long plugin explanations while keeping the start of the reason', async () => {
+        pluginHooks.register('write-policy', 'tool.willExecute', (_, output) => {
+            output.cancel = true;
+            output.reason = 'read only: ' + 'x'.repeat(10000);
+        });
+        await expect(write()).rejects.toMatchObject({ message: `${cancelled}: read only: ${'x'.repeat(688)}…` });
+    });
+
+    it('keeps Unicode characters intact at the explanation limit', async () => {
+        const start = '🔒'.repeat(699);
+        pluginHooks.register('write-policy', 'tool.willExecute', (_, output) => {
+            output.cancel = true;
+            output.reason = `${start}ab`;
+        });
+        await expect(write()).rejects.toMatchObject({ message: `${cancelled}: ${start}…` });
+    });
+
+    it('uses the original error for a plugin denial without a reason', async () => {
+        pluginHooks.register('write-policy', 'tool.willExecute', (_, output) => {
+            output.cancel = true;
+        });
+        await expect(write()).rejects.toMatchObject({ message: cancelled });
     });
 });

@@ -436,6 +436,27 @@ export interface HookRegistration<T extends HookName = HookName> {
 // Plugin Hooks Registry
 // ============================================================================
 
+// Handlers share output.cancel. A later handler must set it itself to replace a denial reason.
+function trackToolDenial(output: ToolWillExecuteOutput) {
+    let inheritedCancel = output.cancel === true;
+    const previous = inheritedCancel ? output.reason : undefined;
+    return {
+        output: inheritedCancel
+            ? new Proxy(output, {
+                  set(target, key, value) {
+                      if (key === 'cancel') inheritedCancel = false;
+                      return Reflect.set(target, key, value);
+                  },
+              })
+            : output,
+        finish() {
+            const reason = !inheritedCancel && typeof output.reason === 'string' ? output.reason.trim() : '';
+            if (output.cancel === true && (reason || previous)) output.reason = reason || previous;
+            else delete output.reason;
+        },
+    };
+}
+
 class PluginHooksRegistry {
     private hooks: Map<HookName, HookRegistration[]> = new Map();
 
@@ -501,14 +522,15 @@ class PluginHooksRegistry {
 
         console.log(`[Plugins] Triggering hook: ${hookName} with ${registrations.length} handlers`);
 
-        // Run handlers sequentially
         for (const registration of registrations) {
+            const denial = hookName === 'tool.willExecute' && output ? trackToolDenial(output as ToolWillExecuteOutput) : undefined;
             try {
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                await hookThread.run(threadIdOf(input), () => registration.handler(input, output as any));
+                await hookThread.run(threadIdOf(input), () => registration.handler(input, (denial?.output ?? output) as any));
             } catch (error) {
                 console.error(`[Plugins] Error in hook handler for ${hookName} (plugin: ${registration.pluginId}):`, error);
             }
+            denial?.finish();
         }
 
         return output as HookDefinitions[T]['output'];

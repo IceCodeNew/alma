@@ -12,7 +12,7 @@ import { rearview, toolToWaypoint } from '../rearview';
 import { pluginHooks, triggerWithCancel, type ToolOnErrorOutput } from '../plugins/hooks';
 import { isToolPermissionDeniedError } from './toolErrors';
 import { cleanToolResult, redactToolResult } from './toolResultCleaner';
-import { adoptGoSecretRefs, restoreSecretRefs } from './secretRedaction';
+import { adoptGoSecretRefs, redactDenialReason, restoreSecretRefs } from './secretRedaction';
 import { beginDiagnosticOperation } from '../services/responsivenessDiagnostics';
 import { getPersonalAgent } from '../personal/personalAgent';
 import { hasPendingSteer, STEER_SKIPPED_TOOL_OUTPUT } from './foregroundTaskPromotion';
@@ -364,8 +364,11 @@ function wrapToolExecute(toolName: string, originalExecute: (...args: unknown[])
             });
             // Check if hook wants to cancel execution
             if (cancelled) {
-                const reason = typeof willExecuteOutput?.reason === 'string' && willExecuteOutput.reason.trim() ? `: ${willExecuteOutput.reason.trim()}` : '';
-                throw new Error(`Tool execution cancelled by plugin hook: ${toolName}${reason}`);
+                // Errors bypass cleanToolResult. Mask before clipping so a partial credential cannot escape.
+                const reason = redactDenialReason(willExecuteOutput.reason ?? '');
+                const clipped = /^(.{699}).{2}/su.exec(reason);
+                const detail = clipped ? `${clipped[1]}…` : reason;
+                throw new Error(`Tool execution cancelled by plugin hook: ${toolName}${detail ? `: ${detail}` : ''}`);
             }
 
             // Use modified args if provided by hook, then put back any redacted

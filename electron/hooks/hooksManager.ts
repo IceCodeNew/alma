@@ -439,15 +439,13 @@ class HooksManager {
         }
 
         // Apply cancellation for hooks that support it
-        if (blocked) {
-            if (hookName === 'tool.willExecute' || hookName === 'chat.message.willSend' || hookName === 'app.willQuit') {
-                output.cancel = true;
-                if (result.reason) {
-                    console.log(`[Hooks] Blocked ${hookName}: ${result.reason}`);
-                    if (hookName === 'tool.willExecute') {
-                        output.reason = result.reason;
-                    }
-                }
+        if (blocked && (hookName === 'tool.willExecute' || hookName === 'chat.message.willSend' || hookName === 'app.willQuit')) {
+            output.cancel = true;
+            if (hookName === 'tool.willExecute') {
+                output.reason = result.reason;
+                console.log(`[Hooks] Blocked ${hookName}`);
+            } else if (result.reason) {
+                console.log(`[Hooks] Blocked ${hookName}: ${result.reason}`);
             }
         }
 

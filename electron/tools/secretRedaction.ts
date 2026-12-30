@@ -210,20 +210,25 @@ export function redactSecrets(text: string): string {
     return outsideBase64Blobs(text, redactSegment);
 }
 
-function redactSegment(text: string): string {
+/** Denials are plain text, not image payloads. Never issue a reusable credential reference for a blocked action. */
+export function redactDenialReason(text: string): string {
+    return redactSegment(text, () => '[redacted]').replace(SECRET_REF_RE, '[redacted]');
+}
+
+function redactSegment(text: string, replaceSecret = mask): string {
     if (!text) return text;
     let out = text;
     for (const { re, keep } of CREDENTIAL_PATTERNS) {
         re.lastIndex = 0;
-        out = out.replace(re, m => mask(m, keep));
+        out = out.replace(re, m => replaceSecret(m, keep));
     }
     BEARER_RE.lastIndex = 0;
-    out = out.replace(BEARER_RE, (_m, head: string, value: string) => `${head}${mask(value, 4)}`);
+    out = out.replace(BEARER_RE, (_m, head: string, value: string) => `${head}${replaceSecret(value, 4)}`);
     KEYED_SECRET_RE.lastIndex = 0;
     out = out.replace(KEYED_SECRET_RE, (_m, head: string, value: string) => {
         if (value.includes('…[redacted')) return `${head}${value}`;
         if (!looksLikeCredentialValue(value)) return `${head}${value}`;
-        return `${head}${mask(value, 3)}`;
+        return `${head}${replaceSecret(value, 3)}`;
     });
     return out;
 }
