@@ -31,11 +31,7 @@ describe('file hook result forwarding', () => {
         const output: Record<string, unknown> = {};
         const log = vi.spyOn(console, 'log').mockImplementation(() => {});
         try {
-            applyHookResult(
-                'chat.message.willSend',
-                { exitCode: 2, stdout: '', stderr: '', reason: 'message blocked' },
-                output
-            );
+            applyHookResult('chat.message.willSend', { exitCode: 2, stdout: '', stderr: '', reason: 'message blocked' }, output);
         } finally {
             log.mockRestore();
         }

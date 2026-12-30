@@ -364,9 +364,7 @@ function wrapToolExecute(toolName: string, originalExecute: (...args: unknown[])
             });
             // Check if hook wants to cancel execution
             if (cancelled) {
-                const reason = typeof willExecuteOutput?.reason === 'string' && willExecuteOutput.reason.trim()
-                    ? `: ${willExecuteOutput.reason.trim()}`
-                    : '';
+                const reason = typeof willExecuteOutput?.reason === 'string' && willExecuteOutput.reason.trim() ? `: ${willExecuteOutput.reason.trim()}` : '';
                 throw new Error(`Tool execution cancelled by plugin hook: ${toolName}${reason}`);
             }
 
@@ -417,7 +415,13 @@ function wrapToolExecute(toolName: string, originalExecute: (...args: unknown[])
                 // bounded by a per-tool wall-clock timeout. On timeout we RETURN a
                 // model-readable error result (never throw/hang) so the agentic loop
                 // continues and the model can re-plan — mirroring Claude Code's executor.
-                const raced = await runWithToolTimeout(toolName, effectiveInput, toolOptions, options => originalExecute(effectiveInput, options), capturedContext.threadId);
+                const raced = await runWithToolTimeout(
+                    toolName,
+                    effectiveInput,
+                    toolOptions,
+                    options => originalExecute(effectiveInput, options),
+                    capturedContext.threadId
+                );
                 if (raced === TOOL_TIMEOUT_SENTINEL) {
                     const timeoutMs = resolveToolTimeoutMs(toolName, effectiveInput);
                     const duration = performance.now() - startTime;
