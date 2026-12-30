@@ -71,7 +71,7 @@ func TestGitHubCloneRegistration(t *testing.T) {
 	dir := t.TempDir()
 	for _, action := range []string{"cancel", "return", "select"} {
 		ctx, cancel := context.WithCancel(a.ctx)
-		a.cmpWsRegister(ctx, "")(dir)
+		register := a.cmpWsRegister(ctx, "")
 		switch action {
 		case "cancel":
 			cancel()
@@ -79,6 +79,7 @@ func TestGitHubCloneRegistration(t *testing.T) {
 			a.current = "other"
 			a.openThread("")
 		}
+		register(dir)
 		t3p3Drain(t, updates)
 		cancel()
 		want := m2If(action == "select", "ws-new", "")
