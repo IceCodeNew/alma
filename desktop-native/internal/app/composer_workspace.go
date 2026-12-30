@@ -386,7 +386,9 @@ func (a *App) cmpWorkspace(c *ui.Context, p *theme.Palette, key string, disabled
 	b := more
 	if chip {
 		t := a.cmpWsChipButton(c, p, cur, icon, isDefault, hostDown, disabled || w.picking, home)
-		named = t
+		if !isDefault {
+			named = t
+		}
 		if !w.pinned {
 			b = t
 		}

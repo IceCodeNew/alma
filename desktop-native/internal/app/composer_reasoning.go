@@ -142,7 +142,7 @@ type cmpEffortFg struct{}
 
 // cmpReasoning is ReasoningEffortAction: the lightbulb with the level's
 // short label (and a filled zap when Fast is on), and its hover card.
-func (a *App) cmpReasoning(c *ui.Context, p *theme.Palette, key string, m *api.CmpModel, disabled bool) {
+func (a *App) cmpReasoning(c *ui.Context, p *theme.Palette, key string, m *api.CmpModel, disabled bool) (b ui.Element) {
 	effort := a.cmpEffort(key, m)
 	showFast := a.cmpSupportsFast(m)
 	fastOn := showFast && a.cmpFast(key, m)
@@ -153,7 +153,7 @@ func (a *App) cmpReasoning(c *ui.Context, p *theme.Palette, key string, m *api.C
 		fg = p.Foreground.Alpha(0.85)
 	}
 	label := i18n.T("reasoning.button", "Reasoning")
-	b := cmpAction(c, p, label, disabled)
+	b = cmpAction(c, p, label, disabled)
 	if b.Hovered() && !disabled {
 		fg = p.Foreground
 	}
@@ -233,6 +233,7 @@ func (a *App) cmpReasoning(c *ui.Context, p *theme.Palette, key string, m *api.C
 		})
 	})
 	a.cmp.effortIn = panel.Hovered()
+	return b
 }
 
 func (a *App) cmpEffortRow(c *ui.Context, p *theme.Palette, key, o string, sel, disabled bool) {

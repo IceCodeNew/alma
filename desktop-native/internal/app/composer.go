@@ -408,17 +408,18 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 				} else if tools {
 					a.cmpCaps(c, p, key, busy, more)
 				}
+				model := a.cmpModelChip(c, p, key, cur, showLabel, home)
+				tail := model
 				// Like the model chip, it stays open while a reply streams:
 				// a level picked then is the next turn's (Discord: jym).
 				if m != nil && a.cmpSupportsReasoning(m) && !qc {
-					a.cmpReasoning(c, p, key, m, false)
+					tail = a.cmpReasoning(c, p, key, m, false)
 				}
 				if m != nil && m.Capabilities.ImageOutput && !qc {
-					a.cmpImageAspect(c, p, key, m, busy)
+					tail = a.cmpImageAspect(c, p, key, m, busy)
 				}
-				model := a.cmpModelChip(c, p, key, cur, showLabel, home)
 				if home && project.Valid() && model.Valid() {
-					cmpShareLabels(row, project, model, showLabel)
+					cmpShareLabels(row, project, model, tail, showLabel)
 				}
 				if !home && !qc {
 					a.contextGauge(c, p) // a side chat has it too (Discord: Kayphoon)
@@ -694,16 +695,13 @@ func cmpChipLogoColor(p *theme.Palette, ptype, picon string) ui.Color {
 	return p.Foreground
 }
 
-// The model is last, so measure its space to the row's clip edge.
-func cmpShareLabels(row, project, model ui.Element, showLabel bool) {
-	r := row.LayoutBounds()
-	room := project.LayoutBounds().W + r.X + r.W - cmpRingRoom - model.LayoutBounds().X
-	// Reserve equal prefixes after padding and icons; flex shares the rest.
-	const projectChrome = 28
+// Reserve equal prefixes after chip chrome so flex shares the rest cleanly.
+func cmpShareLabels(row, project, model, tail ui.Element, showLabel bool) {
+	r, t := row.LayoutBounds(), tail.LayoutBounds()
+	room := project.LayoutBounds().W + model.LayoutBounds().W + r.X + r.W - cmpRingRoom - t.X - t.W
 	modelChrome := m2If(showLabel, float32(60), 20)
-	prefix := min(40, (room-projectChrome-modelChrome)/2)
-	if prefix > 0 {
-		project.MinWidth(projectChrome + prefix).Shrink(1)
+	if prefix := min(40, (room-28-modelChrome)/2); prefix > 0 {
+		project.MinWidth(28 + prefix).Shrink(1)
 		model.MinWidth(modelChrome + prefix)
 	}
 }

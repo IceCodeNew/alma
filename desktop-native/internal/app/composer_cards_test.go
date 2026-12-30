@@ -78,22 +78,18 @@ func TestNewChatSharesLongLabels(t *testing.T) {
 	fa6ZoomReset()
 	t.Cleanup(fa6ZoomReset)
 	a, tt, _, _ := cmpCardsSeed(t)
-	project := strings.Repeat("Project", 60)
-	model := strings.Repeat("Model", 80)
-	a.cmp.models[0].Name = model
+	project, model := strings.Repeat("Project", 60), strings.Repeat("Model", 80)
 	ws := a.cmpWs()
-	ws.list = []api.CmpWorkspace{{ID: "demo", Name: project}}
-	a.state(a.current).data.WorkspaceID = new("demo")
+	a.cmp.models[0].Name, ws.list[0].Name = model, project
 	narrowSettle(tt)
-	p, m := narrowFind(t, tt, project), narrowFind(t, tt, model)
-	if p.W < 77.5 || p.W > 78.5 || m.W < 199.5 || m.W > 200.5 {
+	if p, m := narrowFind(t, tt, project), narrowFind(t, tt, model); p.W < 77.5 || p.W > 78.5 || m.W < 199.5 || m.W > 200.5 {
 		t.Errorf("thread label widths %.1f and %.1f, want 78 and 200", p.W, m.W)
 	}
 
 	a.newChat()
 	expandThemes(a, "win98")
 	a.sidebarShown, a.draftModel = false, "c:m"
-	ws.homeSet, ws.homeID = true, new("demo")
+	ws.homeSet, ws.homeID = true, new("p1")
 	a.cmp.tools[""] = a.cmp.tools["t1"]
 	a.settingsTree["whisper"] = map[string]any{"enabled": true}
 	a.settingsTree["chat"] = map[string]any{"incognitoByDefault": true}
@@ -101,11 +97,9 @@ func TestNewChatSharesLongLabels(t *testing.T) {
 	for _, w := range []int{1200, 519, 520} {
 		tt.SetSize(w, 650)
 		narrowSettle(tt)
-		field := narrowFind(t, tt, cmpFieldName(true))
+		field, p, incognito := narrowFind(t, tt, cmpFieldName(true)), narrowFind(t, tt, project), narrowFind(t, tt, "Incognito Mode")
 		btn = narrowFind(t, tt, "Model: "+model)
-		p := narrowFind(t, tt, project)
 		m, visible := tt.Find(model)
-		incognito := narrowFind(t, tt, "Incognito Mode")
 		if field.W != float32(min(820, w-52)) || (w == 1200 && (p.W <= 78 || m.W <= 200)) ||
 			p.W < 24 || p.X+p.W > btn.X || btn.W < 29 || btn.X+btn.W > incognito.X ||
 			visible != (w >= 520) || (visible && (m.W < 24 || m.X+m.W+iconSize > btn.X+btn.W)) {
