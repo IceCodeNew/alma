@@ -89,6 +89,7 @@ type Service struct {
 	responses   *sync.Map                // shared by HTTP readers in one scheduled pass
 	catalogOnly bool                     // background HTTP reader: never substitute manual fallback lists
 	fetching    map[string]chan struct{} // guarded by mu
+	queued      map[string]*sync.Map     // provider to active pass's response cache, guarded by mu
 }
 
 var errDefer = httpx.ErrDefer

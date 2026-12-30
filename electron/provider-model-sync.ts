@@ -20,6 +20,12 @@ type ModelCatalog = StoredProviderModel[];
 
 const providerLocks = new Map<string, Promise<void>>();
 let activeScheduler: ProviderModelSyncScheduler | undefined;
+const backgroundReads = new Map<string, symbol>();
+
+/** A successful manual fetch supersedes older reads even when it needed no database write. */
+export function manualCatalogFetched(providerId: string): void {
+    backgroundReads.delete(providerId);
+}
 
 /** Serialize manual work and background commits for one provider without blocking others. */
 export async function withProviderModelSyncLock<T>(providerId: string, work: () => Promise<T>): Promise<T> {
@@ -69,6 +75,12 @@ function combineStoredRows(first: StoredProviderModel, later: StoredProviderMode
     const merged = { ...first };
     for (const key of ['capabilities', 'capabilityOverrides', 'providerOptions'] as const) {
         if (later[key]) merged[key] = { ...later[key], ...first[key] };
+    }
+    if (first.capabilityOverrides?.pricing && later.capabilityOverrides?.pricing) {
+        merged.capabilityOverrides = {
+            ...merged.capabilityOverrides,
+            pricing: { ...later.capabilityOverrides.pricing, ...first.capabilityOverrides.pricing },
+        };
     }
     for (const key of ['customHeaders', 'extraBody', 'imageGenerationMode'] as const) {
         if (!Object.hasOwn(first, key) && Object.hasOwn(later, key)) Object.assign(merged, { [key]: later[key] });
@@ -161,14 +173,18 @@ export async function syncProviderModelCatalog(input: {
     shouldContinue?: () => boolean;
 }): Promise<boolean> {
     if (input.provider.enabled === false || input.shouldContinue?.() === false) return false;
+    const read = Symbol();
+    const { id } = input.provider;
     try {
         const readState = input.getState ?? (() => ({ provider: input.provider, existing: input.existing ?? [] }));
         const initial = readState();
         if (!initial || initial.provider.id !== input.provider.id || initial.provider.enabled === false) return false;
         // Network latency must not serialize PUTs or explicit fetches. The DB transaction repeats this check across processes.
+        backgroundReads.set(id, read);
         const fetched = await input.fetchModels(initial.provider);
         if (!fetched.length || input.shouldContinue?.() === false) return false;
-        return await withProviderModelSyncLock(input.provider.id, async () => {
+        return await withProviderModelSyncLock(id, async () => {
+            if (backgroundReads.get(id) !== read) return false;
             const current = readState();
             if (!current || current.provider.id !== input.provider.id || current.provider.enabled === false) return false;
             if (current.provider.revision !== initial.provider.revision || input.shouldContinue?.() === false) return false;
@@ -178,6 +194,8 @@ export async function syncProviderModelCatalog(input: {
         });
     } catch {
         return false;
+    } finally {
+        if (backgroundReads.get(id) === read) backgroundReads.delete(id);
     }
 }
 

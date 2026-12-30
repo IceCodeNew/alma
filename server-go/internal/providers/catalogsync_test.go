@@ -386,6 +386,11 @@ func TestCatalogSyncLinkedACP(t *testing.T) {
 }
 
 func TestCatalogSharedResponseBeforeManualFetch(t *testing.T) {
+	t.Run("changed", func(t *testing.T) { sharedBeforeManual(t, false) })
+	t.Run("unchanged", func(t *testing.T) { sharedBeforeManual(t, true) })
+}
+
+func sharedBeforeManual(t *testing.T, replay bool) {
 	var requests atomic.Int32
 	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
@@ -405,6 +410,17 @@ func TestCatalogSharedResponseBeforeManualFetch(t *testing.T) {
 			base += "/gate"
 		}
 		r.insert(t, map[string]any{"id": id, "type": "openai", "baseURL": base})
+	}
+	if replay {
+		requests.Store(1)
+		if code, _ := r.fetchModels(t, "b"); code != 200 || !strings.Contains(r.stored(t, "b"), `"manual"`) {
+			t.Fatal("could not prime manual catalog")
+		}
+		requests.Store(0)
+		if _, err := r.db.Exec(`CREATE TRIGGER no_replay BEFORE UPDATE OF available_models ON providers
+			WHEN NEW.id='b' AND NEW.available_models=OLD.available_models BEGIN SELECT RAISE(ABORT, 'redundant write'); END`); err != nil {
+			t.Fatal(err)
+		}
 	}
 	go func() {
 		defer close(done)
@@ -427,6 +443,46 @@ func TestCatalogSharedResponseBeforeManualFetch(t *testing.T) {
 	<-done
 	if got := r.stored(t, "b"); !strings.Contains(got, `"manual"`) || requests.Load() != 2 {
 		t.Fatalf("later consumer reverted: %s (requests=%d)", got, requests.Load())
+	}
+}
+
+func TestCatalogRechecksQueueBeforeHTTP(t *testing.T) {
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var stale atomic.Int32
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/gate/models" {
+			close(entered)
+			<-release
+		} else {
+			stale.Add(1)
+			t.Errorf("unexpected request after PUT: %s", req.URL.Path)
+		}
+		w.Write([]byte(`{"data":[{"id":"fresh"}]}`))
+	})
+	for _, id := range []string{"gate", "disabled", "changed", "source"} {
+		r.insert(t, map[string]any{"id": id, "type": "openai", "baseURL": r.url + "/" + id})
+	}
+	r.insert(t, map[string]any{"id": "agent", "type": "acp", "acpCommand": "codex-acp", "acpApiProviderId": "source"})
+	go func() {
+		defer close(done)
+		(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+	}()
+	func() {
+		defer close(release)
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("pass did not reach the gate")
+		}
+		for id, body := range map[string]string{"disabled": `{"enabled":false}`, "changed": `{"apiKey":"replacement"}`, "source": `{"enabled":false}`} {
+			if w, err := r.do(t, "PUT", "/api/providers/"+id, body); err != nil || w.Code != 200 {
+				t.Fatalf("PUT %s: %v %d", id, err, w.Code)
+			}
+		}
+	}()
+	<-done
+	if stale.Load() != 0 || !strings.Contains(r.stored(t, "gate"), `"fresh"`) || r.stored(t, "agent") != "[]" {
+		t.Fatalf("stale requests: %d, gate: %s, agent: %s", stale.Load(), r.stored(t, "gate"), r.stored(t, "agent"))
 	}
 }
 
@@ -571,6 +627,60 @@ func TestCatalogFailedSecondKeyPage(t *testing.T) {
 	}
 }
 
+func TestCatalogFallbackPreview(t *testing.T) {
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	r.svc.Bridge = nodebridge.New(nil, "")
+	r.insert(t, map[string]any{"id": "ds", "type": "deepseek", "baseURL": r.url, "availableModels": `[{"id":"old"}]`})
+	code, out := r.fetchModels(t, "ds")
+	if code != 200 || out.Val("preview") != true || !strings.Contains(jsonx.MarshalString(out.Val("data")), "deepseek-") || r.stored(t, "ds") != `[{"id":"old"}]` {
+		t.Fatalf("%d preview=%v data=%s stored=%s", code, out.Val("preview"), jsonx.MarshalString(out.Val("data")), r.stored(t, "ds"))
+	}
+}
+
+func TestManualLinkedKeys(t *testing.T) {
+	for _, typ := range []string{"custom", "openai"} {
+		t.Run(typ, func(t *testing.T) {
+			var calls atomic.Int32
+			var partial atomic.Bool
+			r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+				calls.Add(1)
+				switch req.Header.Get("Authorization") {
+				case "Bearer one":
+					w.Write([]byte(`{"data":[{"id":"shared"},{"id":"first"}]}`))
+				case "Bearer two":
+					if partial.Load() {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					w.Write([]byte(`{"data":[{"id":"second"},{"id":"shared"}]}`))
+				default:
+					t.Error("expected a single key per request")
+					w.WriteHeader(http.StatusUnauthorized)
+				}
+			})
+			r.svc.Bridge = nodebridge.New(nil, "")
+			r.insert(t, map[string]any{"id": "api", "type": typ, "baseURL": r.url + "/v1", "apiKey": "one,two"})
+			r.insert(t, map[string]any{"id": "agent", "type": "acp", "acpCommand": "codex-acp", "acpApiProviderId": "api"})
+			(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, snapshotCatalog(t.Context(), r.db, "agent"), nil)
+			if calls.Load() != 0 {
+				t.Fatal("timer requested a multi-key link")
+			}
+			code, out := r.fetchModels(t, "agent")
+			full := r.stored(t, "agent")
+			if code != 200 || out.Has("preview") || jsonx.MarshalString(out.Val("data")) != `["shared","first","second"]` || calls.Load() != 2 || !strings.Contains(full, `"second"`) {
+				t.Fatalf("full: %d %s, calls=%d", code, jsonx.MarshalString(out), calls.Load())
+			}
+			partial.Store(true)
+			code, out = r.fetchModels(t, "agent")
+			if code != 200 || out.Val("preview") != true || !jsonx.Truthy(out.Val("warning")) || jsonx.MarshalString(out.Val("data")) != `["shared","first"]` || calls.Load() != 4 || r.stored(t, "agent") != full {
+				t.Fatalf("partial: %d %s, calls=%d", code, jsonx.MarshalString(out), calls.Load())
+			}
+		})
+	}
+}
+
 func TestCatalogOpenRouterPreview(t *testing.T) {
 	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/images/models" || strings.HasPrefix(req.URL.Path, "/offline/") {
@@ -587,8 +697,8 @@ func TestCatalogOpenRouterPreview(t *testing.T) {
 	}
 	r.insert(t, map[string]any{"id": "offline", "type": "openrouter", "baseURL": r.url + "/offline", "availableModels": `[{"id":"old"}]`})
 	code, out = r.fetchModels(t, "offline")
-	if code != 200 || out.Has("preview") || out.Has("warning") || r.stored(t, "offline") != `[{"id":"old"}]` {
-		t.Fatal("the fixed fallback is not a partially fetched catalog", jsonx.MarshalString(out))
+	if code != 200 || out.Val("preview") != true || out.Has("warning") || r.stored(t, "offline") != `[{"id":"old"}]` {
+		t.Fatal("the fixed fallback is a preview without a partial-success warning", jsonx.MarshalString(out))
 	}
 }
 
@@ -636,8 +746,8 @@ func TestCatalogSyncGatewayHeaders(t *testing.T) {
 }
 
 func TestCatalogSyncDuplicateSettings(t *testing.T) {
-	const stored = `[{"id":"m","name":"Alias","isManual":true,"capabilityOverrides":{"contextWindow":400000,"vision":false},"extraBody":"first"},
-		{"id":"m","name":"Other","capabilityOverrides":{"vision":true,"streaming":true},"providerOptions":{"effort":"high"},"extraBody":"second"},
+	const stored = `[{"id":"m","name":"Alias","isManual":true,"capabilityOverrides":{"contextWindow":400000,"vision":false,"pricing":{"input":0}},"extraBody":"first"},
+		{"id":"m","name":"Other","capabilityOverrides":{"vision":true,"streaming":true,"pricing":{"input":9,"output":8}},"providerOptions":{"effort":"high"},"extraBody":"second"},
 		{"id":"m","customHeaders":"headers"}]`
 	for _, id := range []string{"m", "other"} {
 		r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
@@ -649,7 +759,7 @@ func TestCatalogSyncDuplicateSettings(t *testing.T) {
 		if strings.Count(got, `"id":"m"`) != 1 {
 			t.Errorf("duplicate settings rows: %s", got)
 		}
-		for _, want := range []string{`"name":"Alias"`, `"isManual":true`, `"contextWindow":400000`, `"vision":false`, `"streaming":true`, `"effort":"high"`, `"extraBody":"first"`, `"customHeaders":"headers"`} {
+		for _, want := range []string{`"name":"Alias"`, `"isManual":true`, `"contextWindow":400000`, `"vision":false`, `"input":0`, `"output":8`, `"streaming":true`, `"effort":"high"`, `"extraBody":"first"`, `"customHeaders":"headers"`} {
 			if !strings.Contains(got, want) || strings.Contains(got, `"vision":true`) {
 				t.Errorf("refresh %s: expected %s with first-row vision in %s", id, want, got)
 				break

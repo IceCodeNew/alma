@@ -107,8 +107,30 @@ async function requestList(fetcher: typeof fetch, protocol: string, { urls, head
     throw new Error('No catalog URL');
 }
 
+export async function fetchLinkedCatalog(cmd: string, provider: Provider, fetcher: typeof fetch, background: boolean) {
+    const keys = splitApiKeys(provider.apiKey);
+    // Anthropic already handles all keys as one bounded, all-or-nothing paginated list.
+    if (catalogProtocol(provider) === 'anthropic' || keys.length < 2) {
+        const models = await fetchLinkedKey(cmd, keys.length === 1 ? { ...provider, apiKey: keys[0] } : provider, fetcher);
+        return models && { models, partial: false };
+    }
+    if (background) return;
+    const models = [];
+    let partial = false;
+    for (const apiKey of keys) {
+        try {
+            const list = await fetchLinkedKey(cmd, { ...provider, apiKey }, fetcher);
+            if (!list) return;
+            models.push(...list);
+        } catch {
+            partial = true;
+        }
+    }
+    return models.length ? { models, partial } : undefined;
+}
+
 /** A linked agent projects a provider response into its own schema, not the direct provider's stored rows. */
-export async function fetchLinkedCatalog(cmd: string, provider: Provider, fetcher: typeof fetch) {
+async function fetchLinkedKey(cmd: string, provider: Provider, fetcher: typeof fetch) {
     const request = linkedCatalogRequest(cmd, provider);
     if (!request) return;
     const { response } = await requestList(fetcher, catalogProtocol(provider), request);

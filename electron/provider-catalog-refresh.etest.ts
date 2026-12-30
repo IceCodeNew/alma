@@ -51,7 +51,7 @@ afterAll(() => {
 const refresh = (id: string) => api['syncProviderModelsInBackground'](id, new AbortController().signal);
 
 // Exercise the real request handlers without starting unrelated boot services or external integrations.
-async function routes() {
+async function routes(timeoutMs = 2000) {
     const { default: express } = await import('express');
     const app = express();
     app.use(express.json());
@@ -69,7 +69,7 @@ async function routes() {
                 method: path && body ? 'PUT' : 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
-                signal: AbortSignal.timeout(2000),
+                signal: AbortSignal.timeout(timeoutMs),
             }),
         close: () => listener.close(),
     };
@@ -268,10 +268,15 @@ it.each(['default', 'withdrawn'])('does not select a model for the coder after b
     }
 });
 
-it('does not replace a manual fetch with an earlier shared response', async () => {
+it.each([false, true])('does not replace a manual fetch with an earlier shared response (replay: %s)', async replay => {
     const { createProviderModelSyncScheduler } = await import('./provider-model-sync');
     const providers = ['A', 'B'].map(name => db.createProvider(name, 'openai', 'fixture', url));
     const route = await routes();
+    if (replay) {
+        items = [{ id: 'manual' }];
+        expect((await route.send(`${providers[1].id}/fetch`)).status).toBe(200);
+        expect(stored(providers[1].id)[0].id).toBe('manual');
+    }
     let release!: () => void;
     let calls = 0;
     const first = new Promise<void>(resolve => {
@@ -289,7 +294,10 @@ it('does not replace a manual fetch with an earlier shared response', async () =
         clock.start();
         const pass = clock.runNow();
         await first;
+        const changes = db['sqlite']!.prepare('SELECT total_changes()').pluck();
+        const before = changes.get();
         expect((await route.send(`${providers[1].id}/fetch`)).status).toBe(200);
+        if (replay) expect(changes.get()).toBe(before);
         release();
         await pass;
         expect(providers.map(p => stored(p.id)[0].id)).toEqual(['earlier', 'manual']);
@@ -447,6 +455,57 @@ it('refreshes only the detected protocol on manual models after an options PUT',
     }
 });
 
+it('labels DeepSeek fallback suggestions as a preview without replacing the catalog', async () => {
+    const route = await routes(5000); // Allow the real 503 retry backoff.
+    const { id } = db.createProvider('DeepSeek', 'deepseek', 'fixture', url);
+    const old = [{ id: 'old', name: 'Old' }];
+    db.updateProviderAvailableModels(id, old);
+    onRequest = (_, res) => res.writeHead(503).end();
+    try {
+        const response = await route.send(`${id}/fetch`);
+        expect(response.status).toBe(200);
+        expect(stored(id)).toEqual(old);
+        expect(await response.json()).toMatchObject({ data: expect.arrayContaining([expect.stringMatching(/^deepseek-/)]), preview: true });
+    } finally {
+        onRequest = undefined;
+        route.close();
+    }
+});
+
+it.each(['custom', 'openai'] as const)('merges linked Codex keys only on manual fetch and previews partial %s lists', async type => {
+    const route = await routes();
+    const link = db.createProvider('Link', type, 'one,two', `${url}/v1`);
+    const { id } = db.createProvider('Agent', 'acp', '');
+    db.updateProvider(id, { acpCommand: 'codex-acp', acpApiProviderId: link.id });
+    const seen: string[] = [];
+    let partial = false;
+    onRequest = (req, res) => {
+        seen.push(req.headers.authorization ?? '');
+        if (req.headers.authorization === 'Bearer one') return res.end('{"data":[{"id":"shared"},{"id":"first"}]}');
+        if (req.headers.authorization !== 'Bearer two' || partial) return res.writeHead(401).end();
+        res.end('{"data":[{"id":"second"},{"id":"shared"}]}');
+    };
+    try {
+        await refresh(id);
+        expect(seen).toEqual([]);
+        const response = await route.send(`${id}/fetch`);
+        expect(response.status).toBe(200);
+        const full = await response.json();
+        expect(full.preview).toBeUndefined();
+        expect(full.data).toEqual(['shared', 'first', 'second']);
+        const previous = stored(id);
+        expect(previous.map(m => m.id)).toEqual(full.data);
+        partial = true;
+        const preview = await route.send(`${id}/fetch`);
+        expect(await preview.json()).toMatchObject({ data: ['shared', 'first'], preview: true, warning: expect.stringMatching(/\S/) });
+        expect(stored(id)).toEqual(previous);
+        expect(seen).toEqual(['Bearer one', 'Bearer two', 'Bearer one', 'Bearer two']);
+    } finally {
+        onRequest = undefined;
+        route.close();
+    }
+});
+
 it('labels partial OpenRouter results as a preview and keeps the full catalog', async () => {
     const route = await routes();
     const { id } = db.createProvider('Router', 'openrouter', 'fixture', url);
@@ -533,11 +592,17 @@ it('refreshes both connector writes and does not schedule a refresh from its own
 it('keeps settings from duplicate rows, preferring the first value even after a short list', async () => {
     const { id } = db.createProvider('Local', 'custom', 'test', url);
     const duplicates = [
-        { id: 'model-router', name: 'Alias', isManual: true, capabilityOverrides: { contextWindow: 400000, vision: false }, extraBody: '{"x":1}' },
+        {
+            id: 'model-router',
+            name: 'Alias',
+            isManual: true,
+            capabilityOverrides: { contextWindow: 400000, vision: false, pricing: { input: 0 } },
+            extraBody: '{"x":1}',
+        },
         {
             id: 'model-router',
             name: 'Other',
-            capabilityOverrides: { vision: true, streaming: true },
+            capabilityOverrides: { vision: true, streaming: true, pricing: { input: 9, output: 8 } },
             providerOptions: { effort: 'high' },
             extraBody: '{"x":2}',
         },
@@ -547,7 +612,7 @@ it('keeps settings from duplicate rows, preferring the first value even after a 
         id: 'model-router',
         name: 'Alias',
         isManual: true,
-        capabilityOverrides: { contextWindow: 400000, vision: false, streaming: true },
+        capabilityOverrides: { contextWindow: 400000, vision: false, streaming: true, pricing: { input: 0, output: 8 } },
         extraBody: '{"x":1}',
         customHeaders: '{"a":"b"}',
         providerOptions: { effort: 'high' },

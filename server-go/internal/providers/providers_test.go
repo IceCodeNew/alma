@@ -211,7 +211,7 @@ func TestFetchAuthHeadersPerType(t *testing.T) {
 	r.insert(t, map[string]any{"id": "cu", "type": "custom", "baseURL": r.url + "/gw/", "apiKey": "sk-cu", "apiFormat": "anthropic", "customHeaders": `{"X-Extra":"1","Content-Type":"text/x"}`})
 
 	code, o := r.fetchModels(t, "oa")
-	if code != 200 || jsonx.MarshalString(o) != `{"data":["m1"],"models":[{"id":"m1","name":"m1","capabilities":{"auto":"openai:m1","reasoning":true,"reasoningLevels":["low","high"],"contextWindow":1000,"merged":true},"autoDetectedCapabilities":{"auto":"openai:m1","reasoning":true,"reasoningLevels":["low","high"],"contextWindow":1000}}]}` {
+	if code != 200 || jsonx.MarshalString(o) != `{"preview":true,"data":["m1"],"models":[{"id":"m1","name":"m1","capabilities":{"auto":"openai:m1","reasoning":true,"reasoningLevels":["low","high"],"contextWindow":1000,"merged":true},"autoDetectedCapabilities":{"auto":"openai:m1","reasoning":true,"reasoningLevels":["low","high"],"contextWindow":1000}}]}` {
 		t.Fatalf("openai: %d %s", code, jsonx.MarshalString(o))
 	}
 	q := r.up.take()
@@ -261,7 +261,7 @@ func TestFetchCustomFallsBackWithWarning(t *testing.T) {
 	r.up.handle = func(w http.ResponseWriter, req *http.Request) { w.WriteHeader(404) }
 	r.insert(t, map[string]any{"id": "cu", "type": "custom", "baseURL": r.url + "/api", "availableModels": `[{"id":"man","name":"Manual","isManual":true,"capabilityOverrides":{"vision":true}},{"id":"old"},{"id":""}]`})
 	code, o := r.fetchModels(t, "cu")
-	want := `{"warning":"Could not list models from the provider (HTTP 404: Not Found). Showing previously stored models — add model names manually if the list is incomplete.","data":["man","old"],"models":[{"id":"man","name":"Manual","capabilities":{"auto":"custom:man","vision":true,"merged":true},"autoDetectedCapabilities":{"auto":"custom:man"},"isManual":true},{"id":"old","name":"old","capabilities":{"auto":"custom:old","merged":true},"autoDetectedCapabilities":{"auto":"custom:old"}}]}`
+	want := `{"preview":true,"warning":"Could not list models from the provider (HTTP 404: Not Found). Showing previously stored models — add model names manually if the list is incomplete.","data":["man","old"],"models":[{"id":"man","name":"Manual","capabilities":{"auto":"custom:man","vision":true,"merged":true},"autoDetectedCapabilities":{"auto":"custom:man"},"isManual":true},{"id":"old","name":"old","capabilities":{"auto":"custom:old","merged":true},"autoDetectedCapabilities":{"auto":"custom:old"}}]}`
 	if code != 200 || jsonx.MarshalString(o) != want {
 		t.Fatalf("got %d %s", code, jsonx.MarshalString(o))
 	}

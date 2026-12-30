@@ -340,7 +340,7 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 		return httpx.DeferBecause("no bridge")
 	}
 	ctx := r.Context()
-	release := s.claimFetch(ctx, id, true)
+	release := s.claimFetch(ctx, id, true, nil)
 	if release == nil {
 		return ctx.Err()
 	}
@@ -376,7 +376,8 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 			}
 		}
 		var er *early
-		if list, er, err = s.fetchACP(ctx, db, row, linked); err != nil {
+		reader.ACPDiscover, reader.CodexCatalogFile = s.ACPDiscover, s.CodexCatalogFile
+		if list, er, err = reader.fetchACP(ctx, db, row, linked); err != nil {
 			return err
 		}
 		if er != nil {
@@ -408,7 +409,9 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 		}
 	}
 
-	routerPartial := typ == "openrouter" && reader.preview && len(list) > 0
+	if (typ == "openrouter" || typ == "acp") && reader.preview && len(list) > 0 && warning == "" {
+		warning = "Partial model catalog"
+	}
 	if typ == "openrouter" && reader.preview && len(list) == 0 {
 		list, err = reader.withCaps(ctx, openRouterFallback, nil, typ)
 		if err != nil {
@@ -473,6 +476,9 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 		if err != nil {
 			return err
 		}
+		s.mu.Lock()
+		delete(s.queued, id)
+		s.mu.Unlock()
 		if cur != nil {
 			s.broadcast("provider_updated", cur)
 		}
@@ -493,9 +499,8 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 		models[i] = o
 	}
 	out := jsonx.NewObject()
-	if routerPartial {
+	if !persist {
 		out.Set("preview", true)
-		warning = "Partial model catalog"
 	}
 	if warning != "" {
 		out.Set("warning", warning)
@@ -537,7 +542,7 @@ func catalogModelMap(row *jsonx.Object) (map[string]*jsonx.Object, error) {
 		for _, key := range []string{"capabilities", "capabilityOverrides", "providerOptions"} {
 			if extra, ok := jsonx.AsObject(later.Val(key)); ok {
 				prior, _ := jsonx.AsObject(first.Val(key))
-				merged.Set(key, jsonx.Assign(extra, prior))
+				merged.Set(key, mergeStoredSettings(key, prior, extra))
 			}
 		}
 		for _, key := range []string{"customHeaders", "extraBody", "imageGenerationMode"} {
@@ -555,6 +560,18 @@ func catalogModelMap(row *jsonx.Object) (map[string]*jsonx.Object, error) {
 		}
 		return merged
 	})
+}
+
+func mergeStoredSettings(key string, first, later *jsonx.Object) *jsonx.Object {
+	settings := jsonx.Assign(later, first)
+	if key == "capabilityOverrides" && first != nil {
+		prior, _ := jsonx.AsObject(first.Val("pricing"))
+		extra, _ := jsonx.AsObject(later.Val("pricing"))
+		if prior != nil && extra != nil {
+			settings.Set("pricing", jsonx.Assign(extra, prior))
+		}
+	}
+	return settings
 }
 
 // A short list cannot erase a configured model, even on a manual refresh.
@@ -1138,17 +1155,10 @@ func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, ba
 	return list, warning, nil, err
 }
 
-// storeAvailable returns a row only after commit. A replay is silent; deletion is a conflict.
-func (s *Service) storeAvailable(ctx context.Context, db *sql.DB, expected *jsonx.Object, valid []any, linked *jsonx.Object) (*jsonx.Object, error) {
+// Check before sending a queued request and again inside the write transaction.
+func checkCatalogSnapshot(ctx context.Context, q querier, expected, linked *jsonx.Object) (*jsonx.Object, error) {
 	id, _ := expected.Val("id").(string)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, httpx.DeferBecause("store")
-	}
-	defer tx.Rollback()
-	cur, err := providerByID(ctx, tx, id)
+	cur, err := providerByID(ctx, q, id)
 	if err != nil {
 		return nil, httpx.DeferBecause("store")
 	}
@@ -1162,10 +1172,27 @@ func (s *Service) storeAvailable(ctx context.Context, db *sql.DB, expected *json
 	}
 	if linked != nil {
 		linkedID, _ := linked.Val("id").(string)
-		current, err := providerByID(ctx, tx, linkedID)
+		current, err := providerByID(ctx, q, linkedID)
 		if err != nil || current == nil || linkedRevision(current) != linkedRevision(linked) {
 			return nil, errCatalogChanged
 		}
+	}
+	return cur, nil
+}
+
+// storeAvailable returns a row only after commit. A replay is silent; deletion is a conflict.
+func (s *Service) storeAvailable(ctx context.Context, db *sql.DB, expected *jsonx.Object, valid []any, linked *jsonx.Object) (*jsonx.Object, error) {
+	id, _ := expected.Val("id").(string)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, httpx.DeferBecause("store")
+	}
+	defer tx.Rollback()
+	cur, err := checkCatalogSnapshot(ctx, tx, expected, linked)
+	if err != nil {
+		return nil, err
 	}
 	// Check after CAS: even a replay must report a conflicting edit, but needs no write or broadcast.
 	if jsonx.Equal(jsonx.Marshal(valid), jsonx.Marshal(cur.Val("availableModels"))) {

@@ -146,21 +146,36 @@ var errIncompleteLinkedCatalog = errors.New("incomplete linked catalog")
 // Both timer and manual reads use the same destinations. Only the latter may launch a native agent.
 func (s *Service) acpLinkedModels(ctx context.Context, acpCommand string, lp *jsonx.Object) ([]fetched, bool, error) {
 	typ := catalogProtocol(lp)
-	reader := &Service{fetch: s.fetch, responses: s.responses}
 	key, _ := lp.Val("apiKey").(string)
 	keys := SplitAPIKeys(key)
-	if typ != "anthropic" || len(keys) < 2 {
-		return reader.acpLinkedKey(ctx, acpCommand, lp, typ)
+	if len(keys) < 2 {
+		if len(keys) == 1 && keys[0] != key {
+			lp = lp.Clone()
+			lp.Set("apiKey", keys[0])
+		}
+		return s.acpLinkedKey(ctx, acpCommand, lp, typ)
+	}
+	// Only paginated Anthropic links already support multiple keys on a timer.
+	if s.catalogOnly && typ != "anthropic" {
+		return nil, false, nil
 	}
 	var all []fetched
 	for _, key := range keys {
 		source := lp.Clone()
 		source.Set("apiKey", key)
-		list, ok, err := reader.acpLinkedKey(ctx, acpCommand, source, typ)
-		if !ok || err != nil {
-			return nil, false, errIncompleteLinkedCatalog
+		list, ok, err := s.acpLinkedKey(ctx, acpCommand, source, typ)
+		if !ok || err != nil || len(list) == 0 {
+			if typ == "anthropic" || ctx.Err() != nil {
+				return nil, false, errIncompleteLinkedCatalog
+			}
+			s.preview = true
+			continue
 		}
 		all = append(all, list...)
+	}
+	if len(all) == 0 {
+		// Never hand a combined key to a native agent as a fallback.
+		return nil, false, errIncompleteLinkedCatalog
 	}
 	return all, true, nil
 }

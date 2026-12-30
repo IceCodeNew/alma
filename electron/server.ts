@@ -595,6 +595,7 @@ import { modelDisplayName } from './model-display-name';
 import { imagePromptOf } from './image-prompt';
 import {
     catalogById,
+    manualCatalogFetched,
     mergeProviderModelCatalog,
     providerModelSyncChanged,
     startProviderModelSync,
@@ -13051,21 +13052,24 @@ Write it in the same language as the user's message (or the agent's reply if the
                     if (provider.acpApiProviderId && ['claude-code-acp', 'codex-acp'].includes(provider.acpCommand)) {
                         if (!linkedProvider?.enabled) return res?.status(400).json({ error: 'Linked provider unavailable' });
                         try {
-                            const models = await fetchLinkedCatalog(provider.acpCommand, linkedProvider, catalogFetch);
-                            if (models) {
-                                modelsWithCapabilities = models;
+                            const catalog = await fetchLinkedCatalog(provider.acpCommand, linkedProvider, catalogFetch, background);
+                            if (catalog) {
+                                modelsWithCapabilities = catalog.models;
+                                if (catalog.partial) fetchWarning = 'Partial model catalog';
                                 break;
                             }
                         } catch (error) {
                             if (background) return [];
                             if (res?.destroyed) return;
-                            if (error instanceof IncompleteCatalog || splitApiKeys(linkedProvider.apiKey).length > 1) {
+                            if (error instanceof IncompleteCatalog) {
                                 return res?.status(502).json({ error: 'Cannot list models for this linked provider' });
                             }
                         }
                         // An agent launch would send the key to its own default host. Only native credentials may fall back.
                         const native = provider.acpCommand === 'claude-code-acp' ? 'anthropic' : 'openai';
-                        if (linkedProvider.type !== native) return res?.status(502).json({ error: 'Cannot list models for this linked provider' });
+                        if (linkedProvider.type !== native || splitApiKeys(linkedProvider.apiKey).length > 1) {
+                            return res?.status(502).json({ error: 'Cannot list models for this linked provider' });
+                        }
                     }
 
                     // Never start a configured command on a timer, even if the linked HTTP request failed.
@@ -13394,7 +13398,9 @@ Write it in the same language as the user's message (or the agent's reply if the
             if (res.destroyed) return;
             const mergedModelsToStore = mergeProviderModelCatalog(provider.availableModels || [], modelsWithCapabilities, provider.type, probedAcpModelIds);
             // A manual fallback is a preview, not authority to replace a complete catalog.
-            if (!preview && !fetchWarning && modelsWithCapabilities.length && modelsWithCapabilities.every(m => typeof m.id === 'string' && m.id.trim())) {
+            const persist =
+                !preview && !fetchWarning && modelsWithCapabilities.length > 0 && modelsWithCapabilities.every(m => typeof m.id === 'string' && m.id.trim());
+            if (persist) {
                 const updatedProvider = databaseService.writeTransaction(() => {
                     const current = databaseService.getProviderByIdFromDatabaseOnly(providerId);
                     const linked = current?.acpApiProviderId ? databaseService.getProviderByIdFromDatabaseOnly(current.acpApiProviderId) : undefined;
@@ -13403,6 +13409,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     return databaseService.updateProviderAvailableModels(providerId, mergedModelsToStore);
                 });
                 if (!updatedProvider) return res.status(409).json({ error: 'Provider changed during fetch. Fetch models again.' });
+                manualCatalogFetched(providerId);
                 if (updatedProvider !== true) this.broadcastProviderSync('provider_updated', updatedProvider);
             }
 
@@ -13413,7 +13420,7 @@ Write it in the same language as the user's message (or the agent's reply if the
             // Include autoDetectedCapabilities for the frontend Model Options dialog
             res.json({
                 ...(fetchWarning ? { warning: fetchWarning } : {}),
-                ...(provider.type === 'openrouter' && preview && fetchWarning ? { preview: true } : {}),
+                ...(!persist ? { preview: true } : {}),
                 data: mergedModelsToStore.map(m => m.id),
                 models: await Promise.all(
                     mergedModelsToStore.map(async m => {

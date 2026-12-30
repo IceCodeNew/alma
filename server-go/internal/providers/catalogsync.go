@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"strings"
 	"sync"
 
@@ -14,9 +15,13 @@ var errCatalogChanged = errors.New("provider changed during model fetch")
 
 // A timer skips a busy provider; an explicit fetch waits for its turn. Never
 // hold the database write lock while talking to a provider.
-func (s *Service) claimFetch(ctx context.Context, id string, wait bool) func() {
+func (s *Service) claimFetch(ctx context.Context, id string, wait bool, pass *sync.Map) func() {
 	for {
 		s.mu.Lock()
+		if pass != nil && s.queued[id] != pass {
+			s.mu.Unlock()
+			return nil
+		}
 		pending := s.fetching[id]
 		if pending == nil {
 			if s.fetching == nil {
@@ -72,7 +77,24 @@ func (g *GatewayLimits) syncCatalogs(ctx context.Context, magpieOnly bool) {
 			targets = append(targets, target)
 		}
 	}
+	// Register every consumer before the first HTTP read. A manual Fetch can
+	// invalidate a queued consumer even when its stored bytes don't change.
 	var responses sync.Map
+	s := g.Service
+	s.mu.Lock()
+	if s.queued == nil {
+		s.queued = make(map[string]*sync.Map)
+	}
+	for _, target := range targets {
+		id, _ := target.row.Val("id").(string)
+		s.queued[id] = &responses
+	}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		maps.DeleteFunc(s.queued, func(_ string, pass *sync.Map) bool { return pass == &responses })
+		s.mu.Unlock()
+	}()
 	for _, target := range targets {
 		if ctx.Err() != nil {
 			return
@@ -102,13 +124,17 @@ func (g *GatewayLimits) syncCatalog(ctx context.Context, db *sql.DB, target cata
 	s := g.Service
 	row, linked := target.row, target.linked
 	id, _ := row.Val("id").(string)
-	release := s.claimFetch(ctx, id, false)
+	release := s.claimFetch(ctx, id, false, responses)
 	if release == nil {
 		return
 	}
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, gatewayFetchLimit)
 	defer cancel()
+	// A sibling may have stalled while this provider or its source was edited.
+	if _, err := checkCatalogSnapshot(ctx, db, row, linked); err != nil {
+		return
+	}
 	existing, err := catalogModelMap(row)
 	if err != nil {
 		return
