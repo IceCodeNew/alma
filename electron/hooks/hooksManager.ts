@@ -44,7 +44,7 @@ export interface HooksConfigResponse {
     configPath: string;
 }
 
-interface HookExecutionResult {
+export interface HookExecutionResult {
     exitCode: number;
     stdout: string;
     stderr: string;
@@ -62,6 +62,53 @@ const HOOKS_PLUGIN_ID = '__file-hooks__';
 const DEFAULT_TIMEOUT = 10000;
 const CONFIG_FILE_NAME = 'hooks.json';
 const DEBOUNCE_MS = 300;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function applyHookResult(hookName: HookName, result: HookExecutionResult, output: any): void {
+    if (!output) return;
+
+    const blocked = result.exitCode === 2 || result.decision === 'block';
+
+    if (result.timedOut) {
+        console.warn(`[Hooks] Command timed out for ${hookName}`);
+        return;
+    }
+
+    // Apply cancellation for hooks that support it
+    if (blocked) {
+        if (hookName === 'tool.willExecute' || hookName === 'chat.message.willSend' || hookName === 'app.willQuit') {
+            output.cancel = true;
+            if (result.reason) {
+                console.log(`[Hooks] Blocked ${hookName}: ${result.reason}`);
+                if (hookName === 'tool.willExecute') {
+                    output.reason = result.reason;
+                }
+            }
+        }
+    }
+
+    // Apply updated input
+    if (result.updatedInput) {
+        if (hookName === 'tool.willExecute' && result.updatedInput.args) {
+            output.args = result.updatedInput.args;
+        }
+        if (hookName === 'chat.message.willSend' && result.updatedInput.content) {
+            output.content = result.updatedInput.content;
+        }
+        if (hookName === 'chat.message.willSend' && Array.isArray(result.updatedInput.parts)) {
+            output.parts = result.updatedInput.parts;
+        }
+        if (hookName === 'tool.didExecute' && result.updatedInput.result !== undefined) {
+            output.result = result.updatedInput.result;
+        }
+        if (hookName === 'chat.system.transform' && result.updatedInput.systemPrompt) {
+            output.systemPrompt = result.updatedInput.systemPrompt;
+        }
+        if (hookName === 'chat.params.transform' && result.updatedInput.params) {
+            output.params = result.updatedInput.params;
+        }
+    }
+}
 
 // ============================================================================
 // HooksManager
@@ -429,46 +476,7 @@ class HooksManager {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     private applyResult(hookName: HookName, result: HookExecutionResult, output: any): void {
-        if (!output) return;
-
-        const blocked = result.exitCode === 2 || result.decision === 'block';
-
-        if (result.timedOut) {
-            console.warn(`[Hooks] Command timed out for ${hookName}`);
-            return;
-        }
-
-        // Apply cancellation for hooks that support it
-        if (blocked) {
-            if (hookName === 'tool.willExecute' || hookName === 'chat.message.willSend' || hookName === 'app.willQuit') {
-                output.cancel = true;
-                if (result.reason) {
-                    console.log(`[Hooks] Blocked ${hookName}: ${result.reason}`);
-                }
-            }
-        }
-
-        // Apply updated input
-        if (result.updatedInput) {
-            if (hookName === 'tool.willExecute' && result.updatedInput.args) {
-                output.args = result.updatedInput.args;
-            }
-            if (hookName === 'chat.message.willSend' && result.updatedInput.content) {
-                output.content = result.updatedInput.content;
-            }
-            if (hookName === 'chat.message.willSend' && Array.isArray(result.updatedInput.parts)) {
-                output.parts = result.updatedInput.parts;
-            }
-            if (hookName === 'tool.didExecute' && result.updatedInput.result !== undefined) {
-                output.result = result.updatedInput.result;
-            }
-            if (hookName === 'chat.system.transform' && result.updatedInput.systemPrompt) {
-                output.systemPrompt = result.updatedInput.systemPrompt;
-            }
-            if (hookName === 'chat.params.transform' && result.updatedInput.params) {
-                output.params = result.updatedInput.params;
-            }
-        }
+        applyHookResult(hookName, result, output);
     }
 }
 
