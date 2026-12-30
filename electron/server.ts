@@ -500,7 +500,14 @@ import {
     acpCatalogCapabilities,
     type ModelCapabilities,
 } from './model-capabilities';
-import { fetchOpenRouterModelCatalog, getOpenRouterApiCapabilities, buildOpenRouterImageRequest, openRouterImageResponseToDataUrl } from './openrouter-images';
+import {
+    fetchOpenRouterModelCatalog,
+    getOpenRouterApiCapabilities,
+    buildOpenRouterImageRequest,
+    linkedOpenRouterModelsRequest,
+    openRouterCatalogBase,
+    openRouterImageResponseToDataUrl,
+} from './openrouter-images';
 import { isImageModelForPicker, pickAutoImageModel } from './image-model-selection';
 import { IMAGEN_MODEL_NAME_RE, isImageOnlyModelName } from './image-model-name';
 import { claudeCodeAutoCompactWindow, isClaudeCodeAcp, withClaudeCodeCompactWindow } from './acp-context-window';
@@ -12523,7 +12530,6 @@ Write it in the same language as the user's message (or the agent's reply if the
                 }
                 case 'openrouter': {
                     try {
-                        const openrouterBaseURL = provider.baseURL || 'https://openrouter.ai/api/v1';
                         let customHeaders: Record<string, string> = {};
                         if (provider.customHeaders) {
                             try {
@@ -12534,7 +12540,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }
                         const { models, warnings } = await fetchOpenRouterModelCatalog(
                             networkFetch,
-                            openrouterBaseURL,
+                            provider.baseURL,
                             {
                                 Authorization: `Bearer ${provider.apiKey}`,
                                 'Content-Type': 'application/json',
@@ -13105,11 +13111,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                                         };
                                         break;
                                     case 'openrouter':
-                                        // OpenRouter uses OpenAI-compatible models endpoint
-                                        modelsApiURL = 'https://openrouter.ai/api/v1/models';
-                                        headers = {
-                                            Authorization: `Bearer ${linkedProvider.apiKey}`,
-                                        };
+                                        ({ url: modelsApiURL, headers } = linkedOpenRouterModelsRequest(linkedProvider));
                                         break;
                                     case 'moonshot': {
                                         // Moonshot uses OpenAI-compatible API for model listing
@@ -13226,7 +13228,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                                         openaiBaseURL = linkedProvider.baseURL || 'https://api.openai.com/v1';
                                         break;
                                     case 'openrouter':
-                                        openaiBaseURL = linkedProvider.baseURL || 'https://openrouter.ai/api/v1';
+                                        openaiBaseURL = openRouterCatalogBase(linkedProvider.baseURL);
                                         break;
                                     case 'aihubmix':
                                         openaiBaseURL = resolveAihubmixOpenAIBaseURL(linkedProvider.baseURL);

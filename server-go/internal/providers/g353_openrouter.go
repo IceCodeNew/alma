@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log"
@@ -108,10 +109,14 @@ func mergeOpenRouter(catalogs [][]any) ([]*orModel, error) {
 	return out, nil
 }
 
+func openRouterCatalogBase(baseURL string) string {
+	return strings.TrimRight(cmp.Or(baseURL, "https://openrouter.ai/api/v1"), "/")
+}
+
 // openRouterCatalog is fetchOpenRouterModelCatalog: ok=false when neither
 // catalog answered (Node throws, and the case falls back).
 func (s *Service) openRouterCatalog(ctx context.Context, baseURL string, h []header) ([]*orModel, bool, error) {
-	base := trailingSlashes.ReplaceAllString(baseURL, "")
+	base := openRouterCatalogBase(baseURL)
 	endpoints := []string{"/models", "/images/models"}
 	type got struct {
 		list []any
@@ -138,8 +143,8 @@ func (s *Service) openRouterCatalog(ctx context.Context, baseURL string, h []hea
 				res[i].warn = ep + " failed: " + strings.TrimSpace(ep+": HTTP "+strconv.Itoa(r.Status)+" "+r.StatusText)
 				return
 			}
-			body, ok := r.json()
-			if !ok || body == nil || s.incompleteCatalog(body) {
+			body, ok := s.catalogJSON(r)
+			if !ok || body == nil {
 				res[i].warn = ep + " failed: response body"
 				return
 			}
@@ -177,9 +182,6 @@ func (s *Service) openRouterCatalog(ctx context.Context, baseURL string, h []hea
 
 // fetchOpenRouter is the 'openrouter' case.
 func (s *Service) fetchOpenRouter(ctx context.Context, row *jsonx.Object, apiKey, baseURL string) ([]fetched, error) {
-	if baseURL == "" {
-		baseURL = "https://openrouter.ai/api/v1"
-	}
 	hdr := jsonx.NewObject()
 	hdr.Set("Authorization", "Bearer "+apiKey)
 	hdr.Set("Content-Type", "application/json")

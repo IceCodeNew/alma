@@ -93,13 +93,13 @@ func (s *Service) acpLinkedModels(ctx context.Context, acpCommand string, lp *js
 	var url string
 	var h []header
 	claude := acpCommand == "claude-code-acp"
-	if claude {
+	if ltype == "openrouter" {
+		url, h = openRouterCatalogBase(base)+"/models", bearer
+	} else if claude {
 		h = bearer
 		switch ltype {
 		case "anthropic":
 			url, h = or("https://api.anthropic.com")+"/v1/models", anthropic
-		case "openrouter":
-			url = "https://openrouter.ai/api/v1/models"
 		case "moonshot":
 			if b := or("https://api.moonshot.ai/v1"); strings.HasSuffix(b, "/v1") {
 				url = b + "/models"
@@ -128,8 +128,6 @@ func (s *Service) acpLinkedModels(ctx context.Context, acpCommand string, lp *js
 	} else {
 		var b string
 		switch ltype {
-		case "openrouter":
-			b = or("https://openrouter.ai/api/v1")
 		case "aihubmix":
 			b = AihubmixOpenAIBase(base)
 		case "deepseek":
@@ -162,7 +160,7 @@ func (s *Service) acpLinkedModels(ctx context.Context, acpCommand string, lp *js
 	if !res.ok() {
 		return nil, false, nil
 	}
-	data, ok := res.json()
+	data, ok := s.catalogJSON(res)
 	if !ok {
 		return nil, false, nil
 	}

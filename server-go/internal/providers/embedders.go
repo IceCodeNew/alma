@@ -100,7 +100,7 @@ func (s *Service) withEmbedders(ctx context.Context, row *jsonx.Object, list []f
 	}
 	var items []*jsonx.Object
 	if res, err := s.get(ctx, embeddingListURL(listURL), h); err == nil && res.ok() {
-		if data, ok := res.json(); ok {
+		if data, ok := s.catalogJSON(res); ok {
 			if o, ok := jsonx.AsObject(data); ok {
 				all, _ := o.Val("data").([]any)
 				for _, it := range embeddingItems(all) {

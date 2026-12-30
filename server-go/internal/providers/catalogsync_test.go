@@ -108,6 +108,75 @@ func TestCatalogSyncRejectsIncompleteLists(t *testing.T) {
 	}
 }
 
+func TestCatalogSyncRejectsPartialPages(t *testing.T) {
+	const old = `[{"id":"old"}]`
+	for _, typ := range []string{"moonshot", "volcengine", "opencode-go", "acp"} {
+		for _, tc := range []struct {
+			name, fields string
+			status       int
+		}{
+			{"has_more", `"has_more":true`, http.StatusOK},
+			{"nextPageToken", `"nextPageToken":"more"`, http.StatusOK},
+			{"partial", `"has_more":false`, http.StatusPartialContent},
+			{"complete", `"has_more":false,"nextPageToken":""`, http.StatusOK},
+		} {
+			t.Run(typ+"/"+tc.name, func(t *testing.T) {
+				var calls atomic.Int32
+				r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+					calls.Add(1)
+					w.WriteHeader(tc.status)
+					w.Write([]byte(`{"data":[{"id":"new"}],` + tc.fields + `}`))
+				})
+				row := map[string]any{"id": "target", "type": typ, "baseURL": r.url, "availableModels": old}
+				if typ == "acp" {
+					r.insert(t, map[string]any{"id": "api", "type": "custom", "baseURL": r.url})
+					row["acpCommand"], row["acpApiProviderId"] = "claude-code-acp", "api"
+				}
+				r.insert(t, row)
+				(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, "target", false)
+				got := r.stored(t, "target")
+				if calls.Load() != 1 {
+					t.Fatalf("requests=%d", calls.Load())
+				}
+				if tc.name == "complete" {
+					if !strings.Contains(got, `"id":"new"`) {
+						t.Fatalf("complete catalog not stored: %s", got)
+					}
+				} else if got != old {
+					t.Fatalf("partial catalog replaced stored models: %s", got)
+				}
+			})
+		}
+	}
+}
+
+func TestCatalogSyncLinkedOpenRouterDestination(t *testing.T) {
+	for _, cmd := range []string{"claude-code-acp", "codex-acp"} {
+		t.Run(cmd, func(t *testing.T) {
+			r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+				if req.Method != http.MethodGet || req.RequestURI != "/tenant/v1/models" || req.Header.Get("Authorization") != "Bearer fixture" {
+					t.Errorf("unexpected linked request: %s %s or wrong authorization", req.Method, req.RequestURI)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.Write([]byte(`{"data":[{"id":"tenant-model"}]}`))
+			})
+			// Trap non-loopback requests at the fixture even if the official URL regresses.
+			port := strings.TrimPrefix(r.url, "http://127.0.0.1:")
+			settings := `{"network":{"retryAttempts":0,"proxy":{"enabled":true,"host":"127.0.0.1","port":` + port + `}}}`
+			if _, err := r.db.Exec(`INSERT INTO app_settings VALUES ('default', ?)`, settings); err != nil {
+				t.Fatal(err)
+			}
+			r.insert(t, map[string]any{"id": "api", "type": "openrouter", "baseURL": r.url + "/tenant/v1/", "apiKey": "fixture"})
+			r.insert(t, map[string]any{"id": "client", "type": "acp", "acpCommand": cmd, "acpApiProviderId": "api"})
+			(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, "client", false)
+			if got := r.stored(t, "client"); !strings.Contains(got, `"id":"tenant-model"`) {
+				t.Fatalf("missing linked model: %s", got)
+			}
+		})
+	}
+}
+
 func TestCatalogSyncLinkedACP(t *testing.T) {
 	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
 		w.Write([]byte(`{"data":[{"id":"agent"},{"id":"new"}]}`))

@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { fetchOpenRouterModelCatalog } from './openrouter-images';
+import { fetchOpenRouterModelCatalog, linkedOpenRouterModelsRequest } from './openrouter-images';
+import { networkFetch } from './network';
 import type { StoredProviderModel } from './database-schema';
 import {
     createProviderModelSyncScheduler,
@@ -16,6 +17,16 @@ let baseUrl = '';
 
 beforeAll(async () => {
     server = createServer((req, res) => {
+        if (req.url === '/tenant/v1/models') {
+            res.setHeader('content-type', 'application/json');
+            res.end(JSON.stringify({ path: req.url, authorized: req.headers.authorization === 'Bearer fixture' }));
+            return;
+        }
+        if (req.url === '/paged/models' || req.url === '/paged/images/models') {
+            res.setHeader('content-type', 'application/json');
+            res.end(JSON.stringify({ data: [{ id: 'first' }], nextPageToken: 'more' }));
+            return;
+        }
         if (req.url === '/catalog' || req.url === '/models') {
             res.setHeader('content-type', 'application/json');
             res.end(
@@ -52,6 +63,22 @@ afterEach(() => {
 });
 
 describe('provider model catalog sync', () => {
+    it('sends the linked OpenRouter credential to the configured ACP catalog endpoint', async () => {
+        const { url, headers } = linkedOpenRouterModelsRequest({ baseURL: `${baseUrl}/tenant/v1/`, apiKey: 'fixture' });
+        expect(url).toBe(`${baseUrl}/tenant/v1/models`);
+        const response = await networkFetch(url, { headers });
+        expect(await response.json()).toEqual({ path: '/tenant/v1/models', authorized: true });
+    });
+
+    it('uses the official endpoint only for an unconfigured OpenRouter base', () => {
+        expect(linkedOpenRouterModelsRequest({ apiKey: 'fixture' }).url).toBe('https://openrouter.ai/api/v1/models');
+        expect(() => linkedOpenRouterModelsRequest({ baseURL: 'https://', apiKey: 'fixture' })).toThrow();
+    });
+
+    it('rejects a nonempty OpenRouter page with a continuation token during sync', async () => {
+        await expect(fetchOpenRouterModelCatalog(fetch, `${baseUrl}/paged`, {}, true)).rejects.toThrow('incomplete catalog');
+    });
+
     it('does not start a second clock or react to changes when Go owns catalog sync', async () => {
         vi.useFakeTimers();
         const calls: string[] = [];

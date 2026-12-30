@@ -20,6 +20,21 @@ export interface OpenRouterImageGenerationResponse {
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+export function openRouterCatalogBase(baseURL?: string | null): string {
+    if (baseURL == null || baseURL === '') return 'https://openrouter.ai/api/v1';
+    // Validate the base first: appending /models to a bare scheme can turn "models" into the host.
+    const url = new URL(baseURL);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('OpenRouter requires an HTTP or HTTPS base URL');
+    return baseURL.replace(/\/+$/, '');
+}
+
+export function linkedOpenRouterModelsRequest(provider: { baseURL?: string | null; apiKey: string }) {
+    return {
+        url: `${openRouterCatalogBase(provider.baseURL)}/models`,
+        headers: { Authorization: `Bearer ${provider.apiKey}` },
+    };
+}
+
 function unique(values: Array<string | undefined>): string[] | undefined {
     const merged = [...new Set(values.filter((value): value is string => Boolean(value)))];
     return merged.length > 0 ? merged : undefined;
@@ -72,11 +87,11 @@ export function getOpenRouterApiCapabilities(model: OpenRouterCatalogModel): Par
  */
 export async function fetchOpenRouterModelCatalog(
     fetcher: FetchLike,
-    baseURL: string,
+    baseURL: string | null | undefined,
     headers: Record<string, string>,
     requireComplete = false
 ): Promise<{ models: OpenRouterCatalogModel[]; warnings: string[] }> {
-    const normalizedBaseURL = baseURL.replace(/\/+$/, '');
+    const normalizedBaseURL = openRouterCatalogBase(baseURL);
     const endpoints = ['/models', '/images/models'];
     const results = await Promise.allSettled(
         endpoints.map(async endpoint => {
@@ -84,11 +99,15 @@ export async function fetchOpenRouterModelCatalog(
             if (!response.ok) {
                 throw new Error(`${endpoint}: HTTP ${response.status} ${response.statusText}`.trim());
             }
-            const body = (await response.json()) as { data?: OpenRouterCatalogModel[]; has_more?: boolean };
+            const body = (await response.json()) as { data?: OpenRouterCatalogModel[]; has_more?: boolean; nextPageToken?: string };
             const models = Array.isArray(body.data) ? body.data : [];
             if (
                 requireComplete &&
-                (response.status === 206 || body.has_more || !models.length || models.some(m => typeof m?.id !== 'string' || !m.id.trim()))
+                (response.status === 206 ||
+                    body.has_more ||
+                    body.nextPageToken ||
+                    !models.length ||
+                    models.some(m => typeof m?.id !== 'string' || !m.id.trim()))
             ) {
                 throw new Error(`${endpoint}: incomplete catalog`);
             }

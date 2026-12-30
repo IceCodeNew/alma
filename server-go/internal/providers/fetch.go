@@ -187,8 +187,14 @@ func (s *Service) itemsWithID(data any) ([]*jsonx.Object, error) {
 	return out, nil
 }
 
-func (s *Service) incompleteCatalog(data any) bool {
-	return s.catalogOnly && (jsonx.Truthy(propOf(data, "has_more")) || jsonx.Truthy(propOf(data, "nextPageToken")))
+// Check pagination before provider-specific parsers discard the response envelope.
+// Manual fetches may preview a page, but a sync would replace the stored catalog.
+func (s *Service) catalogJSON(res *fetchResult) (any, bool) {
+	data, ok := res.json()
+	if s.catalogOnly && (jsonx.Truthy(propOf(data, "has_more")) || jsonx.Truthy(propOf(data, "nextPageToken"))) {
+		return nil, false
+	}
+	return data, ok
 }
 
 func (s *Service) gatewayModels(ctx context.Context, items []*jsonx.Object, typ string, magpie bool) ([]fetched, error) {
@@ -219,8 +225,8 @@ func (s *Service) standard(ctx context.Context, custom bool, url string, h []hea
 	res, err := s.get(ctx, url, h)
 	if err == nil {
 		if res.ok() {
-			data, ok := res.json()
-			if !ok || s.incompleteCatalog(data) {
+			data, ok := s.catalogJSON(res)
+			if !ok {
 				err = typeError()
 			} else {
 				var list []fetched
@@ -709,7 +715,7 @@ func (s *Service) fetchList(ctx context.Context, row *jsonx.Object, typ, apiKey,
 		if !res.ok() {
 			return nil, "", failedFetch(res), nil
 		}
-		data, ok := res.json()
+		data, ok := s.catalogJSON(res)
 		if !ok {
 			return nil, "", nil, httpx.DeferBecause("response not JSON")
 		}
@@ -789,8 +795,8 @@ func (s *Service) fetchList(ctx context.Context, row *jsonx.Object, typ, apiKey,
 			if !res.ok() {
 				return nil, "", failedFetch(res), nil
 			}
-			data, ok := res.json()
-			if !ok || s.incompleteCatalog(data) {
+			data, ok := s.catalogJSON(res)
+			if !ok {
 				return nil, "", nil, httpx.DeferBecause("response not JSON")
 			}
 			ids, err := idsOfData(data, "data")
@@ -848,8 +854,8 @@ func (s *Service) fetchList(ctx context.Context, row *jsonx.Object, typ, apiKey,
 			if !res.ok() {
 				return nil, "", nil, nil
 			}
-			data, ok := res.json()
-			if !ok || s.incompleteCatalog(data) {
+			data, ok := s.catalogJSON(res)
+			if !ok {
 				err = typeError()
 			} else {
 				var list []fetched
@@ -959,8 +965,8 @@ func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, ba
 	}
 	if err == nil {
 		if res.ok() {
-			data, ok := res.json()
-			if !ok || s.incompleteCatalog(data) {
+			data, ok := s.catalogJSON(res)
+			if !ok {
 				return nil, "", nil, httpx.DeferBecause("response not JSON") // the SyntaxError's text is in the warning
 			}
 			items, err := s.itemsWithID(data)

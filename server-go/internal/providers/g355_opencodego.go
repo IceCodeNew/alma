@@ -253,7 +253,7 @@ func (s *Service) fetchOpenCodeGo(ctx context.Context, row *jsonx.Object, apiKey
 		o.Set("details", res.text())
 		return nil, "", &early{res.Status, o}, nil
 	}
-	data, ok := res.json()
+	data, ok := s.catalogJSON(res)
 	if !ok {
 		return nil, "", nil, errDefer // the SyntaxError's V8 message
 	}
