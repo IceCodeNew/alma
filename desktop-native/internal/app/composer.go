@@ -304,7 +304,8 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 				return false
 			})
 		if skipped.cut > 0 {
-			ta.ReplaceText(skipped.start, skipped.cut, "").Focus().SetTextSelection(a.cmpBlankFrom(text, skipped.start))
+			ta.ReplaceText(skipped.start, skipped.cut, "").Focus()
+			ta.SetTextSelection(a.cmpBlankFrom(text, skipped.start))
 		}
 		if a.qwQuickChat() {
 			ta.Lines(1, 3).MinHeight(39).Margin(0) // QuickChat: min-h-[3rem] max-h-[4rem]
@@ -325,13 +326,9 @@ func (a *App) composer(c *ui.Context, p *theme.Palette, home bool) {
 			taBox.Children(func() { a.cmpExpandButton(c, p, taBox, form, ta, key, top) })
 		}
 		// A late attachment update must not take focus from another pane.
-		type bars struct {
-			key                       string
-			reply, attachments, picks bool
-		}
-		now := bars{key, a.n3aS().pending[key] != nil, len(a.cmp.atts[key]) > 0, len(a.cmp.picks[key]) > 0}
-		last := ui.Local(form, bars{}, func() bars { return now })
-		if last.key == key && *last != now && form.FocusWithin() {
+		now := [4]any{key, a.n3aS().pending[key] != nil, len(a.cmp.atts[key]) > 0, len(a.cmp.picks[key]) > 0}
+		last := ui.Local(form, "cmp-bars", func() [4]any { return now })
+		if (*last)[0] == key && *last != now && form.FocusWithin() {
 			ta.Focus()
 		}
 		*last = now

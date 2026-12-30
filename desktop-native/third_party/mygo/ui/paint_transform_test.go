@@ -12,8 +12,7 @@ func sweepAt(t, w float32) float32 { return (-1 + 4*t) * w / 3 }
 
 func TestPaintDefaults(t *testing.T) {
 	var e Element
-	if e.PaintKeyframes("k", []Keyframe{{Value: 1}})(nil) != 0 ||
-		e.PaintLoop("k", time.Second, Linear)(nil) != 0 || e.PaintSpin("k", time.Second)(nil) != 0 {
+	if e.PaintKeyframes("k", []Keyframe{{Value: 1}})(nil) != 0 || e.PaintLoop("k", time.Second, Linear)(nil) != 0 || e.PaintSpin("k", time.Second)(nil) != 0 {
 		t.Fatal("an absent element must return a callable zero")
 	}
 }

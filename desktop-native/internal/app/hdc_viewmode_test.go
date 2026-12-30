@@ -306,8 +306,7 @@ func TestHdcViewModeDockYieldsAgentTerminal(t *testing.T) {
 	sel = &hdcSel{HostID: "local", Backend: backend, Pane: herdr.ChatPane{ID: "p2", Agent: "claude", Cwd: "/tmp/p2"}}
 	dockFillSettle(tt)
 	tt.Key(ui.Cmd, ui.KeyZ)
-	gd1Eq(t, d1.text, "secret")
-	gd1Eq(t, d2.text, "other draft")
+	gd1Eq(t, [2]string{d1.text, d2.text}, [2]string{"secret", "other draft"})
 	a.artSetFill(false)
 }
 

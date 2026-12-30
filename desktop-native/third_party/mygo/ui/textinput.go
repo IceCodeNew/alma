@@ -233,16 +233,10 @@ func (k TextKey) SetText(s string) {
 }
 
 // ReplaceText replaces runes [start, end) with s as its own undo step.
-func (k TextKey) ReplaceText(start, end int, s string) {
-	k.valid().replaceStep(start, end, s)
-}
+func (k TextKey) ReplaceText(start, end int, s string) { k.valid().replaceStep(start, end, s) }
 
 // Select immediately sets the rune selection [start, end).
-func (k TextKey) Select(start, end int) {
-	ed := k.valid()
-	ed.setSelection(start, end)
-	ed.client.rt.requestFrame()
-}
+func (k TextKey) Select(start, end int) { k.valid().setSelection(start, end) }
 
 // Lines makes a text area as high as its text, wrapped at its width, from
 // min lines up to max, past which it scrolls, as a message field grows with
@@ -321,14 +315,16 @@ func (ed *editor) setSelection(start, end int) {
 	if ed.area != nil {
 		ed.area.reveal = true
 	}
+	if ed.client != nil {
+		ed.client.rt.requestFrame()
+	}
 }
 
 // UndoScope isolates undo/redo history by key without losing focus or composition.
 func (e Element) UndoScope(key string) Element {
 	if n := e.node(); n != nil && n.st.editor != nil && n.st.editor.undoScope != key {
 		ed := n.st.editor
-		ed.undoScope = key
-		ed.undo, ed.redo = nil, nil
+		ed.undoScope, ed.undo, ed.redo = key, nil, nil
 		if ed.compositionActive {
 			ed.record(false)
 		}

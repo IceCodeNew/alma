@@ -71,20 +71,13 @@ func TestUx21FocusBack(t *testing.T) {
 	tt.Frame()
 	tt.Type("X")
 	gd1Eq(t, a.draft["t1"], "seXcret")
-	if err := tt.Click("Add files and more"); err != nil {
-		t.Fatal(err)
-	}
+	gd1Eq(t, tt.Click("Add files and more"), nil)
 	a.cmpRemoveAtt("t1", "f")
 	tt.Frame()
 	gd1Eq(t, a.f6.inCmp, true)
-	if err := tt.Click("Other"); err != nil {
-		t.Fatal(err)
-	}
+	gd1Eq(t, tt.Click("Other"), nil)
 	tt.Frame()
-	tt.Frame()
-	if a.current != "t2" {
-		t.Fatalf("current %q after returning to the other chat", a.current)
-	}
+	gd1Eq(t, a.current, "t2")
 }
 
 func TestComposerHeldSendFocus(t *testing.T) {
@@ -97,15 +90,12 @@ func TestComposerHeldSendFocus(t *testing.T) {
 	tt.Frame()
 	nrClickLast(t, tt, "Send message")
 	tt.Type("next")
-	gd1Eq(t, a.cmp.held["t2"], "first")
-	gd1Eq(t, a.draft["t2"], "next")
-	gd1Eq(t, a.draft["t1"], "")
+	gd1Eq(t, [3]string{a.cmp.held["t2"], a.draft["t2"], a.draft["t1"]}, [3]string{"first", "next", ""})
 	gd1Eq(t, tt.Click(alField), nil)
 	tt.Type("a")
 	a.ux24Failed("t2")
 	a.cmpRemoveAtt("t2", ph.id)
 	tt.Frame()
 	tt.Type("b")
-	gd1Eq(t, a.draft["t1"], "ab")
-	gd1Eq(t, a.draft["t2"], "first\nnext")
+	gd1Eq(t, [2]string{a.draft["t1"], a.draft["t2"]}, [2]string{"ab", "first\nnext"})
 }

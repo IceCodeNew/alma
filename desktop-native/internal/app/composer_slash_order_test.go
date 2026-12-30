@@ -138,13 +138,7 @@ func TestComposerBlanks(t *testing.T) {
 			gd1Eq(t, a.draft["t1"], want)
 		}
 	}
-	undo(
-		"合并 alma 后 再 删除。 ",
-		"合并 alma 后 再 {{清理}}。 ",
-		"合并 alma 后 {{ pr no. }} 再 {{清理}}。 ",
-		prompt+" ",
-	)
-
+	undo("合并 alma 后 再 删除。 ", "合并 alma 后 再 {{清理}}。 ", "合并 alma 后 {{ pr no. }} 再 {{清理}}。 ", prompt+" ")
 	nrClickLast(t, tt, "Skip pr no.")
 	tt.Type("XY")
 	gd1Eq(t, a.draft["t1"], "合并 {{ repo }} 后 再 XY。 ")
@@ -166,8 +160,7 @@ func TestComposerBlanks(t *testing.T) {
 	tt.Type("XY")
 	tt.Key(0, ui.KeyEnd)
 	tt.Type("{{ pr no. }} {{other}}")
-	gd1Eq(t, hasFind(tt, "Skip pr no."), true)
-	gd1Eq(t, hasFind(tt, "Skip other"), false)
+	gd1Eq(t, [2]bool{hasFind(tt, "Skip pr no."), hasFind(tt, "Skip other")}, [2]bool{true, false})
 	tt.Key(0, ui.KeyBackspace)
 	gd1Eq(t, a.draft["t1"], "XYmerges A {{ pr no. }} {{other}")
 	tt.Key(0, ui.KeyTab)
