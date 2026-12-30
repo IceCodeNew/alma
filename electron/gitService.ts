@@ -1566,8 +1566,7 @@ export async function skipRebaseCommit(workspacePath: string): Promise<void> {
 }
 
 export async function getRebaseStatus(workspacePath: string) {
-    const output = await runGit(workspacePath, ['rev-parse', '--absolute-git-dir']).catch(() => '');
-    const gitDir = output.replace(/\n$/, '');
+    const gitDir = (await runGit(workspacePath, ['rev-parse', '--absolute-git-dir']).catch(() => '')).replace(/\n$/, '');
     const dir = gitDir && ['rebase-merge', 'rebase-apply'].map(name => path.join(gitDir, name)).find(fs.existsSync);
     return { inProgress: !!dir, progress: dir ? readRebaseProgress(dir) : null };
 }

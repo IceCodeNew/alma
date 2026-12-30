@@ -162,7 +162,7 @@ func TestGitWorkflowWorktrees(t *testing.T) {
 	}
 }
 
-func TestGitWorkflowBranchPrefixAndRebase(t *testing.T) {
+func TestGitWorkflowBranchPrefix(t *testing.T) {
 	repo, db, r := workflowRepo(t)
 	routetest.Want(t, r, "PUT", "/api/settings", `{"git":{"branchPrefix":"team/"}}`, 200)
 	routetest.Want(t, r, "POST", workflowGit+"create-branch", `{"name":"mine"}`, 200)
@@ -190,27 +190,25 @@ func TestGitWorkflowBranchPrefixAndRebase(t *testing.T) {
 	t.Setenv("GIT_EDITOR", "")
 	os.Unsetenv("GIT_EDITOR") // Even an empty GIT_EDITOR overrides core.editor.
 	gitAt(t, wt.Path, "config", "core.editor", "false")
-	for _, change := range []struct{ dir, text string }{{repo, "mine"}, {wt.Path, "one"}, {wt.Path, "two"}} {
-		mpWrite(t, change.dir, "a.txt", change.text+"\n")
-		gitAt(t, change.dir, "add", "a.txt")
-		gitAt(t, change.dir, "commit", "-m", change.text)
+	for _, c := range []struct{ dir, text string }{{repo, "mine"}, {wt.Path, "one"}, {wt.Path, "two"}} {
+		mpWrite(t, c.dir, "a.txt", c.text+"\n")
+		gitAt(t, c.dir, "add", "a.txt")
+		gitAt(t, c.dir, "commit", "-m", c.text)
 	}
-	ws := "/api/workspaces/" + wt.ID + "/git/"
 	want := func(method, op, body, answer string) {
 		t.Helper()
-		if got := jsonx.MarshalString(routetest.Obj(t, r, method, ws+op, body, 200)); got != answer {
+		if got := jsonx.MarshalString(routetest.Obj(t, r, method, "/api/workspaces/"+wt.ID+"/git/"+op, body, 200)); got != answer {
 			t.Fatalf("%s %s = %s, want %s", method, op, got, answer)
 		}
 	}
 	const idle = `{"inProgress":false,"progress":null}`
 	want("GET", "rebase/status", "", idle)
 	want("POST", "rebase", `{"onto":"mine"}`, `{"success":false,"hasConflicts":true}`)
-	want("GET", "rebase/status", "", `{"inProgress":true,"progress":{"current":1,"total":2}}`)
-	want("POST", "conflicts/resolve", `{"filePath":"a.txt","content":"mine and one\n"}`, `{"success":true}`)
-	want("POST", "rebase/continue", "", `{"success":false,"hasMoreConflicts":true}`)
-	want("GET", "rebase/status", "", `{"inProgress":true,"progress":{"current":2,"total":2}}`)
-	want("POST", "conflicts/resolve", `{"filePath":"a.txt","content":"mine and two\n"}`, `{"success":true}`)
-	want("POST", "rebase/continue", "", `{"success":true,"hasMoreConflicts":false}`)
+	for _, s := range [][2]string{{"1", `{"success":false,"hasMoreConflicts":true}`}, {"2", `{"success":true,"hasMoreConflicts":false}`}} {
+		want("GET", "rebase/status", "", `{"inProgress":true,"progress":{"current":`+s[0]+`,"total":2}}`)
+		want("POST", "conflicts/resolve", `{"filePath":"a.txt","content":"mine `+s[0]+`\n"}`, `{"success":true}`)
+		want("POST", "rebase/continue", "", s[1])
+	}
 	want("GET", "rebase/status", "", idle)
 }
 

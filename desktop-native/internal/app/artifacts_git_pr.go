@@ -565,15 +565,11 @@ func (a *App) artGPostMergeDialog(c *ui.Context, p *theme.Palette, s *artState) 
 
 // Each stopped commit owns its callbacks, even after switching away and back.
 type artConflictRound struct {
-	conflicts     []api.ArtConflictedFile
-	conflictsDone bool
-	resolutions   map[string]*api.ArtConflictResolution
-	resolving     map[string]bool
-	resolvingAll  bool
-	conflictErr   string
-	conflictOpen  map[string]bool
-	continuing    bool
-	aborting      bool
+	conflicts                                         []api.ArtConflictedFile
+	resolutions                                       map[string]*api.ArtConflictResolution
+	resolving, conflictOpen                           map[string]bool
+	conflictErr                                       string
+	conflictsDone, resolvingAll, continuing, aborting bool
 }
 
 func (a *App) artGConflicts(c *ui.Context, p *theme.Palette, s *artState) {
@@ -722,8 +718,7 @@ func (a *App) artGConflicts(c *ui.Context, p *theme.Palette, s *artState) {
 					}
 					if res.HasMoreConflicts {
 						if s.gitp.round == st {
-							s.gitp.round = nil
-							s.gitp.rebase = &api.ArtRebaseStatus{InProgress: true}
+							s.gitp.round, s.gitp.rebase = nil, &api.ArtRebaseStatus{InProgress: true}
 						}
 						return
 					}

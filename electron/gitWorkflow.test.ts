@@ -73,18 +73,13 @@ describe('local Git workflows', () => {
     };
 
     beforeEach(() => {
-        for (const name of Object.keys(process.env)) {
-            if (/^(GIT_|EDITOR$|VISUAL$)/i.test(name)) vi.stubEnv(name, undefined);
-        }
+        for (const name of Object.keys(process.env)) if (/^(GIT_|EDITOR$|VISUAL$)/i.test(name)) vi.stubEnv(name, undefined);
         vi.stubEnv('GIT_CONFIG_GLOBAL', os.devNull);
         vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
         vi.stubEnv('GIT_ALLOW_PROTOCOL', 'file');
         root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'alma-git-workflow-')));
-        vi.stubEnv('HOME', root);
-        vi.stubEnv('USERPROFILE', root);
-        vi.stubEnv('XDG_CONFIG_HOME', path.join(root, '.config'));
-        vi.stubEnv('LC_ALL', 'C');
-        vi.stubEnv('TERM', 'dumb');
+        for (const [k, v] of Object.entries({ HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: path.join(root, '.config'), LC_ALL: 'C', TERM: 'dumb' }))
+            vi.stubEnv(k, v);
         repo = path.join(root, 'app');
         git(root, 'init', '-q', '-b', 'main', repo);
         git(repo, 'config', 'user.name', 'Test');
@@ -260,20 +255,20 @@ describe('local Git workflows', () => {
         const { path: wt } = await createWorktree(repo, backend);
         git(repo, 'config', 'rebase.backend', backend);
         const idle = { inProgress: false, progress: null };
-        expect(await service.isRebaseInProgress(wt)).toBe(false);
-        expect(await service.getRebaseStatus(wt)).toEqual(idle);
+        expect([await service.isRebaseInProgress(wt), await service.getRebaseStatus(wt)]).toEqual([false, idle]);
         expect(await service.rebase(wt, 'other')).toMatchObject(backend === 'merge' ? { success: false, hasConflicts: true } : { success: false });
-        expect(await service.isRebaseInProgress(wt)).toBe(true);
         for (const current of [1, 2]) {
             const progress = backend === 'merge' ? { current, total: 2 } : null;
-            expect(await service.getRebaseStatus(wt)).toEqual({ inProgress: true, progress });
-            expect(await service.getRebaseProgress(wt)).toEqual(progress);
+            expect([await service.isRebaseInProgress(wt), await service.getRebaseProgress(wt), await service.getRebaseStatus(wt)]).toEqual([
+                true,
+                progress,
+                { inProgress: true, progress },
+            ]);
             if (!progress) return;
             await service.resolveConflict(wt, 'file', 'combined ' + current + '\n');
             expect(await service.continueRebase(wt)).toEqual({ success: current === 2, hasMoreConflicts: current === 1 });
         }
-        expect(await service.getRebaseStatus(wt)).toEqual(idle);
-        expect(await service.isRebaseInProgress(wt)).toBe(false);
+        expect([await service.isRebaseInProgress(wt), await service.getRebaseStatus(wt)]).toEqual([false, idle]);
     });
 
     it('does not push a different branch checked out by a post-commit hook', async () => {
