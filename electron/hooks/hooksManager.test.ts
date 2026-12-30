@@ -15,7 +15,7 @@ describe('file hook result forwarding', () => {
                     decision: 'block',
                     reason: 'rm is blocked; use trash instead',
                 },
-                output,
+                output
             );
         } finally {
             log.mockRestore();
@@ -34,12 +34,27 @@ describe('file hook result forwarding', () => {
             applyHookResult(
                 'chat.message.willSend',
                 { exitCode: 2, stdout: '', stderr: '', reason: 'message blocked' },
-                output,
+                output
             );
         } finally {
             log.mockRestore();
         }
 
         expect(output).toEqual({ cancel: true });
+    });
+
+    it('leaves allow and timeout results uncancelled', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            const allowed: Record<string, unknown> = {};
+            applyHookResult('tool.willExecute', { exitCode: 0, stdout: '{"decision":"allow"}', stderr: '', decision: 'allow' }, allowed);
+            expect(allowed).toEqual({});
+
+            const timedOut: Record<string, unknown> = {};
+            applyHookResult('tool.willExecute', { exitCode: 1, stdout: '', stderr: '', reason: 'hook timed out', timedOut: true }, timedOut);
+            expect(timedOut).toEqual({});
+        } finally {
+            warn.mockRestore();
+        }
     });
 });

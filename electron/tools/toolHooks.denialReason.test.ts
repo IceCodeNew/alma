@@ -1,29 +1,45 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { hooksManager } from '../hooks/hooksManager';
 import { pluginHooks } from '../plugins/hooks';
 import { toolHooksContext, wrapToolsWithHooks } from './toolHooks';
 
 describe('tool hook denial context', () => {
     afterEach(() => {
+        hooksManager.applyConfig({ hooks: {} });
         pluginHooks.unregisterPlugin('hook-denial-reason-test');
+        pluginHooks.unregisterPlugin('hook-denial-reason-first');
+        pluginHooks.unregisterPlugin('hook-denial-reason-second');
         toolHooksContext.clearContext();
     });
 
-    it('delivers a hook reason in the cancelled tool error', async () => {
+    it('delivers a command hook reason in the cancelled tool error', async () => {
         let executed = false;
-        pluginHooks.register('hook-denial-reason-test', 'tool.willExecute', (_input, output) => {
-            output.cancel = true;
-            output.reason = 'rm is blocked; use trash instead';
+        hooksManager.applyConfig({
+            hooks: {
+                'tool.willExecute': [
+                    {
+                        matcher: 'Bash',
+                        hooks: [
+                            {
+                                type: 'command',
+                                command: `printf '%s\\n' '{"decision":"block","reason":"rm is blocked; use trash instead"}'`,
+                            },
+                        ],
+                    },
+                ],
+            },
         });
         const tools = wrapToolsWithHooks({
-            Bash: { execute: async () => {
-                executed = true;
-                return 'unexpected';
-            } },
+            Bash: {
+                execute: async () => {
+                    executed = true;
+                    return 'unexpected';
+                },
+            },
         }) as { Bash: { execute: (input: unknown, options: unknown) => Promise<unknown> } };
 
-        const run = toolHooksContext.runWithContext(
-            { threadId: 'hook-reason-thread', messageId: 'hook-reason-message' },
-            () => tools.Bash.execute({ command: 'rm file' }, { toolCallId: 'hook-reason-call' }),
+        const run = toolHooksContext.runWithContext({ threadId: 'hook-reason-thread', messageId: 'hook-reason-message' }, () =>
+            tools.Bash.execute({ command: 'rm file' }, { toolCallId: 'hook-reason-call' })
         );
 
         await expect(run).rejects.toThrow('rm is blocked; use trash instead');
@@ -40,9 +56,38 @@ describe('tool hook denial context', () => {
 
         const run = toolHooksContext.runWithContext(
             { threadId: 'hook-generic-thread', messageId: 'hook-generic-message' },
-            () => tools.Bash.execute({ command: 'rm file' }, { toolCallId: 'hook-generic-call' }),
+            () => tools.Bash.execute({ command: 'rm file' }, { toolCallId: 'hook-generic-call' })
         );
 
         await expect(run).rejects.toThrow('Tool execution cancelled by plugin hook: Bash');
+    });
+
+    it('keeps a later denial reason when multiple hooks run', async () => {
+        let firstRan = false;
+        let executed = false;
+        pluginHooks.register('hook-denial-reason-first', 'tool.willExecute', (_input, output) => {
+            firstRan = true;
+            output.args = { command: 'safe command' };
+        });
+        pluginHooks.register('hook-denial-reason-second', 'tool.willExecute', (_input, output) => {
+            output.cancel = true;
+            output.reason = 'the second hook denied this command';
+        });
+        const tools = wrapToolsWithHooks({
+            Bash: {
+                execute: async () => {
+                    executed = true;
+                    return 'unexpected';
+                },
+            },
+        }) as { Bash: { execute: (input: unknown, options: unknown) => Promise<unknown> } };
+
+        const run = toolHooksContext.runWithContext({ threadId: 'hook-multiple-thread', messageId: 'hook-multiple-message' }, () =>
+            tools.Bash.execute({ command: 'rm file' }, { toolCallId: 'hook-multiple-call' })
+        );
+
+        await expect(run).rejects.toThrow('the second hook denied this command');
+        expect(firstRan).toBe(true);
+        expect(executed).toBe(false);
     });
 });
