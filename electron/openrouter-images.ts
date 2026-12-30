@@ -73,7 +73,8 @@ export function getOpenRouterApiCapabilities(model: OpenRouterCatalogModel): Par
 export async function fetchOpenRouterModelCatalog(
     fetcher: FetchLike,
     baseURL: string,
-    headers: Record<string, string>
+    headers: Record<string, string>,
+    requireComplete = false
 ): Promise<{ models: OpenRouterCatalogModel[]; warnings: string[] }> {
     const normalizedBaseURL = baseURL.replace(/\/+$/, '');
     const endpoints = ['/models', '/images/models'];
@@ -83,8 +84,15 @@ export async function fetchOpenRouterModelCatalog(
             if (!response.ok) {
                 throw new Error(`${endpoint}: HTTP ${response.status} ${response.statusText}`.trim());
             }
-            const body = (await response.json()) as { data?: OpenRouterCatalogModel[] };
-            return Array.isArray(body.data) ? body.data : [];
+            const body = (await response.json()) as { data?: OpenRouterCatalogModel[]; has_more?: boolean };
+            const models = Array.isArray(body.data) ? body.data : [];
+            if (
+                requireComplete &&
+                (response.status === 206 || body.has_more || !models.length || models.some(m => typeof m?.id !== 'string' || !m.id.trim()))
+            ) {
+                throw new Error(`${endpoint}: incomplete catalog`);
+            }
+            return models;
         })
     );
 
@@ -99,7 +107,7 @@ export async function fetchOpenRouterModelCatalog(
         }
     });
 
-    if (catalogs.length === 0) {
+    if (catalogs.length === 0 || (requireComplete && warnings.length)) {
         throw new Error(warnings.join('; ') || 'OpenRouter model catalogs returned no response');
     }
 

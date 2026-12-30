@@ -7,7 +7,7 @@ export const PROVIDER_MODEL_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 /** Delay before an enabled provider changed notification is coalesced. */
 export const PROVIDER_MODEL_SYNC_CHANGED_DELAY_MS = 1_000;
 
-type SyncProvider = { id: string; enabled?: boolean | null; revision?: string | number | null };
+type SyncProvider = { id: string; type?: string; enabled?: boolean | null; revision?: string | number | null };
 
 type ProviderModelSyncState = {
     provider: SyncProvider;
@@ -36,24 +36,22 @@ export async function withProviderModelSyncLock<T>(providerId: string, work: () 
     }
 }
 
+function keepModelFormat(model: StoredProviderModel, type?: string): boolean {
+    if (!model.apiFormat) return false;
+    return !!model.isManual || (type !== 'opencode-go' && !(type === 'custom' && model.apiFormat === 'openai-responses'));
+}
+
 /** A model-level setting means the row contains user-authored state. */
-function hasProviderModelSettings(model: StoredProviderModel): boolean {
-    if (model.isManual) return true;
-    const values: unknown[] = [
-        model.capabilityOverrides,
-        model.providerOptions,
-        model.customHeaders,
-        model.extraBody,
-        model.imageGenerationMode,
-        model.apiFormat,
-    ];
+function hasProviderModelSettings(model: StoredProviderModel, type?: string): boolean {
+    if (model.isManual || keepModelFormat(model, type)) return true;
+    const values: unknown[] = [model.capabilityOverrides, model.providerOptions, model.customHeaders, model.extraBody, model.imageGenerationMode];
     return values.some(value => {
         if (value === undefined || value === null || value === '') return false;
         return typeof value === 'object' ? Object.keys(value).length > 0 : true;
     });
 }
 
-function preserveProviderModelSettings(model: StoredProviderModel, previous: StoredProviderModel): StoredProviderModel {
+function preserveProviderModelSettings(model: StoredProviderModel, previous: StoredProviderModel, type?: string): StoredProviderModel {
     return {
         ...model,
         ...(previous.capabilityOverrides !== undefined ? { capabilityOverrides: previous.capabilityOverrides } : {}),
@@ -61,7 +59,7 @@ function preserveProviderModelSettings(model: StoredProviderModel, previous: Sto
         ...(previous.customHeaders !== undefined ? { customHeaders: previous.customHeaders } : {}),
         ...(previous.extraBody !== undefined ? { extraBody: previous.extraBody } : {}),
         ...(previous.imageGenerationMode !== undefined ? { imageGenerationMode: previous.imageGenerationMode } : {}),
-        ...(previous.apiFormat !== undefined ? { apiFormat: previous.apiFormat } : {}),
+        ...(keepModelFormat(previous, type) ? { apiFormat: previous.apiFormat } : {}),
         ...(previous.isManual ? { isManual: true } : {}),
     };
 }
@@ -72,15 +70,29 @@ function preserveProviderModelSettings(model: StoredProviderModel, previous: Sto
  * successful response also keeps omitted rows that contain user-authored state;
  * the next complete response can refresh their catalog metadata.
  */
-export function mergeProviderModelCatalog(existing: ModelCatalog, fetched: ModelCatalog): ModelCatalog {
+export function mergeProviderModelCatalog(existing: ModelCatalog, fetched: ModelCatalog, type?: string, probedAcpModelIds?: ReadonlySet<string>): ModelCatalog {
     const existingById = new Map(existing.filter(model => model && typeof model.id === 'string').map(model => [model.id, model]));
     const fetchedIds = new Set(fetched.map(model => model.id));
     const next = fetched.map(model => {
         const previous = existingById.get(model.id);
-        return previous ? preserveProviderModelSettings(model, previous) : model;
+        if (!previous) return model;
+        const merged = preserveProviderModelSettings(model, previous, type);
+        // ACP can report effort and speed for just the current model. Only an
+        // explicit probe can authoritatively clear another model's options.
+        const old = previous.capabilities;
+        if (type === 'acp' && old && !probedAcpModelIds?.has(model.id)) {
+            let caps = merged.capabilities;
+            if (old.acpEffortLevels && !caps?.acpEffortLevels) {
+                caps = { ...caps, reasoning: true, reasoningLevels: old.reasoningLevels, acpEffortLevels: old.acpEffortLevels };
+            }
+            if (old.acpFastMode && !caps?.acpFastMode) caps = { ...caps, acpFastMode: true };
+            if (old.acpUltrafast !== undefined && caps?.acpUltrafast === undefined) caps = { ...caps, acpUltrafast: old.acpUltrafast };
+            merged.capabilities = caps;
+        }
+        return merged;
     });
     for (const model of existing) {
-        if (!fetchedIds.has(model.id) && hasProviderModelSettings(model)) next.push(model);
+        if (model?.id && !fetchedIds.has(model.id) && hasProviderModelSettings(model, type)) next.push(model);
     }
     return next;
 }
@@ -94,7 +106,7 @@ export async function syncProviderModelCatalog(input: {
     existing?: ModelCatalog;
     getState?: () => ProviderModelSyncState | undefined;
     fetchModels: (provider: SyncProvider) => Promise<ModelCatalog>;
-    updateModels: (models: ModelCatalog) => void | Promise<void>;
+    updateModels: (models: ModelCatalog, expected: SyncProvider) => boolean | void;
     shouldContinue?: () => boolean;
 }): Promise<boolean> {
     if (input.provider.enabled === false || input.shouldContinue?.() === false) return false;
@@ -115,8 +127,7 @@ export async function syncProviderModelCatalog(input: {
             if (current.provider.revision !== initial.provider.revision) return false;
             if (input.shouldContinue?.() === false) return false;
 
-            await input.updateModels(mergeProviderModelCatalog(current.existing, fetched));
-            return true;
+            return input.updateModels(mergeProviderModelCatalog(current.existing, fetched, current.provider.type), initial.provider) !== false;
         } catch {
             return false;
         }
@@ -204,11 +215,11 @@ export function createProviderModelSyncScheduler(input: {
     return scheduler;
 }
 
-export function startProviderModelSync(input: Parameters<typeof createProviderModelSyncScheduler>[0]): ProviderModelSyncScheduler {
-    activeScheduler?.stop();
+export function startProviderModelSync(input: Parameters<typeof createProviderModelSyncScheduler>[0], goOwnsCatalogs: boolean): void {
+    stopProviderModelSync();
+    if (goOwnsCatalogs) return;
     activeScheduler = createProviderModelSyncScheduler(input);
     activeScheduler.start();
-    return activeScheduler;
 }
 
 export function stopProviderModelSync(): void {

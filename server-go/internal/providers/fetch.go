@@ -72,6 +72,9 @@ type fetched struct {
 // this port does not reproduce.
 func (s *Service) get(ctx context.Context, url string, h []header) (*fetchResult, error) {
 	res, err := s.fetch.Fetch(ctx, url, h)
+	if err == nil && s.catalogOnly && res.Status == http.StatusPartialContent {
+		return nil, errDefer
+	}
 	if err != nil {
 		var fe *fetchError
 		if errors.As(err, &fe) {
@@ -165,7 +168,7 @@ func googleIDs(data any) ([]string, []*jsonx.Object, error) {
 
 // itemsWithID is `(Array.isArray(data.data) ? data.data : []).filter(item
 // => typeof item?.id === 'string' && item.id.length > 0)`.
-func itemsWithID(data any) ([]*jsonx.Object, error) {
+func (s *Service) itemsWithID(data any) ([]*jsonx.Object, error) {
 	if data == nil {
 		return nil, typeError()
 	}
@@ -178,7 +181,14 @@ func itemsWithID(data any) ([]*jsonx.Object, error) {
 			}
 		}
 	}
+	if s.catalogOnly && len(out) != len(arr) {
+		return nil, errDefer
+	}
 	return out, nil
+}
+
+func (s *Service) incompleteCatalog(data any) bool {
+	return s.catalogOnly && (jsonx.Truthy(propOf(data, "has_more")) || jsonx.Truthy(propOf(data, "nextPageToken")))
 }
 
 func (s *Service) gatewayModels(ctx context.Context, items []*jsonx.Object, typ string, magpie bool) ([]fetched, error) {
@@ -210,7 +220,7 @@ func (s *Service) standard(ctx context.Context, custom bool, url string, h []hea
 	if err == nil {
 		if res.ok() {
 			data, ok := res.json()
-			if !ok {
+			if !ok || s.incompleteCatalog(data) {
 				err = typeError()
 			} else {
 				var list []fetched
@@ -235,7 +245,7 @@ func (s *Service) standard(ctx context.Context, custom bool, url string, h []hea
 		}
 		return nil, &early{500, errorBody("Failed to connect to provider: " + t.msg)}, nil
 	}
-	if fallback == nil {
+	if s.catalogOnly || fallback == nil {
 		return nil, nil, nil
 	}
 	list, err := fallback()
@@ -273,6 +283,11 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 		return httpx.DeferBecause("no bridge")
 	}
 	ctx := r.Context()
+	release := s.claimFetch(ctx, id, true)
+	if release == nil {
+		return ctx.Err()
+	}
+	defer release()
 	row, err := providerByID(ctx, db, id)
 	if err != nil {
 		return httpx.DeferBecause("provider row")
@@ -337,24 +352,7 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 	}
 	toStore := make([]*jsonx.Object, 0, len(list))
 	for _, f := range list {
-		ex := existing[f.id]
-		o := jsonx.NewObject()
-		o.Set("id", f.id)
-		o.Set("name", f.name)
-		if f.description != "" {
-			o.Set("description", f.description)
-		}
-		if typ == "acp" && !f.probedCaps {
-			o.Set("capabilities", keepACPCaps(f.caps, ex))
-		} else {
-			o.Set("capabilities", f.caps)
-		}
-		if f.apiFormat != "" {
-			o.Set("apiFormat", f.apiFormat)
-		}
-		for _, k := range []string{"capabilityOverrides", "providerOptions", "customHeaders", "extraBody", "imageGenerationMode"} {
-			copyIfPresent(o, ex, k)
-		}
+		o := normalizeModel(typ, f, existing[f.id])
 		toStore = append(toStore, o)
 	}
 	stored, _ := row.Val("availableModels").([]any)
@@ -411,7 +409,11 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 	}
 	valid := validModels(all)
 
-	cur, err := s.storeAvailable(ctx, db, id, valid)
+	cur, err := s.storeAvailable(ctx, db, row, valid, nil)
+	if errors.Is(err, errCatalogChanged) {
+		httpx.Error(w, r, 409, "Provider changed during fetch. Fetch models again.")
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -445,7 +447,67 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 	return nil
 }
 
-// fetchList is fetchProviderModels' switch.
+// Both callers store the same ACP capabilities and per-model settings.
+func normalizeModel(typ string, f fetched, ex *jsonx.Object) *jsonx.Object {
+	o := jsonx.NewObject()
+	o.Set("id", f.id)
+	o.Set("name", f.name)
+	if f.description != "" {
+		o.Set("description", f.description)
+	}
+	if typ == "acp" && !f.probedCaps {
+		o.Set("capabilities", keepACPCaps(f.caps, ex))
+	} else {
+		o.Set("capabilities", f.caps)
+	}
+	if f.apiFormat != "" {
+		o.Set("apiFormat", f.apiFormat)
+	}
+	for _, k := range []string{"capabilityOverrides", "providerOptions", "customHeaders", "extraBody", "imageGenerationMode"} {
+		copyIfPresent(o, ex, k)
+	}
+	return o
+}
+
+// A timer cannot ask the user to restore a model omitted by a short list.
+func mergeCatalog(row *jsonx.Object, existing map[string]*jsonx.Object, list []fetched) []any {
+	typ, _ := row.Val("type").(string)
+	next := make([]any, 0, len(list))
+	for _, f := range list {
+		ex := existing[f.id]
+		o := normalizeModel(typ, f, ex)
+		if ex != nil && ex.Val("isManual") == true {
+			o.Set("isManual", true)
+		}
+		if keepModelFormat(typ, ex) {
+			copyIfPresent(o, ex, "apiFormat")
+		}
+		next = append(next, o)
+		delete(existing, f.id)
+	}
+	stored, _ := row.Val("availableModels").([]any)
+	for _, e := range stored {
+		m, ok := jsonx.AsObject(e)
+		if !ok {
+			continue
+		}
+		id, _ := m.Val("id").(string)
+		if id != "" && existing[id] != nil && (m.Val("isManual") == true || hasOwnSettings(m) || keepModelFormat(typ, m)) {
+			next = append(next, m)
+		}
+	}
+	return next
+}
+
+// Responses on a custom gateway and OpenCode Go protocols are detected,
+// not overrides. A manually added model keeps its explicit protocol.
+func keepModelFormat(typ string, model *jsonx.Object) bool {
+	if model == nil || !jsonx.Truthy(model.Val("apiFormat")) {
+		return false
+	}
+	return model.Val("isManual") == true || (typ != "opencode-go" && !(typ == "custom" && model.Val("apiFormat") == "openai-responses"))
+}
+
 // fetchEachKey is fetchList for a key field holding several keys
 // (multi-key-fetch.ts): each key lists the models it reaches, and the lists
 // are merged in key order. Keys that fail are skipped; when every one does,
@@ -464,6 +526,9 @@ func (s *Service) fetchEachKey(ctx context.Context, row *jsonx.Object, typ, apiK
 	ok := false
 	for i, k := range keys {
 		list, warn, er, err := s.fetchList(ctx, row, typ, k, baseURL)
+		if s.catalogOnly && !completeList(list, warn, er, err) {
+			return nil, warn, er, err
+		}
 		if err != nil || er != nil {
 			if i == 0 {
 				firstEr, firstErr = er, err
@@ -521,7 +586,7 @@ func (s *Service) fetchList(ctx context.Context, row *jsonx.Object, typ, apiKey,
 		h := append(bearer(apiKey), gatewayListHeaders(row, apiKey, baseURL)...)
 		list, er, err := s.standard(ctx, custom, u, h,
 			func(data any) ([]fetched, error) {
-				items, err := itemsWithID(data)
+				items, err := s.itemsWithID(data)
 				if err != nil {
 					return nil, err
 				}
@@ -725,7 +790,7 @@ func (s *Service) fetchList(ctx context.Context, row *jsonx.Object, typ, apiKey,
 				return nil, "", failedFetch(res), nil
 			}
 			data, ok := res.json()
-			if !ok {
+			if !ok || s.incompleteCatalog(data) {
 				return nil, "", nil, httpx.DeferBecause("response not JSON")
 			}
 			ids, err := idsOfData(data, "data")
@@ -784,7 +849,7 @@ func (s *Service) fetchList(ctx context.Context, row *jsonx.Object, typ, apiKey,
 				return nil, "", nil, nil
 			}
 			data, ok := res.json()
-			if !ok {
+			if !ok || s.incompleteCatalog(data) {
 				err = typeError()
 			} else {
 				var list []fetched
@@ -796,6 +861,9 @@ func (s *Service) fetchList(ctx context.Context, row *jsonx.Object, typ, apiKey,
 		var t *thrown
 		if !errors.As(err, &t) {
 			return nil, "", nil, fetchDefer(err, "fetch rejected")
+		}
+		if s.catalogOnly {
+			return nil, "", nil, err
 		}
 		list, err := fb()
 		return list, "", nil, err
@@ -892,10 +960,10 @@ func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, ba
 	if err == nil {
 		if res.ok() {
 			data, ok := res.json()
-			if !ok {
+			if !ok || s.incompleteCatalog(data) {
 				return nil, "", nil, httpx.DeferBecause("response not JSON") // the SyntaxError's text is in the warning
 			}
-			items, err := itemsWithID(data)
+			items, err := s.itemsWithID(data)
 			if err != nil {
 				return nil, "", nil, fetchDefer(err, "model list shape")
 			}
@@ -948,7 +1016,8 @@ func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, ba
 }
 
 // storeAvailable is updateProviderAvailableModels: nil when the row is gone.
-func (s *Service) storeAvailable(ctx context.Context, db *sql.DB, id string, valid []any) (*jsonx.Object, error) {
+func (s *Service) storeAvailable(ctx context.Context, db *sql.DB, expected *jsonx.Object, valid []any, linked *jsonx.Object) (*jsonx.Object, error) {
+	id, _ := expected.Val("id").(string)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := db.BeginTx(ctx, nil)
@@ -962,6 +1031,18 @@ func (s *Service) storeAvailable(ctx context.Context, db *sql.DB, id string, val
 	}
 	if cur == nil {
 		return nil, nil
+	}
+	// Model PUTs do not bump updatedAt. Compare the whole snapshot inside
+	// the SQLite transaction, including edits made by the other process.
+	if jsonx.MarshalString(cur) != jsonx.MarshalString(expected) {
+		return nil, errCatalogChanged
+	}
+	if linked != nil {
+		linkedID, _ := linked.Val("id").(string)
+		current, err := providerByID(ctx, tx, linkedID)
+		if err != nil || current == nil || jsonx.MarshalString(current) != jsonx.MarshalString(linked) {
+			return nil, errCatalogChanged
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `update "providers" set "available_models" = ? where "providers"."id" = ?`, jsonx.MarshalString(valid), id); err != nil {
 		return nil, httpx.DeferBecause("store")

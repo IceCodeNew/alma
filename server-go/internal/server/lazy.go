@@ -717,13 +717,13 @@ func field(o *jsonx.Object, k string) any {
 	return o.Val(k)
 }
 
-// gatewayLimitsRegistry is r, or "off" when ALMA_NODE_GEN_GATEWAY_LIMITS=1
-// leaves the gateway limits refresh to Node.
-func gatewayLimitsRegistry(r *router.Registry) *router.Registry {
+// The child and the parent must use the same ownership decision, even if
+// the child first starts long after Go's first catalog refresh.
+func providerSyncOwner(env []string, r *router.Registry) ([]string, bool) {
 	if !providers.GatewayLimitsInGo() {
-		return router.New("off")
+		r = router.New("off")
 	}
-	return r
+	return groupChildEnv(env, r, providers.Group, providers.GatewayLimitsEnv), r.Enabled(providers.Group)
 }
 
 // memoryStateInGo: a lazy launch's memory state is Go's after the wake too.

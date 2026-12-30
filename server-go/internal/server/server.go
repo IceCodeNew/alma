@@ -239,6 +239,7 @@ type Server struct {
 	// acpRow is the message_updated row of an ACP tool part Go stored (G279).
 	acpRow        func(context.Context, string) *jsonx.Object
 	Providers     *providers.Service
+	catalogSyncGo bool
 	Caps          *modelcaps.Catalog
 	MCP           *mcpclient.Manager // nil while Node owns the MCP connections
 	Poppy         *poppy.Service
@@ -504,8 +505,8 @@ func New(cfg Config) *Server {
 	if threadshttp.WorktreeCleanupInGo() { // G336: Go sweeps finished worktrees, Node's WorktreeAutoCleaner idles
 		cfg.Child.Env = groupChildEnv(cfg.Child.Env, s.Registry, threadshttp.Group, threadshttp.WorktreeCleanupEnv)
 	}
-	cfg.Child.Env = groupChildEnv(cfg.Child.Env, gatewayLimitsRegistry(s.Registry), providers.Group, providers.GatewayLimitsEnv) // G19b
-	cfg.Child.Env = groupChildEnv(cfg.Child.Env, s.Registry, threads.Group, "ALMA_GO_DB_READS")                                  // Node's page cache shrinks
+	cfg.Child.Env, s.catalogSyncGo = providerSyncOwner(cfg.Child.Env, s.Registry)
+	cfg.Child.Env = groupChildEnv(cfg.Child.Env, s.Registry, threads.Group, "ALMA_GO_DB_READS") // Node's page cache shrinks
 	cfg.Child.Env, s.goTurns = turnsChildEnv(cfg.Child.Env, s.Registry)
 	cfg.Child.Env = threadshttp.UserSaveChildEnv(cfg.Child.Env, s.goTurns) // S4a
 	cfg.Child.Env = turns.TurnContextsChildEnv(cfg.Child.Env, s.goTurns)   // request build R1
@@ -596,8 +597,8 @@ func New(cfg Config) *Server {
 	if s.nodeBin == "" {
 		s.nodeBin = "node"
 	}
-	cfg.Child.Lazy = lazyOn()         // G19: Node starts on demand
-	cfg.Child.MoreEnv = s.nodeMoreEnv // herdr P1c, G32a
+	cfg.Child.Lazy = lazyOn() && s.catalogSyncGo // A Node-owned timer needs an eager child.
+	cfg.Child.MoreEnv = s.nodeMoreEnv            // herdr P1c, G32a
 	// G29: a start waits for Go's cleanup of tasks.json.
 	// G51: and whatever startup recovery Go has not taken is Node's.
 	cfg.Child.BeforeStart = func() {
@@ -3045,7 +3046,7 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 		}()
 	}
-	if gatewayLimitsRegistry(s.Registry).Enabled(providers.Group) { // G19b: 9bf95173f's startGatewayLimitsRefresh
+	if s.catalogSyncGo {
 		go (&providers.GatewayLimits{Service: s.Providers, ResolveSystemProxy: s.systemProxy}).Run(ctx, s.goReady)
 	}
 	// The Node child stops side by side with the Go services (it is bounded

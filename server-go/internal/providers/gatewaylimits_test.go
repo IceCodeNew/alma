@@ -380,7 +380,7 @@ func TestGatewayLimitsReadAWrittenMagpieAtOnce(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		(&GatewayLimits{Service: r.svc, First: time.Hour, Every: time.Hour, MagpieEvery: time.Hour, ChangedWait: 20 * time.Millisecond}).Run(ctx, nil)
+		(&GatewayLimits{Service: r.svc, First: time.Hour, Every: time.Hour, ChangedWait: 20 * time.Millisecond}).Run(ctx, nil)
 	}()
 	defer func() { cancel(); <-done }()
 

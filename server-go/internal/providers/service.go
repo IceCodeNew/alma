@@ -82,6 +82,8 @@ type Service struct {
 	changedOnce sync.Once // changedCh: magpieChanged
 	changedCh   chan struct{}
 	fetch       *netFetcher
+	catalogOnly bool                     // background HTTP reader: never substitute manual fallback lists
+	fetching    map[string]chan struct{} // guarded by mu
 }
 
 var errDefer = httpx.ErrDefer

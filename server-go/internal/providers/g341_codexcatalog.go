@@ -355,7 +355,7 @@ func (s *Service) BackfillCodexCatalog(ctx context.Context, file string) []strin
 			continue
 		}
 		id, _ := p.Val("id").(string)
-		row, err := s.storeAvailable(ctx, db, id, validModels(next))
+		row, err := s.storeAvailable(ctx, db, p, validModels(next), nil)
 		if err != nil {
 			log.Printf("[ACP] Could not backfill Fast from the Codex catalog: %v", err)
 			continue

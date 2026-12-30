@@ -4125,8 +4125,8 @@ delete process.env.ALMA_GO_ARCHIVE_URL;
 // go-bridge(usage-migration): the Go server runs the usage migration (B55).
 const GO_USAGE_MIGRATION = !!(GO_BRIDGE_SECRET && process.env.ALMA_GO_USAGE_MIGRATION);
 delete process.env.ALMA_GO_USAGE_MIGRATION;
-// Provider model catalogs are refreshed by the Node backend; the gateway refresh
-// is folded into that same fetch so it cannot duplicate network work.
+// The Go parent owns the complete catalog clock, including while this child sleeps.
+const GO_GATEWAY_LIMITS = !!GO_BRIDGE_SECRET && process.env.ALMA_GO_GATEWAY_LIMITS === '1';
 delete process.env.ALMA_GO_GATEWAY_LIMITS;
 // B76: the Go server runs the memory sleep cycle (routes + daily scheduler).
 const GO_MEMORY_SLEEP = !!(GO_BRIDGE_SECRET && process.env.ALMA_GO_MEMORY_SLEEP);
@@ -12184,16 +12184,16 @@ Write it in the same language as the user's message (or the agent's reply if the
     // Fetches models from provider API and stores them in database
     private async fetchProviderModels(req: express.Request, res: express.Response) {
         const providerId = req.params.id;
-        return withProviderModelSyncLock(providerId, () => this.fetchProviderModelsUnlocked(req, res));
+        return withProviderModelSyncLock(providerId, () => this.fetchProviderModelsUnlocked(providerId, res));
     }
 
-    private async fetchProviderModelsUnlocked(req: express.Request, res: express.Response) {
+    private async fetchProviderModelsUnlocked(providerId: string, res?: express.Response, snapshot?: Provider) {
         try {
-            const providerId = req.params.id;
-            const background = Boolean((req as express.Request & { backgroundModelSync?: boolean }).backgroundModelSync);
+            const background = !res;
 
             // Check if this is a plugin provider
             if (providerRegistry.isPluginProvider(providerId)) {
+                if (!res) return [];
                 try {
                     // Use fetchModels to get fresh data from the plugin's backend API
                     const models = await providerRegistry.fetchModels(providerId);
@@ -12247,26 +12247,25 @@ Write it in the same language as the user's message (or the agent's reply if the
                 }
             }
 
-            const provider = databaseService.getProviderByIdFromDatabaseOnly(providerId);
+            const provider = snapshot ?? databaseService.getProviderByIdFromDatabaseOnly(providerId);
 
             if (!provider) {
-                return res.status(404).json({ error: 'Provider not found' });
+                return res?.status(404).json({ error: 'Provider not found' });
             }
 
-            // Azure deployments are user-defined and have no provider-wide model
-            // catalog endpoint; keep their configured suggestions/manual rows.
-            if (background && provider.type === 'azure') {
-                return res.json({ syncable: false, models: [] });
-            }
+            if (background && (!provider.enabled || ['azure', 'copilot', 'claude-subscription'].includes(provider.type))) return [];
 
             let modelsWithCapabilities: ModelWithCapabilities[] = [];
             let probedAcpModelIds: Set<string> | undefined;
             // Set when live fetching failed and we silently fell back to stored/manual
             // models — surfaced to the UI so "Fetch did nothing" has an explanation.
             let fetchWarning: string | undefined;
-            let backgroundFetchFailed = false;
-            const markBackgroundFetchFailed = () => {
-                if (background) backgroundFetchFailed = true;
+            const readCatalog = async (response: Response) => {
+                const data = await response.json();
+                if (background && (response.status === 206 || data?.has_more || data?.nextPageToken)) {
+                    throw new Error('Incomplete model catalog');
+                }
+                return data;
             };
 
             switch (provider.type) {
@@ -12282,7 +12281,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         const response = await networkFetch(`${baseURL}/models`, { headers: listHeaders });
 
                         if (response.ok) {
-                            const data = await response.json();
+                            const data = await readCatalog(response);
                             const items: Array<{ id?: unknown }> = Array.isArray(data.data) ? data.data : [];
                             modelsWithCapabilities = await Promise.all(
                                 items
@@ -12297,6 +12296,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                                         }),
                                     }))
                             );
+                            if (background && (modelsWithCapabilities.length === 0 || modelsWithCapabilities.length !== items.length)) return [];
                             modelsWithCapabilities.push(
                                 ...(await fetchMagpieEmbedders(provider, items, `${baseURL}/models`, listHeaders, id =>
                                     getModelCapabilitiesForApi(id, 'openai')
@@ -12306,7 +12306,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             const errorText = await response.text().catch(() => response.statusText);
                             // If using custom base URL, return error instead of fallback
                             if (isCustomBaseURL) {
-                                return res.status(response.status).json({
+                                return res?.status(response.status).json({
                                     error: `Failed to fetch models: ${response.status} ${response.statusText}`,
                                     details: errorText,
                                 });
@@ -12314,12 +12314,12 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
                     } catch (error) {
-                        markBackgroundFetchFailed();
+                        if (background) return [];
                         console.error('Error fetching OpenAI models:', error);
                         // If using custom base URL, return error instead of fallback
                         if (isCustomBaseURL) {
                             const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-                            return res.status(500).json({
+                            return res?.status(500).json({
                                 error: `Failed to connect to provider: ${errorMessage}`,
                             });
                         }
@@ -12347,7 +12347,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         });
 
                         if (response.ok) {
-                            const data = await response.json();
+                            const data = await readCatalog(response);
                             const modelIds = data.data?.map((model: { id: string }) => model.id) || [];
                             modelsWithCapabilities = await Promise.all(
                                 modelIds.map(async (id: string) => ({
@@ -12360,7 +12360,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             const errorText = await response.text().catch(() => response.statusText);
                             // If using custom base URL, return error instead of fallback
                             if (isCustomBaseURL) {
-                                return res.status(response.status).json({
+                                return res?.status(response.status).json({
                                     error: `Failed to fetch models: ${response.status} ${response.statusText}`,
                                     details: errorText,
                                 });
@@ -12368,12 +12368,12 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
                     } catch (error) {
-                        markBackgroundFetchFailed();
+                        if (background) return [];
                         console.error('Error fetching Anthropic models:', error);
                         // If using custom base URL, return error instead of fallback
                         if (isCustomBaseURL) {
                             const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-                            return res.status(500).json({
+                            return res?.status(500).json({
                                 error: `Failed to connect to provider: ${errorMessage}`,
                             });
                         }
@@ -12416,7 +12416,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             },
                         });
                         if (response.ok) {
-                            const data = await response.json();
+                            const data = await readCatalog(response);
                             // Google API returns more detailed model info
                             interface GoogleModel {
                                 name: string;
@@ -12445,7 +12445,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             const errorText = await response.text().catch(() => response.statusText);
                             // If using custom base URL, return error instead of fallback
                             if (isCustomBaseURL) {
-                                return res.status(response.status).json({
+                                return res?.status(response.status).json({
                                     error: `Failed to fetch models: ${response.status} ${response.statusText}`,
                                     details: errorText,
                                 });
@@ -12453,12 +12453,12 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
                     } catch (error) {
-                        markBackgroundFetchFailed();
+                        if (background) return [];
                         console.error('Error fetching Google models:', error);
                         // If using custom base URL, return error instead of fallback
                         if (isCustomBaseURL) {
                             const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-                            return res.status(500).json({
+                            return res?.status(500).json({
                                 error: `Failed to connect to provider: ${errorMessage}`,
                             });
                         }
@@ -12485,7 +12485,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         });
 
                         if (response.ok) {
-                            const data = await response.json();
+                            const data = await readCatalog(response);
                             // The authenticated legacy endpoint determines which models
                             // this API key may use. Decorate that list with AIHubMix's
                             // detailed catalog instead of guessing capabilities from IDs.
@@ -12508,7 +12508,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
                     } catch (error) {
-                        markBackgroundFetchFailed();
+                        if (background) return [];
                         console.error('Error fetching AiHubMix models:', error);
                         const fallbackModels = ['gpt-4o-mini', 'gpt-4o', 'claude-3-5-sonnet-20241022', 'gemini-1.5-pro', 'deepseek-chat'];
                         modelsWithCapabilities = await Promise.all(
@@ -12532,11 +12532,16 @@ Write it in the same language as the user's message (or the agent's reply if the
                                 console.warn('[OpenRouter] Ignoring invalid custom headers:', error);
                             }
                         }
-                        const { models, warnings } = await fetchOpenRouterModelCatalog(networkFetch, openrouterBaseURL, {
-                            Authorization: `Bearer ${provider.apiKey}`,
-                            'Content-Type': 'application/json',
-                            ...customHeaders,
-                        });
+                        const { models, warnings } = await fetchOpenRouterModelCatalog(
+                            networkFetch,
+                            openrouterBaseURL,
+                            {
+                                Authorization: `Bearer ${provider.apiKey}`,
+                                'Content-Type': 'application/json',
+                                ...customHeaders,
+                            },
+                            background
+                        );
                         if (warnings.length > 0) {
                             console.warn(`[OpenRouter] Partial model catalog: ${warnings.join('; ')}`);
                         }
@@ -12551,7 +12556,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             }))
                         );
                     } catch (error) {
-                        markBackgroundFetchFailed();
+                        if (background) return [];
                         console.error('Error fetching OpenRouter models:', error);
                         const fallbackModels = ['openai/gpt-4o-mini', 'openai/gpt-4o', 'anthropic/claude-3.5-sonnet', 'google/gemini-pro-1.5'];
                         modelsWithCapabilities = await Promise.all(
@@ -12575,7 +12580,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         });
 
                         if (response.ok) {
-                            const data = await response.json();
+                            const data = await readCatalog(response);
                             const modelIds = data.data?.map((model: { id: string }) => model.id) || [];
                             modelsWithCapabilities = await Promise.all(
                                 modelIds.map(async (id: string) => ({
@@ -12588,7 +12593,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
                     } catch (error) {
-                        markBackgroundFetchFailed();
+                        if (background) return [];
                         console.error('Error fetching DeepSeek models:', error);
                         // Fallback to known models if API call fails
                         const fallbackModels = ['deepseek-flash', 'deepseek-v4-pro'];
@@ -12612,7 +12617,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     });
 
                     if (response.ok) {
-                        const data = await response.json();
+                        const data = await readCatalog(response);
                         const modelIds = data.data?.map((model: { id: string }) => model.id) || [];
                         modelsWithCapabilities = await Promise.all(
                             modelIds.map(async (id: string) => ({
@@ -12623,7 +12628,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         );
                     } else {
                         const errorText = await response.text().catch(() => response.statusText);
-                        return res.status(response.status).json({
+                        return res?.status(response.status).json({
                             error: `Failed to fetch models: ${response.status} ${response.statusText}`,
                             details: errorText,
                         });
@@ -12640,7 +12645,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     });
 
                     if (volcengineResponse.ok) {
-                        const data = await volcengineResponse.json();
+                        const data = await readCatalog(volcengineResponse);
                         const modelIds = data.data?.map((model: { id: string }) => model.id) || [];
                         modelsWithCapabilities = await Promise.all(
                             modelIds.map(async (id: string) => {
@@ -12654,7 +12659,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         );
                     } else {
                         const errorText = await volcengineResponse.text().catch(() => volcengineResponse.statusText);
-                        return res.status(volcengineResponse.status).json({
+                        return res?.status(volcengineResponse.status).json({
                             error: `Failed to fetch models: ${volcengineResponse.status} ${volcengineResponse.statusText}`,
                             details: errorText,
                         });
@@ -12673,7 +12678,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         });
 
                         if (response.ok) {
-                            const data = await response.json();
+                            const data = await readCatalog(response);
                             const modelIds = data.data?.map((model: { id: string }) => model.id) || [];
                             modelsWithCapabilities = await Promise.all(
                                 modelIds.map(async (id: string) => ({
@@ -12686,7 +12691,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
                     } catch (error) {
-                        markBackgroundFetchFailed();
+                        if (background) return [];
                         console.error('Error fetching Z.AI Coding Plan models:', error);
                         // Fallback to known GLM models if API call fails
                         const fallbackModels = ['glm-4.7', 'glm-4.6', 'glm-4.5'];
@@ -12730,7 +12735,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         if (!response.ok) {
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
-                        const data = await response.json();
+                        const data = await readCatalog(response);
                         const items: KimiModel[] = data.data || [];
                         modelsWithCapabilities = items.map(m => ({
                             id: m.id,
@@ -12738,7 +12743,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             capabilities: buildCapabilities(m),
                         }));
                     } catch (error) {
-                        markBackgroundFetchFailed();
+                        if (background) return [];
                         console.error('Error fetching Kimi Coding Plan models:', error);
                         // Fallback to the unified "always-latest" alias if /models call fails
                         // (e.g. inactive membership). Kimi routes all legacy IDs to this anyway.
@@ -12764,15 +12769,15 @@ Write it in the same language as the user's message (or the agent's reply if the
 
                     if (!response.ok) {
                         const details = await response.text().catch(() => response.statusText);
-                        return res.status(response.status).json({
+                        return res?.status(response.status).json({
                             error: `Failed to fetch OpenCode Go models: ${response.status} ${response.statusText}`,
                             details,
                         });
                     }
 
-                    const catalog = parseOpenCodeGoModels(await response.json());
+                    const catalog = parseOpenCodeGoModels(await readCatalog(response));
                     if (catalog.length === 0) {
-                        return res.status(502).json({ error: 'OpenCode Go returned an empty or unsupported model catalog' });
+                        return res?.status(502).json({ error: 'OpenCode Go returned an empty or unsupported model catalog' });
                     }
 
                     modelsWithCapabilities = await Promise.all(
@@ -12856,7 +12861,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }
                     }
                     if (!provider.baseURL) {
-                        return res.status(400).json({ error: 'Base URL is required for custom providers' });
+                        return res?.status(400).json({ error: 'Base URL is required for custom providers' });
                     }
 
                     // Custom/OpenAI-compatible providers often do not implement /models.
@@ -12897,7 +12902,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }
 
                         if (response?.ok) {
-                            const data = await response.json();
+                            const data = await readCatalog(response);
                             // Both OpenAI and Anthropic list endpoints return { data: [{ id }] }.
                             const items: Array<{ id?: unknown }> = Array.isArray(data.data) ? data.data : [];
                             modelsWithCapabilities = await Promise.all(
@@ -12919,6 +12924,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                                         };
                                     })
                             );
+                            if (background && (modelsWithCapabilities.length === 0 || modelsWithCapabilities.length !== items.length)) return [];
                             modelsWithCapabilities.push(
                                 ...(await fetchMagpieEmbedders(provider, items, listUrl, listHeaders, id =>
                                     getModelCapabilitiesForApi(id, provider.apiFormat === 'anthropic' ? 'anthropic' : 'custom')
@@ -12929,7 +12935,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(response ? `HTTP ${response.status}: ${response.statusText}` : 'no response');
                         }
                     } catch (error) {
-                        markBackgroundFetchFailed();
+                        if (background) return [];
                         console.warn('[Models] Error fetching custom provider models, falling back to stored models:', error);
                         fetchWarning = `Could not list models from the provider (${error instanceof Error ? error.message : String(error)}). Showing previously stored models — add model names manually if the list is incomplete.`;
 
@@ -12965,7 +12971,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         });
 
                         if (response.ok) {
-                            const data = await response.json();
+                            const data = await readCatalog(response);
                             const modelIds = data.data?.map((model: { id: string }) => model.id) || [];
                             modelsWithCapabilities = await Promise.all(
                                 modelIds.map(async (id: string) => ({
@@ -12976,16 +12982,16 @@ Write it in the same language as the user's message (or the agent's reply if the
                             );
                         } else {
                             const errorText = await response.text().catch(() => response.statusText);
-                            return res.status(response.status).json({
+                            return res?.status(response.status).json({
                                 error: `Failed to fetch models: ${response.status} ${response.statusText}`,
                                 details: errorText,
                             });
                         }
                     } catch (error) {
-                        markBackgroundFetchFailed();
+                        if (background) return [];
                         console.error('Error fetching Ollama models:', error);
                         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-                        return res.status(500).json({
+                        return res?.status(500).json({
                             error: `Failed to connect to Ollama. Make sure Ollama is running at ${ollamaBaseURL}: ${errorMessage}`,
                         });
                     }
@@ -12994,7 +13000,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 case 'cloudflare-ai-gateway': {
                     if (!provider.baseURL) {
                         return res
-                            .status(400)
+                            ?.status(400)
                             .json({ error: 'Gateway URL is required (e.g., https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/openai)' });
                     }
                     // Detect upstream provider from the gateway URL
@@ -13009,14 +13015,14 @@ Write it in the same language as the user's message (or the agent's reply if the
                                 headers: { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' },
                             });
                             if (response.ok) {
-                                const data = await response.json();
+                                const data = await readCatalog(response);
                                 const modelIds = data.data?.map((m: { id: string }) => m.id) || [];
                                 modelsWithCapabilities = await Promise.all(
                                     modelIds.map(async (id: string) => ({ id, name: id, capabilities: await getModelCapabilitiesForApi(id, 'anthropic') }))
                                 );
                             }
                         } catch {
-                            markBackgroundFetchFailed();
+                            if (background) return [];
                             const fallback = ['claude-sonnet-4-20250514', 'claude-opus-4-20250918', 'claude-3-5-haiku-20241022'];
                             modelsWithCapabilities = await Promise.all(
                                 fallback.map(async id => ({ id, name: id, capabilities: await getModelCapabilitiesForApi(id, 'anthropic') }))
@@ -13027,7 +13033,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         try {
                             const response = await networkFetch(`${provider.baseURL}/models?key=${provider.apiKey}`);
                             if (response.ok) {
-                                const data = await response.json();
+                                const data = await readCatalog(response);
                                 const modelIds = (data.models || []).map((m: { name: string }) => m.name.replace('models/', ''));
                                 modelsWithCapabilities = await Promise.all(
                                     modelIds.map(async (id: string) => ({ id, name: id, capabilities: await getModelCapabilitiesForApi(id, 'google') }))
@@ -13043,14 +13049,14 @@ Write it in the same language as the user's message (or the agent's reply if the
                                 headers: { Authorization: `Bearer ${provider.apiKey}`, 'Content-Type': 'application/json' },
                             });
                             if (response.ok) {
-                                const data = await response.json();
+                                const data = await readCatalog(response);
                                 const modelIds = data.data?.map((m: { id: string }) => m.id) || [];
                                 modelsWithCapabilities = await Promise.all(
                                     modelIds.map(async (id: string) => ({ id, name: id, capabilities: await getModelCapabilitiesForApi(id, 'openai') }))
                                 );
                             }
                         } catch {
-                            markBackgroundFetchFailed();
+                            if (background) return [];
                             const fallback = ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo'];
                             modelsWithCapabilities = await Promise.all(
                                 fallback.map(async id => ({ id, name: id, capabilities: await getModelCapabilitiesForApi(id, 'openai') }))
@@ -13062,7 +13068,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 case 'acp': {
                     // ACP providers discover models via initSession()
                     if (!provider.acpCommand) {
-                        return res.status(400).json({ error: 'ACP command is required for ACP providers' });
+                        return res?.status(400).json({ error: 'ACP command is required for ACP providers' });
                     }
 
                     console.log(
@@ -13072,6 +13078,13 @@ Write it in the same language as the user's message (or the agent's reply if the
                     // If an external API provider is configured, fetch models from that provider instead
                     if (provider.acpApiProviderId) {
                         const linkedProvider = databaseService.getProviderByIdFromDatabaseOnly(provider.acpApiProviderId);
+                        if (background) {
+                            if (!linkedProvider?.enabled || hasMultipleApiKeys(linkedProvider.apiKey)) return [];
+                            // Do not send a linked provider's key to an agent's default endpoint.
+                            const supported = ['openai', 'custom', 'deepseek', 'moonshot', 'volcengine', 'aihubmix', 'openrouter'];
+                            if (provider.acpCommand === 'claude-code-acp') supported.push('anthropic', 'kimi-coding-plan');
+                            if (!supported.includes(linkedProvider.type)) return [];
+                        }
                         if (linkedProvider && linkedProvider.apiKey) {
                             console.log(`[ACP] Fetching models from linked provider: ${linkedProvider.name} (${linkedProvider.type})`);
 
@@ -13183,7 +13196,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                                     const response = await networkFetch(modelsApiURL, { headers });
 
                                     if (response.ok) {
-                                        const data = await response.json();
+                                        const data = await readCatalog(response);
                                         const models = data.data || data.models || [];
                                         modelsWithCapabilities = models.map((m: any) => ({
                                             id: m.id || m.name,
@@ -13245,7 +13258,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                                     });
 
                                     if (response.ok) {
-                                        const data = await response.json();
+                                        const data = await readCatalog(response);
                                         const models = data.data || data.models || [];
                                         modelsWithCapabilities = models.map((m: any) => ({
                                             id: m.id || m.name,
@@ -13267,6 +13280,8 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }
                     }
 
+                    // Never start a configured command on a timer, even if the linked HTTP request failed.
+                    if (background) return [];
                     try {
                         const resolvedSpawn = resolveAcpLaunch(provider.acpCommand, provider.acpArgs || []);
                         console.log(
@@ -13542,7 +13557,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         console.error('Error discovering ACP models:', error);
                         const errorMessage = acpErrorMessage(error);
                         if ((error as { acpAgentSaid?: boolean })?.acpAgentSaid) {
-                            return res.status(500).json({ error: errorMessage });
+                            return res?.status(500).json({ error: errorMessage });
                         }
                         const errorCode = (error as NodeJS.ErrnoException)?.code || '';
                         const errorName = (error as Error)?.name || '';
@@ -13564,7 +13579,7 @@ Write it in the same language as the user's message (or the agent's reply if the
 
                         const isTimeout = errorMessage.includes('Timeout:') || errorMessage.includes('did not respond');
 
-                        return res.status(500).json({
+                        return res?.status(500).json({
                             error: isTimeout
                                 ? errorMessage
                                 : isCommandNotFound
@@ -13577,82 +13592,24 @@ Write it in the same language as the user's message (or the agent's reply if the
                     break;
                 }
                 default:
-                    return res.status(400).json({ error: 'Unsupported provider type' });
+                    return res?.status(400).json({ error: 'Unsupported provider type' });
             }
 
             // One model per id (X: @iamforu_): see firstOfEachId.
             modelsWithCapabilities = firstOfEachId(modelsWithCapabilities);
 
-            // Get existing models from database to preserve user-customized capabilities and providerOptions
-            const existingAvailableModels = (provider.availableModels || []) as StoredProviderModel[];
-            const existingModelsMap = new Map(existingAvailableModels.map(m => [m.id, m]));
-            // Require a valid id: drops corrupt/legacy entries (null id/name) that would
-            // otherwise re-perpetuate as blank rows on every fetch.
-            const manualModels = existingAvailableModels.filter(m => m.isManual && typeof m.id === 'string' && m.id.length > 0);
-
-            // Merge fetched models with manual models
-            // IMPORTANT: Preserve user-customized capabilities and providerOptions from existing models
-            const fetchedModelIds = new Set(modelsWithCapabilities.map(m => m.id));
-            const modelsToStore: StoredProviderModel[] = [
-                // Fetched models - preserve user-customized capabilities and providerOptions if they exist
-                ...modelsWithCapabilities.map(m => {
-                    const existing = existingModelsMap.get(m.id);
-                    return {
-                        id: m.id,
-                        name: m.name,
-                        // Description/subtitle from the fetch (e.g. ACP model descriptions)
-                        ...(m.description ? { description: m.description } : {}),
-                        // Store auto-detected capabilities from fetch (e.g., imageOutput for seedream models).
-                        // ACP: keep the thinking-depth levels the agent advertised on an earlier turn
-                        // when this fetch could not see them (only the session's current model shows its own).
-                        // Fast likewise (codex-acp shows its switch for the current model only).
-                        capabilities: (() => {
-                            let caps = m.capabilities;
-                            if (provider.type !== 'acp' || probedAcpModelIds?.has(m.id)) return caps;
-                            if (existing?.capabilities?.acpEffortLevels && !caps?.acpEffortLevels) {
-                                caps = {
-                                    ...caps,
-                                    reasoning: true,
-                                    reasoningLevels: existing.capabilities.reasoningLevels,
-                                    acpEffortLevels: existing.capabilities.acpEffortLevels,
-                                };
-                            }
-                            if (existing?.capabilities?.acpFastMode && !caps?.acpFastMode) caps = { ...caps, acpFastMode: true };
-                            if (existing?.capabilities?.acpUltrafast !== undefined && caps?.acpUltrafast === undefined) {
-                                caps = { ...caps, acpUltrafast: existing.capabilities.acpUltrafast };
-                            }
-                            return caps;
-                        })(),
-                        apiFormat: m.apiFormat,
-                        // Preserve user-customized capability overrides (e.g., embedding: true)
-                        capabilityOverrides: existing?.capabilityOverrides,
-                        // Preserve providerOptions if set by user
-                        providerOptions: existing?.providerOptions,
-                        customHeaders: existing?.customHeaders,
-                        extraBody: existing?.extraBody,
-                        imageGenerationMode: existing?.imageGenerationMode,
-                    };
-                }),
-                // Manual models that are not in fetched results (keep all their existing fields)
-                ...manualModels
-                    .filter(m => !fetchedModelIds.has(m.id))
-                    .map(m => ({ ...m })),
-            ];
-            const mergedModelsToStore = mergeProviderModelCatalog(existingAvailableModels, modelsToStore);
-
-            if (background) {
-                return res.json({
-                    syncable: !backgroundFetchFailed && !fetchWarning && modelsWithCapabilities.length > 0,
-                    models: modelsWithCapabilities,
-                });
+            if (!res) {
+                if (fetchWarning || modelsWithCapabilities.some(m => typeof m.id !== 'string' || !m.id.trim())) return [];
+                return modelsWithCapabilities;
             }
 
-            // Store in provider's availableModels field
-            const updatedProvider = databaseService.updateProviderAvailableModels(providerId, mergedModelsToStore);
-
-            if (!updatedProvider) {
-                return res.status(500).json({ error: 'Failed to update provider models' });
-            }
+            const mergedModelsToStore = mergeProviderModelCatalog(provider.availableModels || [], modelsWithCapabilities, provider.type, probedAcpModelIds);
+            const updatedProvider = databaseService.writeTransaction(() => {
+                const current = databaseService.getProviderByIdFromDatabaseOnly(providerId);
+                if (JSON.stringify(current) !== JSON.stringify(provider)) return undefined;
+                return databaseService.updateProviderAvailableModels(providerId, mergedModelsToStore);
+            });
+            if (!updatedProvider) return res.status(409).json({ error: 'Provider changed during fetch. Fetch models again.' });
 
             // Broadcast provider update
             this.broadcastProviderSync('provider_updated', updatedProvider);
@@ -13692,49 +13649,44 @@ Write it in the same language as the user's message (or the agent's reply if the
             });
         } catch (error) {
             console.error('Error fetching provider models:', error);
-            res.status(500).json({ error: `Failed to fetch provider models: ${error instanceof Error ? error.message : String(error)}` });
+            res?.status(500).json({ error: `Failed to fetch provider models: ${error instanceof Error ? error.message : String(error)}` });
         }
     }
 
-    private async syncProviderModelsInBackground(providerId: string, shouldContinue: () => boolean = () => true): Promise<void> {
+    private async syncProviderModelsInBackground(providerId: string, shouldContinue: () => boolean): Promise<void> {
         const readState = () => {
             const current = databaseService.getProviderByIdFromDatabaseOnly(providerId);
-            if (!current) return undefined;
+            if (!current?.enabled) return undefined;
+            const linked = current.acpApiProviderId ? databaseService.getProviderByIdFromDatabaseOnly(current.acpApiProviderId) : undefined;
+            // Neither backend bumps updatedAt when writing only the model list.
+            const revision = JSON.stringify([current, linked]);
             return {
-                provider: { id: current.id, enabled: current.enabled, revision: current.updatedAt },
-                existing: (current.availableModels || []) as StoredProviderModel[],
+                provider: { id: current.id, type: current.type, enabled: current.enabled, revision },
+                existing: current.availableModels || [],
             };
         };
-        const initial = readState();
-        if (!initial || initial.provider.enabled === false) return;
-
         await syncProviderModelCatalog({
-            provider: initial.provider,
+            provider: { id: providerId },
             getState: readState,
             fetchModels: async () => {
-                let statusCode = 200;
-                let body: { syncable?: boolean; models?: unknown } | undefined;
-                const req = { params: { id: providerId }, backgroundModelSync: true } as unknown as express.Request & { backgroundModelSync: boolean };
-                const res = {
-                    status(code: number) {
-                        statusCode = code;
-                        return this;
-                    },
-                    json(value: { syncable?: boolean; models?: unknown }) {
-                        body = value;
-                        return this;
-                    },
-                } as unknown as express.Response;
-
-                await this.fetchProviderModelsUnlocked(req, res);
-                if (statusCode < 200 || statusCode >= 300 || !body?.syncable || !Array.isArray(body.models)) return [];
-                return body.models.filter((model): model is StoredProviderModel => {
-                    return Boolean(model && typeof model === 'object' && typeof (model as StoredProviderModel).id === 'string');
-                });
+                const provider = databaseService.getProviderByIdFromDatabaseOnly(providerId);
+                if (!provider?.enabled) return [];
+                const keys = provider.type === 'acp' ? [] : splitApiKeys(provider.apiKey);
+                const models: StoredProviderModel[] = [];
+                // The interactive multi-key fetch tolerates partial success. A timer must not.
+                for (const key of keys.length > 1 ? keys : [provider.apiKey]) {
+                    if (!shouldContinue()) return [];
+                    const list = await this.fetchProviderModelsUnlocked(providerId, undefined, { ...provider, apiKey: key });
+                    if (!Array.isArray(list) || !list.length) return [];
+                    models.push(...list);
+                }
+                return firstOfEachId(models);
             },
-            updateModels: models => {
-                if (shouldContinue()) databaseService.updateProviderAvailableModels(providerId, models);
-            },
+            updateModels: (models, expected) =>
+                databaseService.writeTransaction(() => {
+                    if (!shouldContinue() || readState()?.provider.revision !== expected.revision) return false;
+                    return !!databaseService.updateProviderAvailableModels(providerId, models);
+                }),
             shouldContinue,
         });
     }
@@ -13810,24 +13762,12 @@ Write it in the same language as the user's message (or the agent's reply if the
                 return res.status(404).json({ error: 'Plugin provider not found' });
             }
 
-            // Update provider models in database
-            let updatedProvider = databaseService.updateProviderModels(providerId, models);
+            // Go must never see a model PUT between its enabled IDs and its catalog write.
+            const updatedProvider = databaseService.writeTransaction(() => {
+                const provider = databaseService.updateProviderModels(providerId, models);
+                if (!provider || !Array.isArray(availableModels)) return provider;
 
-            if (!updatedProvider) {
-                return res.status(404).json({ error: 'Provider not found' });
-            }
-
-            // Also update availableModels if provided (for storing options on non-enabled models)
-            // IMPORTANT: Frontend may send either:
-            // - 'capabilityOverrides': explicit user overrides for a specific model
-            //   - null: means "reset to default" (clear all user overrides)
-            //   - object: means user has customized some capabilities
-            // - 'capabilities': merged value from API (should NOT be stored as overrides)
-            // We preserve existing capabilityOverrides unless frontend explicitly sends capabilityOverrides.
-            if (availableModels && Array.isArray(availableModels)) {
-                // Get existing models from database to preserve capabilityOverrides
-                const existingProvider = databaseService.getProviderByIdFromDatabaseOnly(providerId);
-                const existingModelsMap = new Map(((existingProvider?.availableModels || []) as StoredProviderModel[]).map(m => [m.id, m]));
+                const existingModelsMap = new Map((provider.availableModels || []).map(m => [m.id, m]));
 
                 // Entries without an id would be stored as blank rows that every later save keeps.
                 const convertedModels = availableModels
@@ -13859,8 +13799,9 @@ Write it in the same language as the user's message (or the agent's reply if the
                             capabilities: existing?.capabilities,
                         };
                     });
-                updatedProvider = databaseService.updateProviderAvailableModels(providerId, convertedModels) || updatedProvider;
-            }
+                return databaseService.updateProviderAvailableModels(providerId, convertedModels);
+            });
+            if (!updatedProvider) return res.status(404).json({ error: 'Provider not found' });
 
             // Broadcast provider update to all connected clients
             this.broadcastProviderSync('provider_updated', updatedProvider);
@@ -37086,12 +37027,13 @@ ${memoryList}`;
         initializeCapabilitiesCache().catch(error => {
             console.error('[Capabilities] Background initialization failed:', error);
         });
-        // Refresh complete catalogs off the launch path. This supersedes the old
-        // gateway-only timer so a gateway list is fetched once, not twice.
-        startProviderModelSync({
-            listProviders: () => databaseService.getAllProviders().map(provider => ({ id: provider.id, enabled: provider.enabled })),
-            syncProvider: (providerId, shouldContinue) => this.syncProviderModelsInBackground(providerId, shouldContinue),
-        });
+        startProviderModelSync(
+            {
+                listProviders: () => databaseService.getEnabledProviders(),
+                syncProvider: (providerId, shouldContinue) => this.syncProviderModelsInBackground(providerId, shouldContinue),
+            },
+            GO_GATEWAY_LIMITS
+        );
         if (databaseService.getAllProviders().some(provider => provider.enabled && provider.type === 'aihubmix')) {
             getAihubmixModelCatalog().catch(error => {
                 console.error('[AIHubMix] Background model catalog initialization failed:', error);

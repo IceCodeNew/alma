@@ -1,14 +1,22 @@
 import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { fetchOpenRouterModelCatalog } from './openrouter-images';
 import type { StoredProviderModel } from './database-schema';
-import { createProviderModelSyncScheduler, mergeProviderModelCatalog, syncProviderModelCatalog } from './provider-model-sync';
+import {
+    createProviderModelSyncScheduler,
+    mergeProviderModelCatalog,
+    providerModelSyncChanged,
+    startProviderModelSync,
+    stopProviderModelSync,
+    syncProviderModelCatalog,
+} from './provider-model-sync';
 
 let server: Server;
 let baseUrl = '';
 
 beforeAll(async () => {
     server = createServer((req, res) => {
-        if (req.url === '/catalog') {
+        if (req.url === '/catalog' || req.url === '/models') {
             res.setHeader('content-type', 'application/json');
             res.end(
                 JSON.stringify({
@@ -39,10 +47,33 @@ afterAll(async () => {
 });
 
 afterEach(() => {
+    stopProviderModelSync();
     vi.useRealTimers();
 });
 
 describe('provider model catalog sync', () => {
+    it('does not start a second clock or react to changes when Go owns catalog sync', async () => {
+        vi.useFakeTimers();
+        const calls: string[] = [];
+        const input = {
+            listProviders: () => [{ id: 'gw', enabled: true }],
+            syncProvider: async (id: string) => {
+                calls.push(id);
+            },
+        };
+        startProviderModelSync(input, true);
+        providerModelSyncChanged('gw');
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect(calls).toEqual([]);
+        startProviderModelSync(input, false);
+        await vi.advanceTimersByTimeAsync(19_999);
+        expect(calls).toEqual([]);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(calls).toEqual(['gw']);
+        await vi.advanceTimersByTimeAsync(580_000);
+        expect(calls).toEqual(['gw', 'gw']);
+    });
+
     it('adds fetched models without changing enabled IDs or per-model settings', async () => {
         const enabledModels = ['m1'];
         const existing: StoredProviderModel[] = [
@@ -83,6 +114,12 @@ describe('provider model catalog sync', () => {
             imageGenerationMode: 'async',
             apiFormat: 'anthropic',
         });
+    });
+
+    it('allows a partial OpenRouter preview but rejects that same result for background sync', async () => {
+        const manual = await fetchOpenRouterModelCatalog(fetch, baseUrl, {});
+        expect(manual.models.map(model => model.id)).toEqual(['m1', 'm2']);
+        await expect(fetchOpenRouterModelCatalog(fetch, baseUrl, {}, true)).rejects.toThrow('/images/models');
     });
 
     it('keeps the old catalog on a failed or empty response', async () => {
@@ -204,6 +241,23 @@ describe('provider model catalog sync', () => {
 });
 
 describe('mergeProviderModelCatalog', () => {
+    it('keeps unprobed ACP effort and speed options but respects an explicit probe', () => {
+        const capabilities = { acpEffortLevels: ['high'], reasoningLevels: ['high'], acpFastMode: true, acpUltrafast: false };
+        const existing = [{ id: 'agent', name: 'Agent', capabilities }];
+        const listed = [{ id: 'agent', name: 'Agent', capabilities: { streaming: true } }];
+        expect(mergeProviderModelCatalog(existing, listed, 'acp')[0].capabilities).toEqual({ ...capabilities, streaming: true, reasoning: true });
+        expect(mergeProviderModelCatalog(existing, listed, 'acp', new Set(['agent']))[0].capabilities).toEqual({ streaming: true });
+    });
+
+    it('tracks gateway protocol changes without pinning a detected Responses model', () => {
+        const gateway = { id: 'gw', name: 'Gateway', apiFormat: 'openai-responses' as const };
+        const manual = { ...gateway, id: 'manual', isManual: true };
+        const chat = { id: 'gw', name: 'Gateway' };
+        expect(mergeProviderModelCatalog([gateway, manual], [chat], 'custom')).toEqual([chat, manual]);
+        expect(mergeProviderModelCatalog([gateway, manual], [{ ...chat, id: 'new' }], 'custom').map(m => m.id)).toEqual(['new', 'manual']);
+        expect(mergeProviderModelCatalog([chat], [gateway], 'custom')).toEqual([gateway]);
+    });
+
     it('retains an omitted model with user configuration after a short successful catalog', () => {
         const configured: StoredProviderModel = {
             id: 'configured',

@@ -90,7 +90,7 @@ func (s *Service) RecordACPEffortLevels(ctx context.Context, providerID, modelID
 	m := stored.Clone()
 	m.Set("capabilities", caps)
 	updated[index] = m
-	row, err := s.storeAvailable(ctx, db, providerID, validModels(updated))
+	row, err := s.storeAvailable(ctx, db, cur, validModels(updated), nil)
 	if err != nil {
 		return warn(err)
 	}

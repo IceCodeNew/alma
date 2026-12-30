@@ -139,7 +139,7 @@ func (s *Service) openRouterCatalog(ctx context.Context, baseURL string, h []hea
 				return
 			}
 			body, ok := r.json()
-			if !ok || body == nil {
+			if !ok || body == nil || s.incompleteCatalog(body) {
 				res[i].warn = ep + " failed: response body"
 				return
 			}
@@ -155,6 +155,9 @@ func (s *Service) openRouterCatalog(ctx context.Context, baseURL string, h []hea
 	for _, g := range res {
 		if g.err != nil {
 			return nil, false, g.err
+		}
+		if s.catalogOnly && !validRouterList(g.list) {
+			return nil, false, errDefer
 		}
 		if g.list != nil {
 			catalogs = append(catalogs, g.list)
@@ -239,4 +242,13 @@ func (s *Service) fetchOpenRouter(ctx context.Context, row *jsonx.Object, apiKey
 		out[i] = fetched{id: m.id, name: name, caps: c}
 	}
 	return out, nil
+}
+
+func validRouterList(list []any) bool {
+	for _, item := range list {
+		if id, _ := propOf(item, "id").(string); strings.TrimSpace(id) == "" {
+			return false
+		}
+	}
+	return len(list) != 0
 }
