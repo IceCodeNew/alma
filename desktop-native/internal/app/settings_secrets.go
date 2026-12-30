@@ -102,7 +102,7 @@ func (a *App) secSRow(c *ui.Context, p *theme.Palette, st *secSState, s api.Secr
 		note = *s.Note
 	}
 	sItemRow(c, p, "secS-row-"+s.Name, sItem{
-		icon: siSec16KeyRound, name: s.Name, nameMono: true, nameSelectable: true, sub: note,
+		icon: siSec16KeyRound, name: s.Name, nameMono: true, nameSel: true, sub: note,
 		badges: func() {
 			if !s.Encrypted {
 				ui.Icon(c, siSecShieldAlert).Size(12, 12).TextColor(ui.Hex(secSAmber)).
