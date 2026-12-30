@@ -188,7 +188,6 @@ export interface ToolWillExecuteInput {
 export interface ToolWillExecuteOutput {
     args?: Record<string, unknown>;
     cancel?: boolean;
-    /** Human-readable context for the agent when a hook cancels execution. */
     reason?: string;
 }
 
@@ -437,24 +436,20 @@ export interface HookRegistration<T extends HookName = HookName> {
 // Plugin Hooks Registry
 // ============================================================================
 
-// Handlers share output.cancel. A later handler must set it itself to replace a denial reason.
+// Later handlers must set output.cancel to replace a denial; mask before the next handler reads it.
 function trackToolDenial(output: ToolWillExecuteOutput) {
-    let inheritedCancel = output.cancel === true;
-    const previous = inheritedCancel ? output.reason : undefined;
+    let inherited = output.cancel === true;
+    const prev = inherited ? output.reason : undefined;
+    const set: ProxyHandler<ToolWillExecuteOutput>['set'] = (o, k, v) => {
+        if (k === 'cancel') inherited = false;
+        return Reflect.set(o, k, v);
+    };
     return {
-        output: inheritedCancel
-            ? new Proxy(output, {
-                  set(target, key, value) {
-                      if (key === 'cancel') inheritedCancel = false;
-                      return Reflect.set(target, key, value);
-                  },
-              })
-            : output,
+        output: inherited ? new Proxy(output, { set }) : output,
         finish() {
-            const reason = !inheritedCancel && typeof output.reason === 'string' ? output.reason.trim() : '';
-            // The next handler can read the denial before the tool constructs its error.
-            if (output.cancel === true && reason) output.reason = redactDenialReason(reason);
-            else if (output.cancel === true && previous) output.reason = previous;
+            const next = !inherited && typeof output.reason === 'string' ? output.reason.trim() : '';
+            const reason = next ? redactDenialReason(next) : prev;
+            if (output.cancel === true && reason) output.reason = reason;
             else delete output.reason;
         },
     };
@@ -525,6 +520,7 @@ class PluginHooksRegistry {
 
         console.log(`[Plugins] Triggering hook: ${hookName} with ${registrations.length} handlers`);
 
+        // Run handlers sequentially
         for (const registration of registrations) {
             const denial = hookName === 'tool.willExecute' && output ? trackToolDenial(output as ToolWillExecuteOutput) : undefined;
             try {

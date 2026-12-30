@@ -66,8 +66,7 @@ func TestB10PluginTurnChat(t *testing.T) {
 	ctHooksRestore(t, c)
 	c.put("/api/hooks", map[string]any{"config": map[string]any{"hooks": map[string]any{
 		"tool.willExecute": []any{map[string]any{"matcher": "^" + prefix + "commandDenied$", "hooks": []any{map[string]any{
-			"type":    "command",
-			"command": `printf '%s\n' '{"decision":"block","reason":"hooks.json denied this harmless command; use a safe alternative"}'`,
+			"type": "command", "command": `printf '%s\n' '{"decision":"block","reason":"hooks.json denied this harmless command; use a safe alternative"}'`,
 		}}}},
 	}}}).Want(200)
 
@@ -123,15 +122,6 @@ func TestB10PluginTurnChat(t *testing.T) {
 	if len(results) != len(names) {
 		t.Fatalf("model got %d tool results, want %d: %v", len(results), len(names), results)
 	}
-	const commandDeniedReason = "hooks.json denied this harmless command; use a safe alternative"
-	commandDeniedContent := jsonStr(dig(results["call_b10_commandDenied"], "content"))
-	if !strings.Contains(commandDeniedContent, commandDeniedReason) {
-		t.Fatalf("model did not receive the command hook reason: %q", commandDeniedContent)
-	}
-	genericContent := jsonStr(dig(results["call_b10_cancelled"], "content"))
-	if strings.Contains(genericContent, commandDeniedReason) {
-		t.Fatalf("generic plugin cancellation unexpectedly has a reason: %q", genericContent)
-	}
 
 	msgs := c.get("/api/threads/" + esc(tid) + "/messages").Want(200).Arr()
 	if len(msgs) != 2 || !strings.Contains(assistantText(msgs[1]), "b10 done") {
@@ -152,14 +142,6 @@ func TestB10PluginTurnChat(t *testing.T) {
 			}
 		}
 		parts[cid] = keep
-	}
-	commandDeniedErrorText := jsonStr(dig(parts["call_b10_commandDenied"], "errorText"))
-	if !strings.Contains(commandDeniedErrorText, commandDeniedReason) {
-		t.Fatalf("persisted command hook reason is missing: %q", commandDeniedErrorText)
-	}
-	genericErrorText := jsonStr(dig(parts["call_b10_cancelled"], "errorText"))
-	if strings.Contains(genericErrorText, commandDeniedReason) {
-		t.Fatalf("persisted generic plugin cancellation unexpectedly has a reason: %q", genericErrorText)
 	}
 	got := b7Normalize(map[string]any{"modelToolResults": results, "persistedToolParts": parts}, id).(map[string]any)
 	b10Golden(t, "chat", got)

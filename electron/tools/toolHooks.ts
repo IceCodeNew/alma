@@ -364,10 +364,8 @@ function wrapToolExecute(toolName: string, originalExecute: (...args: unknown[])
             });
             // Check if hook wants to cancel execution
             if (cancelled) {
-                // Errors bypass cleanToolResult. Mask before clipping so a partial credential cannot escape.
-                const reason = redactDenialReason(willExecuteOutput.reason ?? '');
-                const clipped = /^(.{699}).{2}/su.exec(reason);
-                const detail = clipped ? `${clipped[1]}…` : reason;
+                // Errors bypass cleanToolResult; mask before clipping so partial credentials cannot escape.
+                const detail = redactDenialReason(willExecuteOutput.reason ?? '').replace(/^(.{699}).{2,}$/su, '$1…');
                 throw new Error(`Tool execution cancelled by plugin hook: ${toolName}${detail ? `: ${detail}` : ''}`);
             }
 
