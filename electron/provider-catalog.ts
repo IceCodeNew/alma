@@ -1,5 +1,5 @@
 import { resolveAihubmixOpenAIBaseURL } from '../shared/lib/aihubmix';
-import { readCatalog } from './catalog-http';
+import { fetchCatalogList, readCatalog } from './catalog-http';
 import type { Provider } from './database-schema';
 import type { DatabaseService } from './database-sqlite';
 import { gatewayListHeaders, gatewayModelName } from './gateway-model-hints';
@@ -32,9 +32,24 @@ export function gatewayCatalogRequest(provider: Provider) {
     return { urls, headers: { ...headers, 'Content-Type': 'application/json', ...gatewayListHeaders(provider), ...custom } as Record<string, string> };
 }
 
+export function zaiCodingBase(base?: string | null) {
+    return catalogBase(base || 'https://api.z.ai/api/coding/paas/v4');
+}
+
+export function catalogProtocol(provider: Provider) {
+    if (provider.type === 'cloudflare-ai-gateway') {
+        const url = provider.baseURL?.toLowerCase();
+        if (url?.includes('/anthropic')) return 'anthropic';
+        if (url?.includes('/google')) return 'google';
+    }
+    return provider.type === 'custom' && provider.apiFormat === 'anthropic' ? 'anthropic' : provider.type;
+}
+
 /** The agent cannot choose a default host for a third party's credentials. Unknown links have no HTTP destination. */
 export function linkedCatalogRequest(cmd: string, provider: Provider) {
-    if (!provider.enabled || splitApiKeys(provider.apiKey).length !== 1 || !['codex-acp', 'claude-code-acp'].includes(cmd)) return;
+    const keys = splitApiKeys(provider.apiKey);
+    if (!provider.enabled || !keys.length || !['codex-acp', 'claude-code-acp'].includes(cmd)) return;
+    if (keys.length > 1 && catalogProtocol(provider) !== 'anthropic') return;
     const base = provider.baseURL ? catalogBase(provider.baseURL) : undefined;
     const headers: Record<string, string> = { Authorization: `Bearer ${provider.apiKey}`, 'Content-Type': 'application/json' };
     let endpoint: string;
@@ -54,6 +69,10 @@ export function linkedCatalogRequest(cmd: string, provider: Provider) {
             headers['anthropic-version'] = '2023-06-01';
             break;
         }
+        case 'zai-coding-plan':
+            if (cmd !== 'claude-code-acp') return;
+            endpoint = zaiCodingBase(base);
+            break;
         case 'kimi-coding-plan':
             if (cmd !== 'claude-code-acp') return;
             endpoint = base || 'https://api.kimi.com/coding/v1';
@@ -78,9 +97,9 @@ export function linkedCatalogRequest(cmd: string, provider: Provider) {
 }
 
 /** Try the conventional custom /v1 path only on HTTP failure, never to hide a partial response. */
-async function requestList(fetcher: typeof fetch, { urls, headers }: ReturnType<typeof gatewayCatalogRequest>) {
+async function requestList(fetcher: typeof fetch, protocol: string, { urls, headers }: ReturnType<typeof gatewayCatalogRequest>) {
     for (const url of urls) {
-        const response = await fetcher(url, { headers });
+        const response = await fetchCatalogList(fetcher, protocol, url, headers);
         if (response.ok) return { url, response };
         await response.body?.cancel();
         if (url === urls.at(-1)) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -92,7 +111,7 @@ async function requestList(fetcher: typeof fetch, { urls, headers }: ReturnType<
 export async function fetchLinkedCatalog(cmd: string, provider: Provider, fetcher: typeof fetch) {
     const request = linkedCatalogRequest(cmd, provider);
     if (!request) return;
-    const { response } = await requestList(fetcher, request);
+    const { response } = await requestList(fetcher, catalogProtocol(provider), request);
     const body = await readCatalog(response);
     const items = body.data ?? body.models;
     if (!Array.isArray(items) || !items.length) throw new Error('Empty linked catalog');

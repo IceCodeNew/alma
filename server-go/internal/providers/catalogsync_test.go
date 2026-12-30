@@ -137,10 +137,20 @@ func TestCatalogGatewayPersistence(t *testing.T) {
 	}
 }
 
+func TestCatalogZaiDefaultDestination(t *testing.T) {
+	row := jsonx.NewObject()
+	row.Set("type", "zai-coding-plan")
+	row.Set("apiKey", "fixture")
+	urls, _, err := linkedCatalogRequest("claude-code-acp", row)
+	if err != nil || len(urls) != 1 || urls[0] != "https://api.z.ai/api/coding/paas/v4/models" {
+		t.Fatal(urls, err)
+	}
+}
+
 // Unsupported links must stop before either the network or the agent sees the key.
 func TestManualLinkedDestination(t *testing.T) {
 	for _, tc := range []struct{ typ, base, path string }{
-		{"zai-coding-plan", "/zai", ""},
+		{"zai-coding-plan", "/zai/", "/zai/models"},
 		{"custom", "", ""},
 		{"custom", "/tenant/v1/", "/tenant/v1/models"},
 		{"anthropic", "/tenant", "/tenant/v1/models"},
@@ -150,7 +160,8 @@ func TestManualLinkedDestination(t *testing.T) {
 			var calls atomic.Int32
 			r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
 				calls.Add(1)
-				if req.URL.Path != tc.path || (tc.typ == "anthropic" && req.Header.Get("x-api-key") != "fixture") {
+				if req.URL.Path != tc.path || (tc.typ == "anthropic" && req.Header.Get("x-api-key") != "fixture") ||
+					(tc.typ == "zai-coding-plan" && req.Header.Get("Authorization") != "Bearer fixture") {
 					t.Errorf("unexpected linked request to %s", req.URL.Path)
 				}
 				w.Write([]byte(`{"data":[{"id":"listed"}]}`))
@@ -314,7 +325,7 @@ func TestCatalogSyncRejectsPartialPages(t *testing.T) {
 					row["acpCommand"], row["acpApiProviderId"] = "claude-code-acp", "api"
 				}
 				r.insert(t, row)
-				(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, "target", false, nil)
+				(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, snapshotCatalog(t.Context(), r.db, "target"), nil)
 				got := r.stored(t, "target")
 				if calls.Load() != 1 {
 					t.Fatalf("requests=%d", calls.Load())
@@ -350,7 +361,7 @@ func TestCatalogSyncLinkedOpenRouterDestination(t *testing.T) {
 			}
 			r.insert(t, map[string]any{"id": "api", "type": "openrouter", "baseURL": r.url + "/tenant/v1/", "apiKey": "fixture"})
 			r.insert(t, map[string]any{"id": "client", "type": "acp", "acpCommand": cmd, "acpApiProviderId": "api"})
-			(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, "client", false, nil)
+			(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, snapshotCatalog(t.Context(), r.db, "client"), nil)
 			if got := r.stored(t, "client"); !strings.Contains(got, `"id":"tenant-model"`) {
 				t.Fatalf("missing linked model: %s", got)
 			}
@@ -365,12 +376,219 @@ func TestCatalogSyncLinkedACP(t *testing.T) {
 	r.insert(t, map[string]any{"id": "api", "type": "custom", "baseURL": r.url})
 	r.insert(t, map[string]any{"id": "client", "type": "acp", "acpCommand": "codex-acp", "acpApiProviderId": "api",
 		"availableModels": `[{"id":"agent","capabilities":{"acpEffortLevels":["high"],"acpFastMode":true,"acpUltrafast":false}}]`})
-	(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, "client", false, nil)
+	(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, snapshotCatalog(t.Context(), r.db, "client"), nil)
 	got := r.stored(t, "client")
 	for _, want := range []string{`"id":"new"`, `"acpEffortLevels":["high"]`, `"acpFastMode":true`, `"acpUltrafast":false`} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %s in %s", want, got)
 		}
+	}
+}
+
+func TestCatalogSharedResponseBeforeManualFetch(t *testing.T) {
+	var requests atomic.Int32
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/gate/models" {
+			close(entered)
+			<-release
+		} else if requests.Add(1) > 1 {
+			w.Write([]byte(`{"data":[{"id":"manual"}]}`))
+			return
+		}
+		w.Write([]byte(`{"data":[{"id":"earlier"}]}`))
+	})
+	r.svc.Bridge = nodebridge.New(nil, "")
+	for _, id := range []string{"a", "gate", "b"} {
+		base := r.url
+		if id == "gate" {
+			base += "/gate"
+		}
+		r.insert(t, map[string]any{"id": id, "type": "openai", "baseURL": base})
+	}
+	go func() {
+		defer close(done)
+		(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+	}()
+	func() {
+		defer close(release)
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("pass did not reach the gate")
+		}
+		if !strings.Contains(r.stored(t, "a"), `"earlier"`) {
+			t.Fatal("first catalog not yet committed")
+		}
+		if code, _ := r.fetchModels(t, "b"); code != 200 || !strings.Contains(r.stored(t, "b"), `"manual"`) {
+			t.Fatal("manual fetch did not commit")
+		}
+	}()
+	<-done
+	if got := r.stored(t, "b"); !strings.Contains(got, `"manual"`) || requests.Load() != 2 {
+		t.Fatalf("later consumer reverted: %s (requests=%d)", got, requests.Load())
+	}
+}
+
+func TestCatalogPages(t *testing.T) {
+	for _, typ := range []string{"google", "anthropic", "linked", "custom"} {
+		t.Run(typ, func(t *testing.T) {
+			var calls atomic.Int32
+			r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+				calls.Add(1)
+				key, cursor := req.Header.Get("x-api-key"), req.URL.Query().Get("after_id")
+				if typ == "google" {
+					key, cursor = req.Header.Get("x-goog-api-key"), req.URL.Query().Get("pageToken")
+					if req.URL.Query().Get("key") != key {
+						t.Error("Google key mismatch")
+					}
+				} else if req.Header.Get("anthropic-version") != "2023-06-01" {
+					t.Error("missing version")
+				}
+				if req.URL.Path != "/tenant/v1/models" || (key != "a" && key != "b") || (cursor != "" && cursor != key+"+&/") {
+					t.Errorf("unexpected page request %s", req.URL)
+				}
+				if typ == "google" {
+					if cursor == "" {
+						w.Write([]byte(`{"models":[{"name":"models/` + key + `1"}],"nextPageToken":"` + key + `+&/"}`))
+					} else {
+						w.Write([]byte(`{"models":[{"name":"models/` + key + `2"}]}`))
+					}
+				} else if cursor == "" {
+					w.Write([]byte(`{"data":[{"id":"` + key + `+&/"}],"has_more":true,"last_id":"` + key + `+&/"}`))
+				} else {
+					w.Write([]byte(`{"data":[{"id":"` + key + `2"}],"has_more":false}`))
+				}
+			})
+			r.svc.Bridge = nodebridge.New(nil, "")
+			row := map[string]any{"id": "target", "type": typ, "baseURL": r.url + "/tenant/v1", "apiKey": "a,b"}
+			if typ == "linked" {
+				r.insert(t, map[string]any{"id": "src", "type": "anthropic", "apiKey": "a,b", "baseURL": r.url + "/tenant/v1"})
+				row = map[string]any{"id": "target", "type": "acp", "acpCommand": "claude-code-acp", "acpApiProviderId": "src"}
+			} else if typ == "custom" {
+				row["apiFormat"] = "anthropic"
+			}
+			r.insert(t, row)
+			(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+			if got := r.stored(t, "target"); !strings.Contains(got, `"a2"`) || !strings.Contains(got, `"b2"`) || calls.Load() != 4 {
+				t.Errorf("background: %s (%d calls)", got, calls.Load())
+			}
+			code, out := r.fetchModels(t, "target")
+			ids, _ := out.Val("data").([]any)
+			if code != 200 || len(ids) != 4 || ids[1] != "a2" || ids[3] != "b2" || calls.Load() != 8 {
+				t.Fatalf("manual: %d %v (%d calls)", code, ids, calls.Load())
+			}
+		})
+	}
+}
+
+func TestCatalogBadContinuation(t *testing.T) {
+	for _, body := range []string{`{"data":[{"id":"next"}],"has_more":true,"last_id":"next"}`, `{"data":[null]}`, `{"data":[]}`, `{"data":[{"id":"bad"}],"nextPageToken":"other"}`} {
+		var calls atomic.Int32
+		r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+			if calls.Add(1) == 1 {
+				w.Write([]byte(`{"data":[{"id":"next"}],"has_more":true,"last_id":"next"}`))
+			} else {
+				w.Write([]byte(body))
+			}
+		})
+		r.insert(t, map[string]any{"id": "api", "type": "anthropic", "baseURL": r.url, "availableModels": `[{"id":"old"}]`})
+		(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+		if got := r.stored(t, "api"); got != `[{"id":"old"}]` || calls.Load() != 2 {
+			t.Errorf("continuation %s: %s (%d calls)", body, got, calls.Load())
+		}
+	}
+}
+
+func TestCatalogPageLimitAndCancellation(t *testing.T) {
+	for _, limit := range []int32{2, 100} {
+		ctx, cancel := context.WithCancel(t.Context())
+		var calls atomic.Int32
+		r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+			page := calls.Add(1)
+			if limit == 2 && page == 2 {
+				cancel()
+			}
+			if page > limit {
+				w.Write([]byte(`{"models":[{"name":"models/end"}]}`))
+				return
+			}
+			w.Write([]byte(`{"models":[{"name":"models/new"}],"nextPageToken":"` + strings.Repeat("x", int(page)) + `"}`))
+		})
+		r.insert(t, map[string]any{"id": "api", "type": "google", "baseURL": r.url, "availableModels": `[{"id":"old"}]`})
+		(&GatewayLimits{Service: r.svc}).syncCatalogs(ctx, false)
+		cancel()
+		if got := r.stored(t, "api"); got != `[{"id":"old"}]` || calls.Load() != limit {
+			t.Errorf("limit %d: %s (%d calls)", limit, got, calls.Load())
+		}
+	}
+}
+
+func TestCatalogManualFormatAfterPut(t *testing.T) {
+	var calls atomic.Int32
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		endpoint := "/responses"
+		if calls.Add(1) > 1 {
+			endpoint = "/chat/completions"
+		}
+		w.Write([]byte(`{"data":[{"id":"auto","native_endpoints":["` + endpoint + `"]},{"id":"legacy"}]}`))
+	})
+	r.insert(t, map[string]any{"id": "gw", "type": "custom", "baseURL": r.url, "availableModels": `[{"id":"auto","isManual":true},{"id":"legacy","isManual":true,"apiFormat":"openai-responses"}]`})
+	r.svc.Bridge = nodebridge.New(nil, "")
+	if code, _ := r.fetchModels(t, "gw"); code != 200 || strings.Count(r.stored(t, "gw"), `"openai-responses"`) != 2 {
+		t.Fatal(r.stored(t, "gw"))
+	}
+	r.svc.Bridge = nil
+	w, err := r.do(t, "PUT", "/api/providers/gw/models", `{"models":[],"availableModels":[{"id":"auto","isManual":true,"apiFormat":"openai-responses"},{"id":"legacy","isManual":true,"apiFormatDetected":true}]}`)
+	if err != nil || w.Code != 200 {
+		t.Fatal(err, w.Code)
+	}
+	(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+	got := r.stored(t, "gw")
+	before, after, _ := strings.Cut(got, `"id":"legacy"`)
+	if strings.Contains(before, "apiFormat") || !strings.Contains(after, `"apiFormat":"openai-responses"`) || calls.Load() != 2 {
+		t.Fatal(got)
+	}
+}
+
+func TestCatalogFailedSecondKeyPage(t *testing.T) {
+	var calls atomic.Int32
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		calls.Add(1)
+		if req.Header.Get("x-api-key") == "a" {
+			w.Write([]byte(`{"data":[{"id":"first"}]}`))
+		} else if req.URL.Query().Get("after_id") == "next" {
+			w.WriteHeader(http.StatusNotFound)
+		} else {
+			w.Write([]byte(`{"data":[{"id":"next"}],"has_more":true,"last_id":"next"}`))
+		}
+	})
+	r.insert(t, map[string]any{"id": "api", "type": "anthropic", "apiKey": "a,b", "baseURL": r.url, "availableModels": `[{"id":"old"}]`})
+	r.svc.Bridge = nodebridge.New(nil, "")
+	code, out := r.fetchModels(t, "api")
+	if calls.Load() != 3 || code < 400 || r.stored(t, "api") != `[{"id":"old"}]` {
+		t.Fatal(code, jsonx.MarshalString(out), r.stored(t, "api"), calls.Load())
+	}
+}
+
+func TestCatalogOpenRouterPreview(t *testing.T) {
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/images/models" || strings.HasPrefix(req.URL.Path, "/offline/") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write([]byte(`{"data":[{"id":"chat"}]}`))
+	})
+	r.insert(t, map[string]any{"id": "or", "type": "openrouter", "baseURL": r.url, "availableModels": `[{"id":"old"}]`})
+	r.svc.Bridge = nodebridge.New(nil, "")
+	code, out := r.fetchModels(t, "or")
+	if code != 200 || out.Val("preview") != true || !jsonx.Truthy(out.Val("warning")) || jsonx.MarshalString(out.Val("data")) != `["chat"]` || r.stored(t, "or") != `[{"id":"old"}]` {
+		t.Fatal(jsonx.MarshalString(out), r.stored(t, "or"))
+	}
+	r.insert(t, map[string]any{"id": "offline", "type": "openrouter", "baseURL": r.url + "/offline", "availableModels": `[{"id":"old"}]`})
+	code, out = r.fetchModels(t, "offline")
+	if code != 200 || out.Has("preview") || out.Has("warning") || r.stored(t, "offline") != `[{"id":"old"}]` {
+		t.Fatal("the fixed fallback is not a partially fetched catalog", jsonx.MarshalString(out))
 	}
 }
 
@@ -672,6 +890,10 @@ func TestCatalogDoesNotSelectACPModel(t *testing.T) {
 			if got := r.stored(t, "client"); !strings.Contains(got, `"id":"new"`) || !strings.Contains(got, `"acpFallbackModelId":"`+previous+`"`) {
 				t.Errorf("lost %s: %s", previous, got)
 			}
+		}
+		w, err := r.do(t, "PUT", "/api/providers/client/models", `{"models":[],"availableModels":[{"id":"new","acpFallbackModelId":"injected","providerOptions":{"x":1}}]}`)
+		if err != nil || w.Code != 200 || !strings.Contains(r.stored(t, "client"), `"acpFallbackModelId":"`+previous+`"`) {
+			t.Fatalf("options PUT changed fallback: %v %s", err, w.Body.String())
 		}
 		r.svc.Bridge = nodebridge.New(nil, "")
 		if code, _ := r.fetchModels(t, "client"); code != 200 || strings.Contains(r.stored(t, "client"), "acpFallbackModelId") {

@@ -44,6 +44,9 @@ func (s *Service) fetchACP(ctx context.Context, db *sql.DB, row, lp *jsonx.Objec
 			return nil, &early{400, errorBody("Linked provider unavailable")}, nil
 		}
 		list, ok, err := s.acpLinkedModels(ctx, acpCommand, lp)
+		if errors.Is(err, errIncompleteLinkedCatalog) {
+			return nil, &early{502, errorBody("Cannot list models for this linked provider")}, nil
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -111,6 +114,11 @@ func linkedCatalogRequest(cmd string, lp *jsonx.Object) ([]string, []header, err
 			base += "/v1"
 		}
 		h = anthropicHeaders(key)
+	case "zai-coding-plan":
+		if cmd != "claude-code-acp" {
+			return nil, nil, nil
+		}
+		base = cmp.Or(base, zaiCodingBase)
 	case "kimi-coding-plan":
 		if cmd != "claude-code-acp" {
 			return nil, nil, nil
@@ -133,15 +141,39 @@ func linkedCatalogRequest(cmd string, lp *jsonx.Object) ([]string, []header, err
 	return []string{base + "/models"}, h, nil
 }
 
+var errIncompleteLinkedCatalog = errors.New("incomplete linked catalog")
+
 // Both timer and manual reads use the same destinations. Only the latter may launch a native agent.
 func (s *Service) acpLinkedModels(ctx context.Context, acpCommand string, lp *jsonx.Object) ([]fetched, bool, error) {
+	typ := catalogProtocol(lp)
+	reader := &Service{fetch: s.fetch, responses: s.responses}
+	key, _ := lp.Val("apiKey").(string)
+	keys := SplitAPIKeys(key)
+	if typ != "anthropic" || len(keys) < 2 {
+		return reader.acpLinkedKey(ctx, acpCommand, lp, typ)
+	}
+	var all []fetched
+	for _, key := range keys {
+		source := lp.Clone()
+		source.Set("apiKey", key)
+		list, ok, err := reader.acpLinkedKey(ctx, acpCommand, source, typ)
+		if !ok || err != nil {
+			return nil, false, errIncompleteLinkedCatalog
+		}
+		all = append(all, list...)
+	}
+	return all, true, nil
+}
+
+func (s *Service) acpLinkedKey(ctx context.Context, acpCommand string, lp *jsonx.Object, protocol string) ([]fetched, bool, error) {
 	urls, h, err := linkedCatalogRequest(acpCommand, lp)
 	if err != nil || len(urls) == 0 {
 		return nil, false, err
 	}
 	claude := acpCommand == "claude-code-acp"
 	var res *fetchResult
-	for _, u := range urls {
+	var u string
+	for _, u = range urls {
 		res, err = s.get(ctx, u, h)
 		if err != nil || res.ok() {
 			break
@@ -157,9 +189,9 @@ func (s *Service) acpLinkedModels(ctx context.Context, acpCommand string, lp *js
 	if !res.ok() {
 		return nil, false, nil
 	}
-	data, ok := s.catalogJSON(res)
+	data, ok := s.catalogPages(ctx, protocol, u, h, res)
 	if !ok {
-		return nil, false, nil
+		return nil, false, errIncompleteLinkedCatalog
 	}
 	if data == nil {
 		return nil, false, nil // data.data throws on null

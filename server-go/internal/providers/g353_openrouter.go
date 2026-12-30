@@ -196,7 +196,8 @@ func (s *Service) fetchOpenRouter(ctx context.Context, row *jsonx.Object, apiKey
 	}
 	if !ok {
 		log.Printf("[OpenRouter] Error fetching OpenRouter models: no catalog answered")
-		return s.withCaps(ctx, openRouterFallback, nil, "openrouter")
+		// Only offer the fixed fallback if no key supplied a live catalog.
+		return nil, nil
 	}
 	ids := make([]string, len(models))
 	for i, m := range models {

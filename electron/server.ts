@@ -580,8 +580,8 @@ import { withUsageTracking } from './usage-tracking';
 import { goCallSession, runInLlmSession } from './llm-session';
 import { setHerdrCallRelay } from './herdr/client';
 import { isDeepStrictEqual } from 'node:util';
-import { createCatalogFetch, readCatalog, readCatalogItems, type CatalogResponses } from './catalog-http';
-import { catalogRevision, enabledCatalogIds, fetchLinkedCatalog, gatewayCatalogRequest } from './provider-catalog';
+import { createCatalogFetch, fetchCatalogList, IncompleteCatalog, readCatalog, readCatalogItems, type CatalogResponses } from './catalog-http';
+import { catalogProtocol, catalogRevision, enabledCatalogIds, fetchLinkedCatalog, gatewayCatalogRequest, zaiCodingBase } from './provider-catalog';
 import { embedderOf, fetchMagpieEmbedders, storedEmbeds } from './magpie-embedders';
 import {
     applyGatewayModelHints,
@@ -12248,7 +12248,9 @@ Write it in the same language as the user's message (or the agent's reply if the
     // Fetches models from provider API and stores them in database
     private async fetchProviderModels(req: express.Request, res: express.Response) {
         const providerId = req.params.id;
-        return withProviderModelSyncLock(providerId, () => this.fetchProviderModelsUnlocked(providerId, res));
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        return withProviderModelSyncLock(providerId, () => this.fetchProviderModelsUnlocked(providerId, res, undefined, createCatalogFetch(controller.signal)));
     }
 
     private async fetchProviderModelsUnlocked(providerId: string, res?: express.Response, snapshot?: Provider, catalogFetch = createCatalogFetch()) {
@@ -12377,12 +12379,10 @@ Write it in the same language as the user's message (or the agent's reply if the
                     const anthropicBaseURL = provider.baseURL || 'https://api.anthropic.com/v1';
                     const isCustomBaseURL = !!provider.baseURL;
                     try {
-                        const response = await catalogFetch(`${anthropicBaseURL}/models`, {
-                            headers: {
-                                'x-api-key': provider.apiKey,
-                                'anthropic-version': '2023-06-01',
-                                'Content-Type': 'application/json',
-                            },
+                        const response = await fetchCatalogList(catalogFetch, 'anthropic', `${anthropicBaseURL}/models`, {
+                            'x-api-key': provider.apiKey,
+                            'anthropic-version': '2023-06-01',
+                            'Content-Type': 'application/json',
                         });
 
                         if (response.ok) {
@@ -12450,10 +12450,8 @@ Write it in the same language as the user's message (or the agent's reply if the
                     const googleBaseURL = (provider.baseURL || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
                     const isCustomBaseURL = !!provider.baseURL;
                     try {
-                        const response = await catalogFetch(`${googleBaseURL}/models?key=${provider.apiKey}`, {
-                            headers: {
-                                'x-goog-api-key': provider.apiKey,
-                            },
+                        const response = await fetchCatalogList(catalogFetch, 'google', `${googleBaseURL}/models`, {
+                            'x-goog-api-key': provider.apiKey,
                         });
                         if (response.ok) {
                             const data = await readCatalog(response);
@@ -12569,7 +12567,8 @@ Write it in the same language as the user's message (or the agent's reply if the
                         const { models, warnings } = await fetchOpenRouterModelCatalog(catalogFetch, provider.baseURL, headers, background);
                         if (warnings.length > 0) {
                             preview = true;
-                            console.warn(`[OpenRouter] Partial model catalog: ${warnings.join('; ')}`);
+                            fetchWarning = 'Partial model catalog';
+                            console.warn(`[OpenRouter] ${fetchWarning}: ${warnings.join('; ')}`);
                         }
                         modelsWithCapabilities = await Promise.all(
                             models.map(async model => ({
@@ -12696,8 +12695,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 }
                 case 'zai-coding-plan': {
                     try {
-                        // Coding Plan uses dedicated coding endpoint: https://api.z.ai/api/coding/paas/v4
-                        const baseURL = provider.baseURL || 'https://api.z.ai/api/coding/paas/v4';
+                        const baseURL = zaiCodingBase(provider.baseURL);
                         const response = await catalogFetch(`${baseURL}/models`, {
                             headers: {
                                 Authorization: `Bearer ${provider.apiKey}`,
@@ -12894,7 +12892,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         let listUrl = '';
                         for (const url of candidateUrls) {
                             listUrl = url;
-                            response = await catalogFetch(url, { headers: listHeaders });
+                            response = await fetchCatalogList(catalogFetch, catalogProtocol(provider), url, listHeaders);
                             if (response.ok) break;
                             console.warn(`[Models] Custom provider ${url} returned ${response.status} ${response.statusText}.`);
                         }
@@ -12978,15 +12976,13 @@ Write it in the same language as the user's message (or the agent's reply if the
                             .json({ error: 'Gateway URL is required (e.g., https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/openai)' });
                     }
                     // Detect upstream provider from the gateway URL
-                    const cfUrl = provider.baseURL.toLowerCase();
-                    const isAnthropicGateway = cfUrl.includes('/anthropic');
-                    const isGoogleGateway = cfUrl.includes('/google');
-
-                    if (isAnthropicGateway) {
+                    const protocol = catalogProtocol(provider);
+                    if (protocol === 'anthropic') {
                         // Anthropic via Cloudflare
                         try {
-                            const response = await catalogFetch(`${provider.baseURL}/models`, {
-                                headers: { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' },
+                            const response = await fetchCatalogList(catalogFetch, protocol, `${provider.baseURL}/models`, {
+                                'x-api-key': provider.apiKey,
+                                'anthropic-version': '2023-06-01',
                             });
                             if (response.ok) {
                                 const data = await readCatalog(response);
@@ -13003,10 +12999,11 @@ Write it in the same language as the user's message (or the agent's reply if the
                                 fallback.map(async id => ({ id, name: id, capabilities: await getModelCapabilitiesForApi(id, 'anthropic') }))
                             );
                         }
-                    } else if (isGoogleGateway) {
+                    } else if (protocol === 'google') {
                         // Google via Cloudflare
                         try {
-                            const response = await catalogFetch(`${provider.baseURL}/models?key=${provider.apiKey}`);
+                            const endpoint = `${provider.baseURL}/models?key=${encodeURIComponent(provider.apiKey)}`;
+                            const response = await fetchCatalogList(catalogFetch, protocol, endpoint, {});
                             if (response.ok) {
                                 const data = await readCatalog(response);
                                 const modelIds = (data.models || []).map((m: { name: string }) => m.name.replace('models/', ''));
@@ -13059,8 +13056,12 @@ Write it in the same language as the user's message (or the agent's reply if the
                                 modelsWithCapabilities = models;
                                 break;
                             }
-                        } catch {
+                        } catch (error) {
                             if (background) return [];
+                            if (res?.destroyed) return;
+                            if (error instanceof IncompleteCatalog || splitApiKeys(linkedProvider.apiKey).length > 1) {
+                                return res?.status(502).json({ error: 'Cannot list models for this linked provider' });
+                            }
                         }
                         // An agent launch would send the key to its own default host. Only native credentials may fall back.
                         const native = provider.acpCommand === 'claude-code-acp' ? 'anthropic' : 'openai';
@@ -13390,6 +13391,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 return modelsWithCapabilities;
             }
 
+            if (res.destroyed) return;
             const mergedModelsToStore = mergeProviderModelCatalog(provider.availableModels || [], modelsWithCapabilities, provider.type, probedAcpModelIds);
             // A manual fallback is a preview, not authority to replace a complete catalog.
             if (!preview && !fetchWarning && modelsWithCapabilities.length && modelsWithCapabilities.every(m => typeof m.id === 'string' && m.id.trim())) {
@@ -13411,6 +13413,7 @@ Write it in the same language as the user's message (or the agent's reply if the
             // Include autoDetectedCapabilities for the frontend Model Options dialog
             res.json({
                 ...(fetchWarning ? { warning: fetchWarning } : {}),
+                ...(provider.type === 'openrouter' && preview && fetchWarning ? { preview: true } : {}),
                 data: mergedModelsToStore.map(m => m.id),
                 models: await Promise.all(
                     mergedModelsToStore.map(async m => {
@@ -13463,7 +13466,8 @@ Write it in the same language as the user's message (or the agent's reply if the
             fetchModels: async () => {
                 const provider = databaseService.getProviderByIdFromDatabaseOnly(providerId);
                 if (!provider?.enabled) return [];
-                const keys = provider.type === 'acp' ? [] : splitApiKeys(provider.apiKey);
+                const protocol = catalogProtocol(provider);
+                const keys = ['acp', 'anthropic', 'google'].includes(protocol) ? [] : splitApiKeys(provider.apiKey);
                 const models: StoredProviderModel[] = [];
                 // The interactive multi-key fetch tolerates partial success. A timer must not.
                 const catalogFetch = createCatalogFetch(signal, responses);
@@ -13577,6 +13581,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             name: m.name,
                             isManual: m.isManual,
                             apiFormat: m.apiFormat ?? existing?.apiFormat,
+                            ...(existing?.apiFormatDetected && (m.apiFormat == null || m.apiFormat === existing.apiFormat) ? { apiFormatDetected: true } : {}),
                             providerOptions: m.providerOptions,
                             customHeaders: 'customHeaders' in m ? m.customHeaders : existing?.customHeaders,
                             extraBody: 'extraBody' in m ? m.extraBody : existing?.extraBody,
@@ -13593,6 +13598,10 @@ Write it in the same language as the user's message (or the agent's reply if the
                             capabilities: existing?.capabilities,
                         };
                     });
+                const fallback = provider.availableModels?.[0]?.acpFallbackModelId;
+                if (provider.type === 'acp' && !provider.models?.length && fallback && convertedModels.length) {
+                    Object.assign(convertedModels[0], { acpFallbackModelId: fallback });
+                }
                 return databaseService.updateProviderAvailableModels(providerId, convertedModels);
             });
             if (!updatedProvider) return res.status(404).json({ error: 'Provider not found' });

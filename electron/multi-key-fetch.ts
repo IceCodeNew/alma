@@ -182,6 +182,9 @@ function isModelList(url: URL | null, init: RequestInit): boolean {
     return method === 'GET' && !!url && /\/models\/?$/.test(url.pathname);
 }
 
+/** Ordinary callers can use a partial union. A catalog writer must never persist it. */
+export class PartialModelList extends Response {}
+
 /** Wraps a fetch so a request carrying several keys tries them in turn. */
 export function withMultiKeyRotation(inner: typeof fetch): typeof fetch {
     return async (input, init = {}) => {
@@ -250,7 +253,13 @@ export function withMultiKeyRotation(inner: typeof fetch): typeof fetch {
                 h.delete('content-length');
                 h.delete('content-encoding');
                 h.set('content-type', 'application/json');
-                return new Response(JSON.stringify(mergeModelLists(bodies)), { status: 200, statusText: first.statusText, headers: h });
+                // Merging discards per-key cursors. A catalog consumer must still know when a key returned only a page.
+                const partial =
+                    bodies.length !== answers.length ||
+                    answers.some(a => a instanceof Response && a.status === 206) ||
+                    bodies.some(b => b.has_more || b.nextPageToken);
+                const ListResponse = partial ? PartialModelList : Response;
+                return new ListResponse(JSON.stringify(mergeModelLists(bodies)), { status: 200, statusText: first.statusText, headers: h });
             }
             if (first) return first;
             const r = answers.find((a): a is Response => a instanceof Response);

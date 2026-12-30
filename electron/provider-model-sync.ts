@@ -39,7 +39,7 @@ export async function withProviderModelSyncLock<T>(providerId: string, work: () 
 }
 
 function keepModelFormat(model: StoredProviderModel, type?: string): boolean {
-    if (!model.apiFormat) return false;
+    if (!model.apiFormat || model.apiFormatDetected) return false;
     return !!model.isManual || (type !== 'opencode-go' && !(type === 'custom' && model.apiFormat === 'openai-responses'));
 }
 
@@ -73,7 +73,10 @@ function combineStoredRows(first: StoredProviderModel, later: StoredProviderMode
     for (const key of ['customHeaders', 'extraBody', 'imageGenerationMode'] as const) {
         if (!Object.hasOwn(first, key) && Object.hasOwn(later, key)) Object.assign(merged, { [key]: later[key] });
     }
-    if (!keepModelFormat(first, type) && keepModelFormat(later, type)) merged.apiFormat = later.apiFormat;
+    if (!keepModelFormat(first, type) && keepModelFormat(later, type)) {
+        merged.apiFormat = later.apiFormat;
+        delete merged.apiFormatDetected;
+    }
     if (!first.isManual && later.isManual) {
         merged.isManual = true;
         merged.name = later.name || first.name;
@@ -89,7 +92,7 @@ function preserveProviderModelSettings(model: StoredProviderModel, previous: Sto
         ...(previous.customHeaders !== undefined ? { customHeaders: previous.customHeaders } : {}),
         ...(previous.extraBody !== undefined ? { extraBody: previous.extraBody } : {}),
         ...(previous.imageGenerationMode !== undefined ? { imageGenerationMode: previous.imageGenerationMode } : {}),
-        ...(keepModelFormat(previous, type) ? { apiFormat: previous.apiFormat } : {}),
+        ...(keepModelFormat(previous, type) ? { apiFormat: previous.apiFormat } : previous.isManual && model.apiFormat ? { apiFormatDetected: true } : {}),
         ...(previous.isManual ? { isManual: true, name: previous.name?.trim() ? previous.name : model.name } : {}),
     };
 }

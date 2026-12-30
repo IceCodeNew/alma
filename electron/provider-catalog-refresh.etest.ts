@@ -57,6 +57,7 @@ async function routes() {
     app.use(express.json());
     app.post('/:id/fetch', api['fetchProviderModels'].bind(api));
     app.put('/:id', api['updateProvider'].bind(api));
+    app.put('/:id/models', api['updateProviderModels'].bind(api));
     app.post('/', api['createProvider'].bind(api));
     const listener = app.listen(0, '127.0.0.1');
     await once(listener, 'listening');
@@ -130,6 +131,12 @@ it('shares only identical tenant requests in one pass and rejects a change of or
     }
 });
 
+it('uses the Z.ai Coding Plan endpoint for a Claude Code link without a custom base', async () => {
+    const { linkedCatalogRequest } = await import('./provider-catalog');
+    const provider = db.createProvider('Plan', 'zai-coding-plan', 'fixture');
+    expect(linkedCatalogRequest('claude-code-acp', provider)?.urls).toEqual(['https://api.z.ai/api/coding/paas/v4/models']);
+});
+
 it('uses the configured linked endpoint or refuses the link before discovery', async () => {
     const route = await routes();
     const paths: string[] = [];
@@ -139,7 +146,7 @@ it('uses the configured linked endpoint or refuses the link before discovery', a
     };
     try {
         for (const [type, base, status] of [
-            ['zai-coding-plan', '/zai', 502],
+            ['zai-coding-plan', '/zai/', 200],
             ['custom', '', 502],
             ['custom', '/tenant/v1/', 200],
             ['anthropic', '/tenant', 200],
@@ -150,7 +157,7 @@ it('uses the configured linked endpoint or refuses the link before discovery', a
             db.updateProvider(id, { acpCommand: 'claude-code-acp', acpApiProviderId: link.id });
             expect((await route.send(`${id}/fetch`)).status).toBe(status);
         }
-        expect(paths).toEqual(['/tenant/v1/models:Bearer fixture', '/tenant/v1/models:fixture', '/tenant/v1/models:fixture']);
+        expect(paths).toEqual(['/zai/models:Bearer fixture', '/tenant/v1/models:Bearer fixture', '/tenant/v1/models:fixture', '/tenant/v1/models:fixture']);
     } finally {
         onRequest = undefined;
         route.close();
@@ -246,6 +253,9 @@ it.each(['default', 'withdrawn'])('does not select a model for the coder after b
             expect(stored(id)[0].id).toBe(next);
             expect(await pick()).toMatchObject({ modelId: previous });
         }
+        const options = { id: 'second', acpFallbackModelId: 'injected', providerOptions: { x: 1 } };
+        expect((await route.send(`${id}/models`, { models: [], availableModels: [options] })).status).toBe(200);
+        expect(await pick()).toMatchObject({ modelId: previous });
         expect(await pick(`${id}:explicit`)).toMatchObject({ modelId: 'explicit' });
         expect((await route.send(`${id}/fetch`)).status).toBe(200);
         expect(await pick()).toMatchObject({ modelId: 'second' });
@@ -254,6 +264,201 @@ it.each(['default', 'withdrawn'])('does not select a model for the coder after b
         expect(await pick()).toMatchObject({ modelId: 'chosen' });
     } finally {
         db.saveSettings(settings);
+        route.close();
+    }
+});
+
+it('does not replace a manual fetch with an earlier shared response', async () => {
+    const { createProviderModelSyncScheduler } = await import('./provider-model-sync');
+    const providers = ['A', 'B'].map(name => db.createProvider(name, 'openai', 'fixture', url));
+    const route = await routes();
+    let release!: () => void;
+    let calls = 0;
+    const first = new Promise<void>(resolve => {
+        onRequest = (_, res) => {
+            if (++calls > 1) return res.end('{"data":[{"id":"manual"}]}');
+            release = () => res.end('{"data":[{"id":"earlier"}]}');
+            resolve();
+        };
+    });
+    const clock = createProviderModelSyncScheduler({
+        listProviders: () => providers,
+        syncProvider: (id, signal, responses) => api['syncProviderModelsInBackground'](id, signal, responses),
+    });
+    try {
+        clock.start();
+        const pass = clock.runNow();
+        await first;
+        expect((await route.send(`${providers[1].id}/fetch`)).status).toBe(200);
+        release();
+        await pass;
+        expect(providers.map(p => stored(p.id)[0].id)).toEqual(['earlier', 'manual']);
+        expect(calls).toBe(2);
+    } finally {
+        clock.stop();
+        onRequest = undefined;
+        route.close();
+    }
+});
+
+it.each(['google', 'anthropic', 'linked', 'custom'] as const)('follows each key’s cursor before merging %s models', async type => {
+    const route = await routes();
+    const source = db.createProvider('Source', type === 'linked' ? 'anthropic' : type, 'a,b', `${url}/tenant/v1`);
+    if (type === 'custom') db.updateProvider(source.id, { apiFormat: 'anthropic' });
+    const { id } = type === 'linked' ? db.createProvider('Agent', 'acp', '') : source;
+    if (type === 'linked') db.updateProvider(id, { acpCommand: 'claude-code-acp', acpApiProviderId: source.id });
+    const google = type === 'google';
+    const seen: string[] = [];
+    onRequest = (req, res) => {
+        const page = new URL(req.url!, url);
+        const key = req.headers[google ? 'x-goog-api-key' : 'x-api-key'];
+        const cursor = page.searchParams.get(google ? 'pageToken' : 'after_id');
+        if (page.pathname !== '/tenant/v1/models' || (google ? page.searchParams.get('key') !== key : req.headers['anthropic-version'] !== '2023-06-01')) {
+            return res.writeHead(400).end();
+        }
+        seen.push(`${key}:${cursor ?? ''}`);
+        if (google) {
+            return res.end(JSON.stringify({ models: [{ name: `models/${key}${cursor ? 2 : 1}` }], nextPageToken: cursor ? undefined : `${key}+&/` }));
+        }
+        const model = cursor ? `${key}2` : `${key}+&/`;
+        res.end(JSON.stringify({ data: [{ id: model }], has_more: !cursor, last_id: model }));
+    };
+    try {
+        const expected = google ? ['a1', 'a2', 'b1', 'b2'] : ['a+&/', 'a2', 'b+&/', 'b2'];
+        const response = await route.send(`${id}/fetch`);
+        expect((await response.json()).data).toEqual(expected);
+        expect(stored(id).map(m => m.id)).toEqual(expected);
+        db.updateProviderAvailableModels(id, []);
+        await refresh(id);
+        expect(stored(id).map(m => m.id)).toEqual(expected);
+        expect(seen.sort()).toEqual(['a:', 'a:', 'a:a+&/', 'a:a+&/', 'b:', 'b:', 'b:b+&/', 'b:b+&/']);
+    } finally {
+        onRequest = undefined;
+        route.close();
+    }
+});
+
+it('keeps the old catalog on a repeated cursor or a damaged continuation', async () => {
+    const { id } = db.createProvider('Paged', 'anthropic', 'fixture', url);
+    const old = [{ id: 'old', name: 'Old' }];
+    db.updateProviderAvailableModels(id, old);
+    const page = { data: [{ id: 'next' }], has_more: true, last_id: 'next' };
+    try {
+        for (const body of [page, { data: [null] }, { data: [] }, { data: [{ id: 'bad' }], nextPageToken: 'other' }]) {
+            let calls = 0;
+            onRequest = (_, res) => res.end(JSON.stringify(++calls === 1 ? page : body));
+            await refresh(id);
+            expect(calls).toBe(2);
+            expect(stored(id)).toEqual(old);
+        }
+    } finally {
+        onRequest = undefined;
+    }
+});
+
+it('keeps the stored catalog when pagination is cancelled or never ends', async () => {
+    const { id } = db.createProvider('Paged', 'google', 'fixture', url);
+    const old = [{ id: 'old', name: 'Old' }];
+    db.updateProviderAvailableModels(id, old);
+    try {
+        for (const limit of [2, 100]) {
+            const controller = new AbortController();
+            let calls = 0;
+            onRequest = (_, res) => {
+                calls++;
+                if (limit === 2 && calls === 2) controller.abort();
+                res.end(JSON.stringify({ models: [{ name: `models/${calls}` }], nextPageToken: calls <= limit ? String(calls) : undefined }));
+            };
+            await api['syncProviderModelsInBackground'](id, controller.signal);
+            expect(calls).toBe(limit);
+            expect(stored(id)).toEqual(old);
+        }
+    } finally {
+        onRequest = undefined;
+    }
+});
+
+it('does not return a first key as the entire catalog when the second key loses a page', async () => {
+    const route = await routes();
+    const { id } = db.createProvider('Mixed', 'anthropic', 'a,b', url);
+    const old = [{ id: 'old', name: 'Old' }];
+    db.updateProviderAvailableModels(id, old);
+    let calls = 0;
+    onRequest = (req, res) => {
+        calls++;
+        if (req.headers['x-api-key'] === 'a') return res.end('{"data":[{"id":"first"}]}');
+        if (req.url === '/models?after_id=next') return res.writeHead(404).end();
+        res.end('{"data":[{"id":"next"}],"has_more":true,"last_id":"next"}');
+    };
+    try {
+        expect((await route.send(`${id}/fetch`)).ok).toBe(false);
+        expect(calls).toBe(3);
+        expect(stored(id)).toEqual(old);
+    } finally {
+        onRequest = undefined;
+        route.close();
+    }
+});
+
+it.each(['custom', 'openrouter'] as const)('does not hide a later key’s partial %s list', async type => {
+    const route = await routes();
+    const { id } = db.createProvider('Mixed', type, 'a,b', url);
+    const old = [{ id: 'old', name: 'Old' }];
+    db.updateProviderAvailableModels(id, old);
+    const seen = new Set<string>();
+    onRequest = (req, res) => {
+        const auth = req.headers.authorization!;
+        seen.add(auth);
+        if (type === 'openrouter' && auth === 'Bearer b' && req.url === '/images/models') return res.writeHead(404).end();
+        res.end(JSON.stringify({ data: [{ id: 'new' }], has_more: type === 'custom' && auth === 'Bearer b' }));
+    };
+    try {
+        const response = await route.send(`${id}/fetch`);
+        expect(seen).toEqual(new Set(['Bearer a', 'Bearer b']));
+        if (type === 'openrouter') expect(await response.json()).toMatchObject({ preview: true, warning: expect.stringMatching(/\S/) });
+        expect(stored(id)).toEqual(old);
+    } finally {
+        onRequest = undefined;
+        route.close();
+    }
+});
+
+it('refreshes only the detected protocol on manual models after an options PUT', async () => {
+    const route = await routes();
+    const { id } = db.createProvider('Gateway', 'custom', 'fixture', url);
+    db.updateProviderAvailableModels(id, [
+        { id: 'auto', name: 'Mine', isManual: true },
+        { id: 'legacy', name: 'Legacy', isManual: true, apiFormat: 'openai-responses' },
+    ]);
+    try {
+        items = [{ id: 'auto', native_endpoints: ['/responses'] }, { id: 'legacy' }];
+        expect((await route.send(`${id}/fetch`)).status).toBe(200);
+        expect(stored(id).map(m => m.apiFormat)).toEqual(['openai-responses', 'openai-responses']);
+        const availableModels = [
+            { id: 'auto', isManual: true, apiFormat: 'openai-responses' },
+            { id: 'legacy', isManual: true, apiFormatDetected: true },
+        ];
+        expect((await route.send(`${id}/models`, { models: [], availableModels })).status).toBe(200);
+        items = [{ id: 'auto', native_endpoints: ['/chat/completions'] }, { id: 'legacy' }];
+        await refresh(id);
+        expect(stored(id).map(m => m.apiFormat)).toEqual([undefined, 'openai-responses']);
+    } finally {
+        route.close();
+    }
+});
+
+it('labels partial OpenRouter results as a preview and keeps the full catalog', async () => {
+    const route = await routes();
+    const { id } = db.createProvider('Router', 'openrouter', 'fixture', url);
+    const old = [{ id: 'old', name: 'Old' }];
+    db.updateProviderAvailableModels(id, old);
+    onRequest = (req, res) => (req.url === '/images/models' ? res.writeHead(404).end() : res.end('{"data":[{"id":"chat"}]}'));
+    try {
+        const response = await route.send(`${id}/fetch`);
+        expect(await response.json()).toMatchObject({ data: ['chat'], preview: true, warning: expect.stringMatching(/\S/) });
+        expect(stored(id)).toEqual(old);
+    } finally {
+        onRequest = undefined;
         route.close();
     }
 });

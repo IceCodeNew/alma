@@ -48,8 +48,7 @@ func (g *GatewayLimits) syncCatalogs(ctx context.Context, magpieOnly bool) {
 	if err != nil {
 		return
 	}
-	// Materialize IDs only. One corrupt catalog must not block every provider,
-	// and the read cursor must close before any HTTP requests or writes.
+	// Read each provider separately so one corrupt row cannot block its siblings.
 	rows, err := db.QueryContext(ctx, `SELECT id FROM providers WHERE enabled = 1`)
 	if err != nil {
 		return
@@ -62,18 +61,47 @@ func (g *GatewayLimits) syncCatalogs(ctx context.Context, magpieOnly bool) {
 		}
 	}
 	rows.Close()
-	var responses sync.Map
+	// Every consumer's CAS must predate the first request that can populate the cache.
+	var targets []catalogTarget
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return
 		}
-		g.syncCatalog(ctx, db, id, magpieOnly, &responses)
+		target := snapshotCatalog(ctx, db, id)
+		if target.row != nil && (!magpieOnly || IsMagpieProviderRow(target.row)) {
+			targets = append(targets, target)
+		}
+	}
+	var responses sync.Map
+	for _, target := range targets {
+		if ctx.Err() != nil {
+			return
+		}
+		g.syncCatalog(ctx, db, target, &responses)
 	}
 }
 
+type catalogTarget struct {
+	row, linked *jsonx.Object
+}
+
+func snapshotCatalog(ctx context.Context, db *sql.DB, id string) catalogTarget {
+	row, err := providerByID(ctx, db, id)
+	if err != nil || row == nil || row.Val("enabled") != true {
+		return catalogTarget{}
+	}
+	target := catalogTarget{row: row}
+	if link, _ := row.Val("acpApiProviderId").(string); row.Val("type") == "acp" && link != "" {
+		target.linked, _ = providerByID(ctx, db, link)
+	}
+	return target
+}
+
 // Only HTTP results are shared across a pass. Each target owns its deadline, snapshot and commit.
-func (g *GatewayLimits) syncCatalog(ctx context.Context, db *sql.DB, id string, magpieOnly bool, responses *sync.Map) {
+func (g *GatewayLimits) syncCatalog(ctx context.Context, db *sql.DB, target catalogTarget, responses *sync.Map) {
 	s := g.Service
+	row, linked := target.row, target.linked
+	id, _ := row.Val("id").(string)
 	release := s.claimFetch(ctx, id, false)
 	if release == nil {
 		return
@@ -81,10 +109,6 @@ func (g *GatewayLimits) syncCatalog(ctx context.Context, db *sql.DB, id string, 
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, gatewayFetchLimit)
 	defer cancel()
-	row, err := providerByID(ctx, db, id)
-	if err != nil || row == nil || row.Val("enabled") != true || (magpieOnly && !IsMagpieProviderRow(row)) {
-		return
-	}
 	existing, err := catalogModelMap(row)
 	if err != nil {
 		return
@@ -94,7 +118,7 @@ func (g *GatewayLimits) syncCatalog(ctx context.Context, db *sql.DB, id string, 
 	reader := &Service{Caps: s.Caps, catalogOnly: true, responses: responses, fetch: &netFetcher{Catalog: true,
 		DB: s.DB, Cancelable: true, ResolveSystemProxy: g.ResolveSystemProxy,
 	}}
-	list, linked := reader.liveCatalog(ctx, db, row)
+	list := reader.liveCatalog(ctx, row, linked)
 	if len(list) == 0 || ctx.Err() != nil {
 		return
 	}
@@ -135,25 +159,25 @@ func preserveACPFallback(row *jsonx.Object, next []any) {
 	next[0].(*jsonx.Object).Set("acpFallbackModelId", previous)
 }
 
-func (s *Service) liveCatalog(ctx context.Context, db *sql.DB, row *jsonx.Object) ([]fetched, *jsonx.Object) {
+func (s *Service) liveCatalog(ctx context.Context, row, linked *jsonx.Object) []fetched {
 	typ, _ := row.Val("type").(string)
 	switch typ {
 	case "azure", "copilot", "claude-subscription":
 		// Deployment suggestions and interactive OAuth are manual only.
-		return nil, nil
+		return nil
 	case "acp":
-		return s.linkedCatalog(ctx, db, row)
+		return s.linkedCatalog(ctx, row, linked)
 	}
 	key, ok := row.Val("apiKey").(string)
 	base, valid := stringOrFalsy(row.Val("baseURL"))
 	if !ok || !valid || !isASCII(base) {
-		return nil, nil
+		return nil
 	}
 	list, warning, response, err := s.fetchEachKey(ctx, row, typ, key, base)
 	if !completeList(list, warning, response, err) {
-		return nil, nil
+		return nil
 	}
-	return list, nil
+	return list
 }
 
 func completeList(list []fetched, warning string, response *early, err error) bool {
@@ -162,19 +186,18 @@ func completeList(list []fetched, warning string, response *early, err error) bo
 
 // A timer may read a linked HTTP catalog, never launch an agent or send a
 // key to the agent's fallback endpoint for an unknown provider type.
-func (s *Service) linkedCatalog(ctx context.Context, db *sql.DB, row *jsonx.Object) ([]fetched, *jsonx.Object) {
+func (s *Service) linkedCatalog(ctx context.Context, row, linked *jsonx.Object) []fetched {
 	cmd, _ := row.Val("acpCommand").(string)
 	link, _ := row.Val("acpApiProviderId").(string)
 	if link == "" || (cmd != "codex-acp" && cmd != "claude-code-acp") {
-		return nil, nil
+		return nil
 	}
-	linked, err := providerByID(ctx, db, link)
-	if err != nil || linked == nil || linked.Val("enabled") != true {
-		return nil, nil
+	if linked == nil || linked.Val("enabled") != true {
+		return nil
 	}
 	list, ok, err := s.acpLinkedModels(ctx, cmd, linked)
 	if !ok || err != nil {
-		return nil, nil
+		return nil
 	}
-	return uniqueFetched(list), linked
+	return uniqueFetched(list)
 }

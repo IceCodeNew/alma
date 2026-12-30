@@ -82,6 +82,9 @@ type Service struct {
 	changedOnce sync.Once // changedCh: magpieChanged
 	changedCh   chan struct{}
 	fetch       *netFetcher
+
+	catalogBytes int // cumulative decoded pages on a private catalog reader
+
 	preview     bool                     // set only on a manual request's private reader
 	responses   *sync.Map                // shared by HTTP readers in one scheduled pass
 	catalogOnly bool                     // background HTTP reader: never substitute manual fallback lists
@@ -104,7 +107,7 @@ func (s *Service) Register(r *router.Registry) {
 		}
 	}
 	s.Channel.OnUpstreamReconnect = s.Resync
-	s.fetch = &netFetcher{Catalog: true, DB: s.DB, ResolveSystemProxy: s.ResolveSystemProxy}
+	s.fetch = &netFetcher{Catalog: true, Cancelable: true, DB: s.DB, ResolveSystemProxy: s.ResolveSystemProxy}
 	s.enabled = r.Enabled(Group)
 
 	r.Handle(http.MethodGet, "/api/providers", Group, false, s.List)
@@ -587,6 +590,9 @@ func (s *Service) PutModels(w http.ResponseWriter, r *http.Request, body []byte,
 			} else {
 				copyIfPresent(o, ex, "apiFormat")
 			}
+			if format, ok := o.Val("apiFormat").(string); ok && ex != nil && ex.Val("apiFormatDetected") == true && format == ex.Val("apiFormat") {
+				o.Set("apiFormatDetected", true)
+			}
 			copyIfPresent(o, m, "providerOptions")
 			for _, k := range []string{"customHeaders", "extraBody", "imageGenerationMode"} {
 				if m.Has(k) {
@@ -604,6 +610,13 @@ func (s *Service) PutModels(w http.ResponseWriter, r *http.Request, body []byte,
 			}
 			copyIfPresent(o, ex, "capabilities")
 			converted = append(converted, o)
+		}
+		// The fallback belongs to the catalog head, not to the edited model ID.
+		stored, _ := row.Val("availableModels").([]any)
+		if row.Val("type") == "acp" && len(ids) == 0 && len(converted) > 0 && len(stored) > 0 {
+			if fallback, ok := propOf(stored[0], "acpFallbackModelId").(string); ok && fallback != "" {
+				converted[0].(*jsonx.Object).Set("acpFallbackModelId", fallback)
+			}
 		}
 	}
 

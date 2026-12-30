@@ -39,7 +39,7 @@ func (s *Service) fetchAihubmix(ctx context.Context, apiKey, baseURL string) ([]
 		return nil, nil, errDefer
 	}
 	h := append(bearer(apiKey), header{"APP-Code", "OJQA1051"})
-	return s.standard(ctx, false, AihubmixOpenAIBase(baseURL)+"/models", h,
+	return s.standard(ctx, false, "aihubmix", AihubmixOpenAIBase(baseURL)+"/models", h,
 		func(data any) ([]fetched, error) {
 			if data == nil {
 				return nil, typeError() // data.data of null

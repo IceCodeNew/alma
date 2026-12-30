@@ -744,6 +744,8 @@ export interface StoredProviderModel {
     isManual?: boolean; // true if manually added by user, won't be overwritten by fetch
     /** First linked ACP row only: the coder fallback before an automatic discovery displaced it. */
     acpFallbackModelId?: string;
+    /** A manual model can have a discovered protocol. Unmarked manual formats are user choices. */
+    apiFormatDetected?: boolean;
     /** Per-model wire protocol for mixed-protocol providers such as OpenCode Go. */
     apiFormat?: 'openai-chat' | 'openai-responses' | 'anthropic' | 'google';
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
