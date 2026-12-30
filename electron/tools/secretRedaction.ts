@@ -64,7 +64,10 @@ function looksLikeCredentialValue(value: string): boolean {
     if (/^(your[_-]|xxx|\.{3}|<|\$\{)/i.test(value)) return false; // placeholders
     return true;
 }
-const BEARER_RE = /\b(authorization\s*[:=]\s*["']?(?:bearer|token)\s+)([^\s"',}]{8,})/gi;
+
+const bearerPattern = (key: string) => new RegExp(String.raw`\b(${key}\s*[:=]\s*["']?(?:bearer|token)\s+)([^\s"',}]{8,})`, 'gi');
+const BEARER_RE = bearerPattern('authorization');
+const QUOTED_BEARER_RE = bearerPattern(`authorization["']`);
 
 /**
  * Reference tokens for redacted values.
@@ -212,7 +215,8 @@ export function redactSecrets(text: string): string {
 
 /** Denials are plain text, not image payloads. Never issue a reusable credential reference for a blocked action. */
 export function redactDenialReason(text: string): string {
-    return redactSegment(text, () => '[redacted]').replace(SECRET_REF_RE, '[redacted]');
+    const masked = text.replace(QUOTED_BEARER_RE, '$1[redacted]');
+    return redactSegment(masked, () => '[redacted]').replace(SECRET_REF_RE, '[redacted]');
 }
 
 function redactSegment(text: string, replaceSecret = mask): string {

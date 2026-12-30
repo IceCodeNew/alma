@@ -96,6 +96,28 @@ describe('tool hook denial context', () => {
         await expect(write()).rejects.toMatchObject({ message: `${cancelled}: rejected [redacted] Authorization: Bearer [redacted]` });
     });
 
+    it('masks quoted Authorization headers in the cancellation error', async () => {
+        const reason = `blocked {"Authorization":"Bearer ${'a'.repeat(32)}","note":"retry later"}`;
+        configure(`printf '%s' '${JSON.stringify({ decision: 'block', reason })}'`);
+        await expect(write()).rejects.toMatchObject({ message: `${cancelled}: blocked {"Authorization":"Bearer [redacted]","note":"retry later"}` });
+    });
+
+    it('passes only a masked command denial to the next plugin', async () => {
+        configure(`echo '{"decision":"block","reason":"retry Authorization: Token ${'b'.repeat(16)} {{alma-secret:0123456789}}"}'`);
+        let seen: string | undefined;
+        pluginHooks.register(
+            'write-policy',
+            'tool.willExecute',
+            (_, output) => {
+                seen = output.reason;
+            },
+            { priority: -20 }
+        );
+        const safe = 'retry Authorization: Token [redacted] [redacted]';
+        await expect(write()).rejects.toMatchObject({ message: `${cancelled}: ${safe}` });
+        expect(seen).toBe(safe);
+    });
+
     it('bounds long plugin explanations while keeping the start of the reason', async () => {
         pluginHooks.register('write-policy', 'tool.willExecute', (_, output) => {
             output.cancel = true;

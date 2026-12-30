@@ -249,7 +249,7 @@ interface ToolWillExecuteOutput {
 }
 ```
 
-Set `cancel` to `true` and use `reason` to suggest a safe next step. A command hook can also return a `reason` with `decision: "block"` or exit code 2. The agent sees the last nonblank reason for the cancellation, or just the cancellation message if none was supplied. Keep it short and omit private data: the error can enter conversation history. Alma masks recognized credentials and limits the explanation to 700 characters.
+Set `cancel` to `true` and use `reason` to suggest a safe next step. A command hook can also return a `reason` with `decision: "block"` or exit code 2. The agent sees the last nonblank reason for the cancellation, or just the cancellation message if none was supplied. Keep it short and omit private data: the error can enter conversation history. Alma masks recognized credentials before the next handler reads the reason. The error includes at most 700 characters of the reason.
 
 **Example: Logging Tool Calls**
 ```typescript

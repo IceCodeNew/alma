@@ -2,6 +2,7 @@ import type { UIMessage } from 'ai';
 import type { Disposable } from './types';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { threadIdOf, withheldForIsolation } from './isolation';
+import { redactDenialReason } from '../tools/secretRedaction';
 
 /**
  * The thread the hook being handled is about, for what a handler does in it
@@ -451,7 +452,9 @@ function trackToolDenial(output: ToolWillExecuteOutput) {
             : output,
         finish() {
             const reason = !inheritedCancel && typeof output.reason === 'string' ? output.reason.trim() : '';
-            if (output.cancel === true && (reason || previous)) output.reason = reason || previous;
+            // The next handler can read the denial before the tool constructs its error.
+            if (output.cancel === true && reason) output.reason = redactDenialReason(reason);
+            else if (output.cancel === true && previous) output.reason = previous;
             else delete output.reason;
         },
     };
