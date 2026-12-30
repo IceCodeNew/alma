@@ -9,7 +9,6 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -153,8 +152,11 @@ func (g *git) currentBranchRef() (string, error) {
 func (g *git) pushRemote(ref string) (string, error) {
 	branch := "branch." + strings.TrimPrefix(ref, "refs/heads/")
 	// Exit 1 means unset. Other errors must not redirect a push to a fallback.
+	// Do not interpolate the branch into Git's regex dialect: branch names can
+	// contain regex metacharacters, and Git's basic regex is not Go's regexp.
+	// Read the fixed branch-key prefix once, then select this branch exactly.
 	out, err := g.runAllowed([]int{0, 1}, 3*time.Second, "config", "-z", "--get-regexp",
-		`^(remote\.pushdefault|`+regexp.QuoteMeta(branch)+`\.(pushremote|merge|remote))$`)
+		`^(remote\.pushdefault|branch\.)`)
 	if err != nil {
 		return "", err
 	}
