@@ -46,6 +46,85 @@ describe('tool hook denial context', () => {
         expect(executed).toBe(false);
     });
 
+    it('keeps an allowed command hook executable', async () => {
+        let executed = false;
+        hooksManager.applyConfig({
+            hooks: {
+                'tool.willExecute': [
+                    {
+                        matcher: 'Bash',
+                        hooks: [{ type: 'command', command: `printf '%s\\n' '{"decision":"allow"}'` }],
+                    },
+                ],
+            },
+        });
+        const tools = wrapToolsWithHooks({
+            Bash: {
+                execute: async () => {
+                    executed = true;
+                    return 'allowed';
+                },
+            },
+        }) as { Bash: { execute: (input: unknown, options: unknown) => Promise<unknown> } };
+
+        const run = toolHooksContext.runWithContext({ threadId: 'hook-allow-thread', messageId: 'hook-allow-message' }, () =>
+            tools.Bash.execute({ command: 'echo harmless' }, { toolCallId: 'hook-allow-call' })
+        );
+
+        await expect(run).resolves.toBe('allowed');
+        expect(executed).toBe(true);
+    });
+
+    it('keeps a timed-out command hook from cancelling the tool', async () => {
+        let executed = false;
+        hooksManager.applyConfig({
+            hooks: {
+                'tool.willExecute': [
+                    {
+                        matcher: 'Bash',
+                        hooks: [{ type: 'command', command: 'sleep 1', timeout: 20 }],
+                    },
+                ],
+            },
+        });
+        const tools = wrapToolsWithHooks({
+            Bash: {
+                execute: async () => {
+                    executed = true;
+                    return 'after timeout';
+                },
+            },
+        }) as { Bash: { execute: (input: unknown, options: unknown) => Promise<unknown> } };
+
+        const run = toolHooksContext.runWithContext({ threadId: 'hook-timeout-thread', messageId: 'hook-timeout-message' }, () =>
+            tools.Bash.execute({ command: 'echo harmless' }, { toolCallId: 'hook-timeout-call' })
+        );
+
+        await expect(run).resolves.toBe('after timeout');
+        expect(executed).toBe(true);
+    });
+
+    it('keeps reasons out of unrelated cancellation outputs', async () => {
+        hooksManager.applyConfig({
+            hooks: {
+                'chat.message.willSend': [
+                    {
+                        matcher: '.*',
+                        hooks: [{ type: 'command', command: `printf '%s\\n' '{"decision":"block","reason":"message blocked"}'` }],
+                    },
+                ],
+            },
+        });
+        const output: { cancel?: boolean; reason?: string } = {};
+        await pluginHooks.trigger(
+            'chat.message.willSend',
+            { threadId: 'hook-message-thread', content: 'hello', parts: [], model: 'test', providerId: 'test' },
+            output
+        );
+
+        expect(output).toEqual({ cancel: true });
+    });
+
     it('keeps the existing generic error when a hook supplies no reason', async () => {
         pluginHooks.register('hook-denial-reason-test', 'tool.willExecute', (_input, output) => {
             output.cancel = true;

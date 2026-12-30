@@ -11,6 +11,11 @@
         "role": "tool",
         "tool_call_id": "call_b10_cancelled"
       },
+      "call_b10_commandDenied": {
+        "content": "Error: Tool execution cancelled by plugin hook: plugin--<srv>--commandDenied: hooks.json denied this harmless command; use a safe alternative",
+        "role": "tool",
+        "tool_call_id": "call_b10_commandDenied"
+      },
       "call_b10_echo": {
         "content": "{\"echoed\":\"hi b10\",\"length\":6}",
         "role": "tool",
@@ -54,6 +59,14 @@
         "input": {},
         "state": "output-error",
         "type": "tool-plugin--<srv>--cancelled"
+      },
+      "call_b10_commandDenied": {
+        "errorText": "Tool execution cancelled by plugin hook: plugin--<srv>--commandDenied: hooks.json denied this harmless command; use a safe alternative",
+        "input": {
+          "command": "echo harmless"
+        },
+        "state": "output-error",
+        "type": "tool-plugin--<srv>--commandDenied"
       },
       "call_b10_echo": {
         "input": {
