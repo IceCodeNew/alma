@@ -69,10 +69,7 @@ type rpc struct {
 	// goroutine (a handler may itself send requests).
 	onNotification func(method string, params *jsonx.Object)
 
-	// roots are fixed for this connection. MCP asks the client for roots with a
-	// roots/list request, so a connection must not be shared by workspaces.
-	rootsMu        sync.RWMutex
-	roots          []any
+	rootURI        string // fixed before transport start; MCP roots/list is connection-scoped
 	advertiseRoots bool
 }
 
@@ -85,28 +82,16 @@ func newRPC() *rpc {
 	return &rpc{pending: map[int64]chan rpcResult{}, done: make(chan struct{})}
 }
 
-func (r *rpc) setRoots(root string) {
-	r.rootsMu.Lock()
-	defer r.rootsMu.Unlock()
-	r.roots = nil
-	if root != "" {
+func (r *rpc) rootsResult() *jsonx.Object {
+	var roots []any
+	if r.rootURI != "" {
 		o := jsonx.NewObject()
-		o.Set("uri", root)
-		r.roots = []any{o}
+		o.Set("uri", r.rootURI)
+		roots = []any{o}
 	}
-	r.advertiseRoots = true
-}
-
-func (r *rpc) rootList() []any {
-	r.rootsMu.RLock()
-	defer r.rootsMu.RUnlock()
-	return append([]any(nil), r.roots...)
-}
-
-func (r *rpc) advertisesRoots() bool {
-	r.rootsMu.RLock()
-	defer r.rootsMu.RUnlock()
-	return r.advertiseRoots
+	res := jsonx.NewObject()
+	res.Set("roots", roots)
+	return res
 }
 
 func (r *rpc) setNotificationHandler(h func(method string, params *jsonx.Object)) {
@@ -148,9 +133,7 @@ func (r *rpc) handle(msg *jsonx.Object) {
 	idv, hasID := msg.Get("id")
 	switch {
 	case isReq && hasID && idv != nil:
-		// A request from the server: answer the standard roots/list request
-		// from this connection's immutable workspace binding. A shared
-		// connection could not answer this safely for concurrent workspaces.
+		// A request from the server: answer ping and connection-scoped roots/list.
 		resp := jsonx.NewObject()
 		resp.Set("jsonrpc", "2.0")
 		resp.Set("id", idv)
@@ -158,9 +141,7 @@ func (r *rpc) handle(msg *jsonx.Object) {
 		case "ping":
 			resp.Set("result", jsonx.NewObject())
 		case "roots/list":
-			result := jsonx.NewObject()
-			result.Set("roots", r.rootList())
-			resp.Set("result", result)
+			resp.Set("result", r.rootsResult())
 		default:
 			e := jsonx.NewObject()
 			e.Set("code", -32601)
@@ -313,7 +294,7 @@ func (r *rpc) initialize(ctx context.Context, timeout time.Duration) (*jsonx.Obj
 	tried := map[string]bool{}
 	for {
 		tried[ask] = true
-		v, err := r.request(ctx, "initialize", initializeParams(ask, r.advertisesRoots()), timeout)
+		v, err := r.request(ctx, "initialize", initializeParams(ask, r.advertiseRoots), timeout)
 		if err != nil {
 			next := nextProtocolVersion(err, tried)
 			if next == "" {

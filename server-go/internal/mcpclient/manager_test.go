@@ -29,9 +29,6 @@ func TestMain(m *testing.M) {
 	case "crash":
 		fmt.Fprintln(os.Stderr, "boom: missing API key")
 		os.Exit(3)
-	case "roots":
-		serveWorkspaceMCP()
-		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
@@ -40,6 +37,8 @@ func serveTestMCP() {
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 1<<20), 1<<20)
 	var mu sync.Mutex
+	var advertised bool
+	var whereID any
 	send := func(v any) {
 		b, _ := json.Marshal(v)
 		mu.Lock()
@@ -54,18 +53,27 @@ func serveTestMCP() {
 			ID     any             `json:"id"`
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
+			Result json.RawMessage `json:"result"`
 		}
 		if json.Unmarshal(in.Bytes(), &msg) != nil || msg.ID == nil {
+			continue
+		}
+		if msg.ID == float64(9001) {
+			cwd, _ := os.Getwd()
+			b, _ := json.Marshal(map[string]any{"cwd": cwd, "pid": os.Getpid(), "roots": msg.Result, "rootsAdvertised": advertised})
+			reply(whereID, map[string]any{"content": []any{map[string]any{"type": "text", "text": string(b)}}})
 			continue
 		}
 		var p struct {
 			Name      string         `json:"name"`
 			Arguments map[string]any `json:"arguments"`
 			URI       string         `json:"uri"`
+			Caps      map[string]any `json:"capabilities"`
 		}
 		_ = json.Unmarshal(msg.Params, &p)
 		switch msg.Method {
 		case "initialize":
+			advertised = p.Caps["roots"] != nil
 			reply(msg.ID, map[string]any{
 				"protocolVersion": "2025-06-18",
 				"capabilities":    map[string]any{"tools": map[string]any{}, "resources": map[string]any{"subscribe": true, "listChanged": true}},
@@ -82,6 +90,9 @@ func serveTestMCP() {
 			case "touch":
 				reply(msg.ID, map[string]any{"content": []any{}})
 				send(map[string]any{"jsonrpc": "2.0", "method": "notifications/resources/list_changed"})
+			case "where":
+				whereID = msg.ID
+				send(map[string]any{"jsonrpc": "2.0", "id": 9001, "method": "roots/list", "params": map[string]any{}})
 			default:
 				reply(msg.ID, map[string]any{"content": []any{map[string]any{"type": "text", "text": fmt.Sprint(p.Arguments["text"])}}})
 			}

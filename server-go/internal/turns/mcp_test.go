@@ -22,9 +22,10 @@ import (
 
 // fakeMCP is an MCP manager with one server, "srv".
 type fakeMCP struct {
-	mu         sync.Mutex
-	calls      []string // tool + " " + JSON args
-	reads      []string
+	mu    sync.Mutex
+	calls []string // tool + " " + JSON args
+	reads []string
+
 	workspaces []mcpclient.WorkspaceContext
 	// result answers CallTool (a JSON text); err fails it; block waits for ctx.
 	result string
@@ -98,7 +99,7 @@ func mcpView(t *testing.T) *mcpclient.Snapshot {
 }
 
 // mcpTurn runs a turn whose model calls toolName with args, then says done.
-func mcpTurn(t *testing.T, b *fakeBridge, direct map[string]any, toolName, meta, args string) (*llm, nodebridge.TurnFinishRequest) {
+func mcpTurn(t *testing.T, b *fakeBridge, direct map[string]any, toolName, meta, args string, extra ...func(map[string]any)) (*llm, nodebridge.TurnFinishRequest) {
 	t.Helper()
 	argsJSON, _ := json.Marshal(args)
 	l := &llm{script: []func(http.ResponseWriter, http.Flusher){
@@ -113,6 +114,9 @@ func mcpTurn(t *testing.T, b *fakeBridge, direct map[string]any, toolName, meta,
 			"type": "object", "properties": map[string]any{"count": map[string]any{}, "text": map[string]any{"type": "string"}, "server_name": map[string]any{"type": "string"}, "uri": map[string]any{"type": "string"}}}}}
 		if direct != nil {
 			p["mcpDirect"] = direct
+		}
+		for _, fn := range extra {
+			fn(p)
 		}
 	})
 	if fin.Outcome == nil {
@@ -148,24 +152,10 @@ func TestMCPDirectCallCarriesWorkspaceToHost(t *testing.T) {
 	h := &fakeMCP{result: `{"content":[]}`, view: mcpView(t)}
 	b.mcp = h
 	root := t.TempDir()
-	mcpTurnWithWorkspace(t, b, root)
-	if len(h.workspaces) != 1 || h.workspaces[0].Path != root || h.workspaces[0].SessionID != "t1" || h.workspaces[0].HostID != "" {
+	mcpTurn(t, b, defaultDirect, "srv__echo", `{"server":"srv","tool":"echo"}`, `{}`, func(p map[string]any) { p["workspacePath"] = root })
+	if len(h.workspaces) != 1 || h.workspaces[0] != (mcpclient.WorkspaceContext{SessionID: "t1", Path: root}) {
 		t.Fatalf("workspace context = %+v", h.workspaces)
 	}
-}
-
-func mcpTurnWithWorkspace(t *testing.T, b *fakeBridge, root string) {
-	t.Helper()
-	argsJSON, _ := json.Marshal(`{}`)
-	l := &llm{script: []func(http.ResponseWriter, http.Flusher){
-		sse(chunk(`{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"srv__echo","arguments":`+string(argsJSON)+`}}]}`, ""), chunk(`{}`, "tool_calls")),
-		sse(chunk(`{"role":"assistant","content":"done"}`, ""), chunk(`{}`, "stop")),
-	}}
-	_, _ = startTurn(t, l, b, &fakeThreads{}, func(p map[string]any) {
-		p["tools"] = []any{map[string]any{"name": "srv__echo", "type": "function", "mcp": map[string]any{"server": "srv", "tool": "echo"}, "inputSchema": map[string]any{"type": "object"}}}
-		p["mcpDirect"] = defaultDirect
-		p["workspacePath"] = root
-	})
 }
 
 func TestMCPWithoutDirectGoesToNode(t *testing.T) {

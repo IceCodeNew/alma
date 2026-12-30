@@ -152,7 +152,6 @@ type server struct {
 	name        string
 	conn        *rpc // nil for a placeholder
 	config      *jsonx.Object
-	stdio       bool
 	connectSecs float64
 	tools       []*jsonx.Object
 	withOutput  map[string]bool // tools with an outputSchema
@@ -165,24 +164,21 @@ type server struct {
 	listSecs    float64 // each list's timeout (listSecs(config))
 
 	contextMu    sync.Mutex
-	contextConns map[contextConnKey]*rpc // one fixed-root stdio connection per session/root
-}
-
-type contextConnKey struct {
-	session string
-	root    string
+	closed       bool
+	contextConns map[string]*rpc // one fixed-root stdio connection per session
 }
 
 func (s *server) close() {
 	s.contextMu.Lock()
+	s.closed = true
 	conns := make([]*rpc, 0, len(s.contextConns))
-	for key, conn := range s.contextConns {
-		conns = append(conns, conn)
-		delete(s.contextConns, key)
+	for k, c := range s.contextConns {
+		conns = append(conns, c)
+		delete(s.contextConns, k)
 	}
 	s.contextMu.Unlock()
-	for _, conn := range conns {
-		conn.close()
+	for _, c := range conns {
+		c.close()
 	}
 	if s.conn != nil {
 		s.conn.close()
@@ -571,7 +567,7 @@ func (m *Manager) startServer(name string, c any) {
 	var caps *jsonx.Object
 	var err error
 	if stdio {
-		conn, caps, err = m.connectStdio(cfg, ring, connectSecs)
+		conn, caps, err = m.connectStdio(cfg, ring, connectSecs, "", "")
 	} else {
 		conn, caps, err = m.connectRemote(name, cfg, connectSecs)
 	}
@@ -580,9 +576,8 @@ func (m *Manager) startServer(name string, c any) {
 		return
 	}
 	sv := &server{
-		name: name, conn: conn, config: cfg, stdio: stdio, connectSecs: connectSecs,
-		listSecs: listTimeout, subscribed: map[string]bool{}, withOutput: map[string]bool{},
-		contextConns: map[contextConnKey]*rpc{},
+		name: name, conn: conn, config: cfg, connectSecs: connectSecs, listSecs: listTimeout,
+		subscribed: map[string]bool{}, withOutput: map[string]bool{}, contextConns: map[string]*rpc{},
 	}
 	m.set(sv)
 	m.publish()
@@ -696,13 +691,7 @@ func parseTemplates(res any) ([]*jsonx.Object, error) {
 }
 
 // connectStdio is createStdioTransport + client.connect with the 60s cap.
-func (m *Manager) connectStdio(cfg *jsonx.Object, ring *stderrRing, secs float64) (*rpc, *jsonx.Object, error) {
-	return m.connectStdioAt(cfg, ring, secs, "", "")
-}
-
-// connectStdioAt starts a stdio child with a fixed cwd and roots binding. The
-// binding is chosen before start and never mutated while the process lives.
-func (m *Manager) connectStdioAt(cfg *jsonx.Object, ring *stderrRing, secs float64, cwdOverride, rootURI string) (*rpc, *jsonx.Object, error) {
+func (m *Manager) connectStdio(cfg *jsonx.Object, ring *stderrRing, secs float64, root, rootURI string) (*rpc, *jsonx.Object, error) {
 	command, isStr := cfg.Val("command").(string)
 	if !isStr {
 		return nil, nil, fmt.Errorf(`The "file" argument must be of type string. Received %s`, receivedJS(cfg.Val("command")))
@@ -726,10 +715,11 @@ func (m *Manager) connectStdioAt(cfg *jsonx.Object, ring *stderrRing, secs float
 		noProxy = m.NoProxyEnv()
 	}
 	conn := newRPC()
-	conn.setRoots(rootURI)
+	conn.advertiseRoots = true
+	conn.rootURI = rootURI
 	cwd, _ := cfg.Val("cwd").(string)
-	if cwdOverride != "" {
-		cwd = cwdOverride
+	if root != "" {
+		cwd = root
 	}
 	t := &stdioTransport{command: command, args: args, env: stdioEnv(env, proxy, noProxy), cwd: cwd, h: conn.handlers(), onStderr: ring.push}
 	conn.t = t
@@ -906,85 +896,72 @@ func (m *Manager) ready(name string) (*server, error) {
 	return sv, nil
 }
 
-// localWorkspaceRoot accepts only a verified local directory. Remote paths,
-// relative paths and missing paths deliberately fall back to the configured
-// stdio cwd without sending an unverified root to the child.
-func localWorkspaceRoot(ctx context.Context) (root, rootURI string, ok bool) {
-	w := workspaceOf(ctx)
-	if w.HostID != "" || w.Path == "" || !filepath.IsAbs(w.Path) {
-		return "", "", false
+// callConn isolates stdio connections per session+root because MCP roots/list is connection-scoped.
+func (m *Manager) callConn(ctx context.Context, serverName string) (*server, *rpc, error) {
+	sv, err := m.ready(serverName)
+	if err != nil {
+		return nil, nil, err
+	}
+	w, _ := WorkspaceFromContext(ctx)
+	if !sv.config.Has("command") || w.HostID != "" || !filepath.IsAbs(w.Path) {
+		return sv, sv.conn, nil
 	}
 	root, err := filepath.Abs(w.Path)
-	if err != nil {
-		return "", "", false
+	if st, statErr := os.Stat(root); err != nil || statErr != nil || !st.IsDir() {
+		return sv, sv.conn, nil
 	}
-	st, err := os.Stat(root)
-	if err != nil || !st.IsDir() {
-		return "", "", false
+	slash := filepath.ToSlash(root)
+	if !strings.HasPrefix(slash, "/") {
+		slash = "/" + slash
 	}
-	rootURI = (&url.URL{Scheme: "file", Path: filepath.ToSlash(root)}).String()
-	return root, rootURI, true
-}
-
-// connectionForCall returns the shared connection for calls without a usable
-// local workspace, or a long-lived connection isolated by session and root.
-// Roots are a connection-level MCP capability; sharing a connection between
-// roots would let a concurrent server roots/list request observe the wrong
-// workspace.
-func (m *Manager) connectionForCall(ctx context.Context, sv *server) (*rpc, error) {
-	if !sv.stdio {
-		return sv.conn, nil
-	}
-	root, rootURI, ok := localWorkspaceRoot(ctx)
-	if !ok {
-		return sv.conn, nil
-	}
-	workspace := workspaceOf(ctx)
-	key := contextConnKey{session: workspace.SessionID, root: root}
-	sv.contextMu.Lock()
-	if conn := sv.contextConns[key]; conn != nil {
-		sv.contextMu.Unlock()
-		return conn, nil
-	}
-	sv.contextMu.Unlock()
-
-	ring := &stderrRing{}
-	conn, _, err := m.connectStdioAt(sv.config, ring, sv.connectSecs, root, rootURI)
-	if err != nil {
-		return nil, errors.New(ring.format(err))
-	}
-
-	// A session can move between workspaces, but it must not retain every old
-	// process it has visited. Drop the prior root after the replacement is ready.
-	var stale []*rpc
-	sv.contextMu.Lock()
-	if existing := sv.contextConns[key]; existing != nil {
-		sv.contextMu.Unlock()
-		conn.close()
-		return existing, nil
-	}
-	for oldKey, oldConn := range sv.contextConns {
-		if oldKey.session == key.session && oldKey.root != key.root {
-			stale = append(stale, oldConn)
-			delete(sv.contextConns, oldKey)
+	rootURI := (&url.URL{Scheme: "file", Path: slash}).String()
+	alive := func(c *rpc) bool {
+		if c == nil || c.rootURI != rootURI {
+			return false
+		}
+		select {
+		case <-c.done:
+			return false
+		default:
+			return true
 		}
 	}
-	sv.contextConns[key] = conn
+	sv.contextMu.Lock()
+	cur := sv.contextConns[w.SessionID]
 	sv.contextMu.Unlock()
-	for _, oldConn := range stale {
-		oldConn.close()
+	if alive(cur) {
+		return sv, cur, nil
 	}
-	return conn, nil
+
+	ring := &stderrRing{}
+	conn, _, err := m.connectStdio(sv.config, ring, sv.connectSecs, root, rootURI)
+	if err != nil {
+		return nil, nil, errors.New(ring.format(err))
+	}
+	sv.contextMu.Lock()
+	if sv.closed {
+		sv.contextMu.Unlock()
+		conn.close()
+		return nil, nil, fmt.Errorf("MCP server not available: %s", serverName)
+	}
+	stale := sv.contextConns[w.SessionID]
+	if alive(stale) {
+		sv.contextMu.Unlock()
+		conn.close()
+		return sv, stale, nil
+	}
+	sv.contextConns[w.SessionID] = conn
+	sv.contextMu.Unlock()
+	if stale != nil {
+		stale.close()
+	}
+	return sv, conn, nil
 }
 
 // CallTool is callTool(server, tool, args) with args already normalized
 // (Node does that against the tool's inputSchema before calling).
 func (m *Manager) CallTool(ctx context.Context, serverName, toolName string, args any, hasArgs bool) (any, error) {
-	sv, err := m.ready(serverName)
-	if err != nil {
-		return nil, err
-	}
-	conn, err := m.connectionForCall(ctx, sv)
+	sv, conn, err := m.callConn(ctx, serverName)
 	if err != nil {
 		return nil, err
 	}
@@ -1012,11 +989,7 @@ func (m *Manager) CallTool(ctx context.Context, serverName, toolName string, arg
 
 // ReadResource is readResource(server, uri).
 func (m *Manager) ReadResource(ctx context.Context, serverName, uri string) (*jsonx.Object, error) {
-	sv, err := m.ready(serverName)
-	if err != nil {
-		return nil, err
-	}
-	conn, err := m.connectionForCall(ctx, sv)
+	_, conn, err := m.callConn(ctx, serverName)
 	if err != nil {
 		return nil, err
 	}
