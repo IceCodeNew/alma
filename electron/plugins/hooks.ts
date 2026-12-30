@@ -187,6 +187,8 @@ export interface ToolWillExecuteInput {
 export interface ToolWillExecuteOutput {
     args?: Record<string, unknown>;
     cancel?: boolean;
+    /** Human-readable context for the agent when a hook cancels execution. */
+    reason?: string;
 }
 
 export interface ToolDidExecuteInput {

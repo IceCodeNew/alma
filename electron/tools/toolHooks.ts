@@ -364,7 +364,10 @@ function wrapToolExecute(toolName: string, originalExecute: (...args: unknown[])
             });
             // Check if hook wants to cancel execution
             if (cancelled) {
-                throw new Error(`Tool execution cancelled by plugin hook: ${toolName}`);
+                const reason = typeof willExecuteOutput?.reason === 'string' && willExecuteOutput.reason.trim()
+                    ? `: ${willExecuteOutput.reason.trim()}`
+                    : '';
+                throw new Error(`Tool execution cancelled by plugin hook: ${toolName}${reason}`);
             }
 
             // Use modified args if provided by hook, then put back any redacted
