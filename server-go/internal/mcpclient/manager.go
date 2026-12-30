@@ -165,7 +165,12 @@ type server struct {
 	listSecs    float64 // each list's timeout (listSecs(config))
 
 	contextMu    sync.Mutex
-	contextConns map[string]*rpc // one fixed-root stdio connection per session/root
+	contextConns map[contextConnKey]*rpc // one fixed-root stdio connection per session/root
+}
+
+type contextConnKey struct {
+	session string
+	root    string
 }
 
 func (s *server) close() {
@@ -577,7 +582,7 @@ func (m *Manager) startServer(name string, c any) {
 	sv := &server{
 		name: name, conn: conn, config: cfg, stdio: stdio, connectSecs: connectSecs,
 		listSecs: listTimeout, subscribed: map[string]bool{}, withOutput: map[string]bool{},
-		contextConns: map[string]*rpc{},
+		contextConns: map[contextConnKey]*rpc{},
 	}
 	m.set(sv)
 	m.publish()
@@ -934,7 +939,8 @@ func (m *Manager) connectionForCall(ctx context.Context, sv *server) (*rpc, erro
 	if !ok {
 		return sv.conn, nil
 	}
-	key := workspaceOf(ctx).SessionID + "\x00" + root
+	workspace := workspaceOf(ctx)
+	key := contextConnKey{session: workspace.SessionID, root: root}
 	sv.contextMu.Lock()
 	if conn := sv.contextConns[key]; conn != nil {
 		sv.contextMu.Unlock()
@@ -947,14 +953,27 @@ func (m *Manager) connectionForCall(ctx context.Context, sv *server) (*rpc, erro
 	if err != nil {
 		return nil, errors.New(ring.format(err))
 	}
+
+	// A session can move between workspaces, but it must not retain every old
+	// process it has visited. Drop the prior root after the replacement is ready.
+	var stale []*rpc
 	sv.contextMu.Lock()
 	if existing := sv.contextConns[key]; existing != nil {
 		sv.contextMu.Unlock()
 		conn.close()
 		return existing, nil
 	}
+	for oldKey, oldConn := range sv.contextConns {
+		if oldKey.session == key.session && oldKey.root != key.root {
+			stale = append(stale, oldConn)
+			delete(sv.contextConns, oldKey)
+		}
+	}
 	sv.contextConns[key] = conn
 	sv.contextMu.Unlock()
+	for _, oldConn := range stale {
+		oldConn.close()
+	}
 	return conn, nil
 }
 

@@ -163,6 +163,10 @@ func TestStdioWorkspaceRootsAreIsolatedAndSafe(t *testing.T) {
 	}
 	changed := call("thread-a", workspaceB, "")
 	assertCall(changed, workspaceB, fmt.Sprintf(`[{"uri":%q}]`, rootURI(workspaceB)))
+	sv := m.get("workspace")
+	if _, ok := sv.contextConns[contextConnKey{session: "thread-a", root: workspaceA}]; ok {
+		t.Fatal("session workspace switch retained the old context connection")
+	}
 
 	// No workspace keeps the configured static cwd and exposes no guessed root.
 	staticResult, err := m.CallTool(t.Context(), "workspace", "where", nil, false)
