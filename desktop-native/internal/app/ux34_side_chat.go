@@ -1029,7 +1029,7 @@ func (a *App) ux34DockBody(c *ui.Context, cp *theme.Palette, s *artState, parent
 			if ts != nil {
 				a.a1GenErrorBanner(c, cp, ts)
 				a.cvIndAbove(c, cp, ts)
-				// Keep msgAboveComposer’s overlays in the main pane.
+				// Side chats need their own edit, suggestion, and question overlays.
 				a.msgEditBanner(c, cp, ts)
 				a.msgSuggestions(c, cp, ts)
 				a.msgQuestionCards(c, cp, ts)
