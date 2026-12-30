@@ -259,6 +259,66 @@ func TestCatalogSyncDuplicateSettings(t *testing.T) {
 	}
 }
 
+func syncGatewayCatalog(t *testing.T, stored, items string) string {
+	t.Helper()
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		w.Write([]byte(`{"data":` + items + `}`))
+	})
+	r.insert(t, map[string]any{"id": "gw", "type": "custom", "baseURL": r.url, "availableModels": stored})
+	(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+	return r.stored(t, "gw")
+}
+
+func TestCatalogSyncExplicitClears(t *testing.T) {
+	const stored = `[{"id":"m","customHeaders":null,"extraBody":null,"imageGenerationMode":null},
+		{"id":"m","customHeaders":"old","extraBody":"old","imageGenerationMode":"async"}]`
+	got := syncGatewayCatalog(t, stored, `[{"id":"m"}]`)
+	m := modelOf(t, got, "m")
+	for _, key := range []string{"customHeaders", "extraBody", "imageGenerationMode"} {
+		if m == nil || !m.Has(key) || m.Val(key) != nil {
+			t.Errorf("lost explicit clear for %s: %s", key, got)
+		}
+	}
+}
+
+func TestCatalogSyncImageOutput(t *testing.T) {
+	const stored = `[{"id":"unspecified","capabilities":{"imageOutput":true}},{"id":"chat","capabilities":{"imageOutput":true}},
+		{"id":"nested","capabilities":{"imageOutput":true}},{"id":"flat","capabilities":{"imageOutput":true}},
+		{"id":"draw","capabilities":{"imageOutput":false}},{"id":"text","capabilities":{"imageOutput":false}}]`
+	const items = `[{"id":"unspecified","modalities":{"input":["text"]}},{"id":"chat","kind":"chat"},
+		{"id":"nested","modalities":{"output":["text"]}},{"id":"flat","output_modalities":[]},{"id":"draw","kind":"image"},{"id":"text"}]`
+	got := syncGatewayCatalog(t, stored, items)
+	for id, want := range map[string]bool{"unspecified": true, "chat": false, "nested": false, "flat": false, "draw": true, "text": false} {
+		if capsOf(t, got, id).Val("imageOutput") != want {
+			t.Errorf("expected imageOutput=%t for %s: %s", want, id, got)
+		}
+	}
+}
+
+func TestCatalogSyncEmbeddingSupplement(t *testing.T) {
+	const next = `{"id":"new","kind":"embedding"}`
+	for _, row := range []string{`{"kind":"embedding"}`, `null`, `{"id":" ","kind":"embedding"}`, next} {
+		r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Query().Get("kind") == "embedding" {
+				w.Write([]byte(`{"data":[{"id":"drawer","kind":"image"},` + next + `,` + row + `]}`))
+				return
+			}
+			w.Write([]byte(`{"data":[{"id":"chat","magpie_label":"Chat"}]}`))
+		})
+		r.insert(t, map[string]any{"id": "gw", "type": "custom", "baseURL": r.url,
+			"availableModels": `[{"id":"old","capabilities":{"embedding":true}}]`})
+		(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+		got := r.stored(t, "gw")
+		want := "old"
+		if row == next {
+			want = "new"
+		}
+		if len(mustParse(t, got).([]any)) != 2 || modelOf(t, got, "chat") == nil || capsOf(t, got, want).Val("embedding") != true {
+			t.Errorf("supplement with %s: %s", row, got)
+		}
+	}
+}
+
 func TestCatalogSyncGatewayHints(t *testing.T) {
 	const stored = `[{"id":"m","capabilities":{"serviceTiers":["priority"],"reasoning":true,"reasoningLevels":["high"],"contextWindow":500000,"maxOutputTokens":51000}}]`
 	for _, typ := range []string{"openai", "custom"} {

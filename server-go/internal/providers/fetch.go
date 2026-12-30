@@ -166,9 +166,8 @@ func googleIDs(data any) ([]string, []*jsonx.Object, error) {
 	return ids, objs, nil
 }
 
-// itemsWithID is `(Array.isArray(data.data) ? data.data : []).filter(item
-// => typeof item?.id === 'string' && item.id.length > 0)`.
-func (s *Service) itemsWithID(data any) ([]*jsonx.Object, error) {
+// A partial list can serve a preview but cannot replace a stored catalog.
+func itemsWithID(data any, requireComplete bool) ([]*jsonx.Object, error) {
 	if data == nil {
 		return nil, typeError()
 	}
@@ -176,12 +175,12 @@ func (s *Service) itemsWithID(data any) ([]*jsonx.Object, error) {
 	var out []*jsonx.Object
 	for _, e := range arr {
 		if m, ok := jsonx.AsObject(e); ok {
-			if id, _ := m.Val("id").(string); id != "" {
+			if id, _ := m.Val("id").(string); jsonx.TrimJS(id) != "" {
 				out = append(out, m)
 			}
 		}
 	}
-	if s.catalogOnly && len(out) != len(arr) {
+	if requireComplete && len(out) != len(arr) {
 		return nil, errDefer
 	}
 	return out, nil
@@ -204,6 +203,9 @@ func gatewayCatalogBase(inferred, saved *jsonx.Object) *jsonx.Object {
 		return inferred
 	}
 	base := inferred.Clone()
+	if image, ok := old.Val("imageOutput").(bool); ok {
+		base.Set("imageOutput", image)
+	}
 	for _, key := range []string{"serviceTiers", "reasoningLevels", "reasoning", "contextWindow", "maxOutputTokens"} {
 		if v := old.Val(key); jsonx.Truthy(v) {
 			base.Set(key, v)
@@ -488,7 +490,7 @@ func catalogModelMap(row *jsonx.Object) (map[string]*jsonx.Object, error) {
 			}
 		}
 		for _, key := range []string{"customHeaders", "extraBody", "imageGenerationMode"} {
-			if !jsonx.Truthy(first.Val(key)) {
+			if !first.Has(key) {
 				copyIfPresent(merged, later, key)
 			}
 		}
@@ -624,7 +626,7 @@ func (s *Service) fetchList(ctx context.Context, row *jsonx.Object, typ, apiKey,
 		}
 		list, er, err := s.standard(ctx, custom, u, h,
 			func(data any) ([]fetched, error) {
-				items, err := s.itemsWithID(data)
+				items, err := itemsWithID(data, s.catalogOnly)
 				if err != nil {
 					return nil, err
 				}
@@ -1001,7 +1003,7 @@ func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, ba
 			if !ok {
 				return nil, "", nil, httpx.DeferBecause("response not JSON") // the SyntaxError's text is in the warning
 			}
-			items, err := s.itemsWithID(data)
+			items, err := itemsWithID(data, s.catalogOnly)
 			if err != nil {
 				return nil, "", nil, fetchDefer(err, "model list shape")
 			}

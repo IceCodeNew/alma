@@ -587,7 +587,16 @@ import { withUsageTracking } from './usage-tracking';
 import { goCallSession, runInLlmSession } from './llm-session';
 import { setHerdrCallRelay } from './herdr/client';
 import { embedderOf, fetchMagpieEmbedders, storedEmbeds } from './magpie-embedders';
-import { applyGatewayModelHints, firstOfEachId, gatewayListHeaders, gatewayModelApiFormat, gatewayModelName, isMagpieProvider, resolveCustomApiFormat } from './gateway-model-hints';
+import {
+    applyGatewayModelHints,
+    firstOfEachId,
+    gatewayListHeaders,
+    gatewayModelApiFormat,
+    gatewayModelName,
+    hasGatewayModelId,
+    isMagpieProvider,
+    resolveCustomApiFormat,
+} from './gateway-model-hints';
 import { modelDisplayName } from './model-display-name';
 import { imagePromptOf } from './image-prompt';
 import {
@@ -4402,6 +4411,7 @@ function gatewayCatalogBase(provider: Provider, type: string) {
             ...(old.serviceTiers && { serviceTiers: old.serviceTiers }),
             ...(old.reasoningLevels && { reasoningLevels: old.reasoningLevels }),
             ...(old.reasoning && { reasoning: true }),
+            ...(typeof old.imageOutput === 'boolean' && { imageOutput: old.imageOutput }),
             ...(old.contextWindow && { contextWindow: old.contextWindow }),
             ...(old.maxOutputTokens && { maxOutputTokens: old.maxOutputTokens }),
         };
@@ -4418,7 +4428,7 @@ async function readGatewayCatalog(
 ): Promise<ModelWithCapabilities[]> {
     const data = await readCatalog(response, background);
     const items: Array<{ id?: unknown }> = Array.isArray(data.data) ? data.data : [];
-    const valid = items.filter((item): item is { id: string } => typeof item?.id === 'string' && item.id.length > 0);
+    const valid = items.filter(hasGatewayModelId);
     if (background && (!valid.length || valid.length !== items.length)) return [];
 
     const type = provider.type === 'openai' ? 'openai' : provider.apiFormat === 'anthropic' ? 'anthropic' : 'custom';

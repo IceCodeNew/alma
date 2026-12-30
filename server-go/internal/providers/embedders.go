@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/yetone/alma/server-go/internal/jsonx"
@@ -101,12 +102,8 @@ func (s *Service) withEmbedders(ctx context.Context, row *jsonx.Object, list []f
 	var items []*jsonx.Object
 	if res, err := s.get(ctx, embeddingListURL(listURL), h); err == nil && res.ok() {
 		if data, ok := s.catalogJSON(res); ok {
-			if o, ok := jsonx.AsObject(data); ok {
-				all, _ := o.Val("data").([]any)
-				for _, it := range embeddingItems(all) {
-					m, _ := jsonx.AsObject(it)
-					items = append(items, m)
-				}
+			if all, err := itemsWithID(data, true); err == nil {
+				items = slices.DeleteFunc(all, func(m *jsonx.Object) bool { return !embeds(m) })
 			}
 		}
 	}

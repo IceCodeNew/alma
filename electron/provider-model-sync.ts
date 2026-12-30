@@ -69,9 +69,9 @@ function combineStoredRows(first: StoredProviderModel, later: StoredProviderMode
     for (const key of ['capabilities', 'capabilityOverrides', 'providerOptions'] as const) {
         if (later[key]) merged[key] = { ...later[key], ...first[key] };
     }
-    merged.customHeaders ||= later.customHeaders;
-    merged.extraBody ||= later.extraBody;
-    merged.imageGenerationMode ||= later.imageGenerationMode;
+    for (const key of ['customHeaders', 'extraBody', 'imageGenerationMode'] as const) {
+        if (!Object.hasOwn(first, key) && Object.hasOwn(later, key)) Object.assign(merged, { [key]: later[key] });
+    }
     if (!keepModelFormat(first, type) && keepModelFormat(later, type)) merged.apiFormat = later.apiFormat;
     if (!first.isManual && later.isManual) {
         merged.isManual = true;

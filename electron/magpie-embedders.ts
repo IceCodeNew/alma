@@ -8,7 +8,7 @@
  * (X: @OoopsHh). server-go/internal/providers/embedders.go is the same.
  */
 import type { StoredProviderModel } from './database-schema';
-import { applyGatewayModelHints, embeds, gatewayModelName, isMagpieItem, isMagpieProvider } from './gateway-model-hints';
+import { applyGatewayModelHints, embeds, gatewayModelName, hasGatewayModelId, isMagpieItem, isMagpieProvider } from './gateway-model-hints';
 import type { ModelCapabilities } from './model-capabilities';
 import { networkFetch } from './network';
 
@@ -25,9 +25,7 @@ export function embeddingListUrl(listUrl: string): string {
  */
 export function embeddingItems(items: unknown): EmbeddingItem[] {
     if (!Array.isArray(items)) return [];
-    return items.filter(
-        (m): m is EmbeddingItem => !!m && typeof m === 'object' && embeds(m) && typeof m.id === 'string' && m.id.length > 0
-    );
+    return items.filter((m): m is EmbeddingItem => hasGatewayModelId(m) && embeds(m));
 }
 
 /** A stored model known to embed, by the gateway's word or the user's. */
@@ -60,7 +58,10 @@ export async function fetchMagpieEmbedders(
         const response = await networkFetch(embeddingListUrl(listUrl), { headers, signal });
         if (response.ok && response.status !== 206) {
             const body = (await response.json()) as { data?: unknown; has_more?: boolean; nextPageToken?: string } | null;
-            if (!body?.has_more && !body?.nextPageToken) items = embeddingItems(body?.data);
+            // Validate the whole supplement before filtering out chat and image models.
+            if (!body?.has_more && !body?.nextPageToken && Array.isArray(body?.data) && body.data.every(hasGatewayModelId)) {
+                items = embeddingItems(body.data);
+            }
         }
     } catch {
         // the chat models are here all the same
