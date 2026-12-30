@@ -584,8 +584,10 @@ import { applyGatewayModelHints, firstOfEachId, gatewayListHeaders, gatewayModel
 import { modelDisplayName } from './model-display-name';
 import { imagePromptOf } from './image-prompt';
 import {
+    mergeProviderModelCatalog,
     providerModelSyncChanged,
     startProviderModelSync,
+    stopProviderModelSync,
     syncProviderModelCatalog,
     withProviderModelSyncLock,
 } from './provider-model-sync';
@@ -11383,7 +11385,7 @@ Write it in the same language as the user's message (or the agent's reply if the
 
             // Broadcast provider creation to all connected clients
             this.broadcastProviderSync('provider_created', newProvider);
-            magpieProviderChanged(newProvider);
+            providerModelSyncChanged(newProvider.id);
 
             res.status(201).json(publicProvider(newProvider));
         } catch (error) {
@@ -11393,6 +11395,10 @@ Write it in the same language as the user's message (or the agent's reply if the
     }
 
     private async updateProvider(req: express.Request, res: express.Response) {
+        return withProviderModelSyncLock(req.params.id, () => this.updateProviderUnlocked(req, res));
+    }
+
+    private async updateProviderUnlocked(req: express.Request, res: express.Response) {
         try {
             const { id } = req.params;
             const updates = { ...req.body };
@@ -12208,13 +12214,6 @@ Write it in the same language as the user's message (or the agent's reply if the
                             };
                         })
                     );
-
-                    if (background) {
-                        return res.json({
-                            syncable: modelsWithCapabilities.length > 0,
-                            models: modelsWithCapabilities.map(m => ({ id: m.id, name: m.name, capabilities: m.capabilities })),
-                        });
-                    }
 
                     // Persist fetched models into database so model capabilities are available
                     // when reopening Settings without needing to click Fetch every time.
@@ -13639,6 +13638,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     .filter(m => !fetchedModelIds.has(m.id))
                     .map(m => ({ ...m })),
             ];
+            const mergedModelsToStore = mergeProviderModelCatalog(existingAvailableModels, modelsToStore);
 
             if (background) {
                 return res.json({
@@ -13648,7 +13648,7 @@ Write it in the same language as the user's message (or the agent's reply if the
             }
 
             // Store in provider's availableModels field
-            const updatedProvider = databaseService.updateProviderAvailableModels(providerId, modelsToStore);
+            const updatedProvider = databaseService.updateProviderAvailableModels(providerId, mergedModelsToStore);
 
             if (!updatedProvider) {
                 return res.status(500).json({ error: 'Failed to update provider models' });
@@ -13664,9 +13664,9 @@ Write it in the same language as the user's message (or the agent's reply if the
             // Include autoDetectedCapabilities for the frontend Model Options dialog
             res.json({
                 ...(fetchWarning ? { warning: fetchWarning } : {}),
-                data: modelsToStore.map(m => m.id),
+                data: mergedModelsToStore.map(m => m.id),
                 models: await Promise.all(
-                    modelsToStore.map(async m => {
+                    mergedModelsToStore.map(async m => {
                         const capabilityProviderType = provider.type === 'opencode-go' ? (m.apiFormat === 'anthropic' ? 'anthropic' : 'custom') : provider.type;
                         // Get auto-detected capabilities from fetch result, or dynamically fetch for manual models
                         const autoDetectedCaps = autoDetectedCapsMap.get(m.id) || (await getModelCapabilitiesForApi(m.id, capabilityProviderType));
@@ -13696,13 +13696,21 @@ Write it in the same language as the user's message (or the agent's reply if the
         }
     }
 
-    private async syncProviderModelsInBackground(providerId: string): Promise<void> {
-        const provider = databaseService.getProviderByIdFromDatabaseOnly(providerId);
-        if (!provider || provider.enabled === false) return;
+    private async syncProviderModelsInBackground(providerId: string, shouldContinue: () => boolean = () => true): Promise<void> {
+        const readState = () => {
+            const current = databaseService.getProviderByIdFromDatabaseOnly(providerId);
+            if (!current) return undefined;
+            return {
+                provider: { id: current.id, enabled: current.enabled, revision: current.updatedAt },
+                existing: (current.availableModels || []) as StoredProviderModel[],
+            };
+        };
+        const initial = readState();
+        if (!initial || initial.provider.enabled === false) return;
 
         await syncProviderModelCatalog({
-            provider,
-            existing: (provider.availableModels || []) as StoredProviderModel[],
+            provider: initial.provider,
+            getState: readState,
             fetchModels: async () => {
                 let statusCode = 200;
                 let body: { syncable?: boolean; models?: unknown } | undefined;
@@ -13725,12 +13733,17 @@ Write it in the same language as the user's message (or the agent's reply if the
                 });
             },
             updateModels: models => {
-                databaseService.updateProviderAvailableModels(providerId, models);
+                if (shouldContinue()) databaseService.updateProviderAvailableModels(providerId, models);
             },
+            shouldContinue,
         });
     }
 
     private async updateProviderModels(req: express.Request, res: express.Response) {
+        return withProviderModelSyncLock(req.params.id, () => this.updateProviderModelsUnlocked(req, res));
+    }
+
+    private async updateProviderModelsUnlocked(req: express.Request, res: express.Response) {
         // A model's unit price may have changed; the next usage query must recost.
         this.usageStatsCache = null;
         try {
@@ -13851,7 +13864,7 @@ Write it in the same language as the user's message (or the agent's reply if the
 
             // Broadcast provider update to all connected clients
             this.broadcastProviderSync('provider_updated', updatedProvider);
-            magpieProviderChanged(updatedProvider);
+            providerModelSyncChanged(updatedProvider.id);
 
             res.json(publicProvider(updatedProvider));
         } catch (error) {
@@ -37077,7 +37090,7 @@ ${memoryList}`;
         // gateway-only timer so a gateway list is fetched once, not twice.
         startProviderModelSync({
             listProviders: () => databaseService.getAllProviders().map(provider => ({ id: provider.id, enabled: provider.enabled })),
-            syncProvider: providerId => this.syncProviderModelsInBackground(providerId),
+            syncProvider: (providerId, shouldContinue) => this.syncProviderModelsInBackground(providerId, shouldContinue),
         });
         if (databaseService.getAllProviders().some(provider => provider.enabled && provider.type === 'aihubmix')) {
             getAihubmixModelCatalog().catch(error => {
@@ -37862,6 +37875,9 @@ ${memoryList}`;
         ]);
     }
     async stop(): Promise<void> {
+        // Invalidate timers and in-flight catalog writes before any shutdown
+        // work, and well before the database is closed.
+        stopProviderModelSync();
         this.genMirrorSampler.flush();
         // The turns this quit cuts off: their finalizers clear isGenerating as
         // they wind down, and it is set back for them before the database

@@ -7,7 +7,12 @@ export const PROVIDER_MODEL_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 /** Delay before an enabled provider changed notification is coalesced. */
 export const PROVIDER_MODEL_SYNC_CHANGED_DELAY_MS = 1_000;
 
-type SyncProvider = { id: string; enabled?: boolean | null };
+type SyncProvider = { id: string; enabled?: boolean | null; revision?: string | number | null };
+
+type ProviderModelSyncState = {
+    provider: SyncProvider;
+    existing: ModelCatalog;
+};
 
 type ModelCatalog = StoredProviderModel[];
 
@@ -31,29 +36,51 @@ export async function withProviderModelSyncLock<T>(providerId: string, work: () 
     }
 }
 
+/** A model-level setting means the row contains user-authored state. */
+function hasProviderModelSettings(model: StoredProviderModel): boolean {
+    if (model.isManual) return true;
+    const values: unknown[] = [
+        model.capabilityOverrides,
+        model.providerOptions,
+        model.customHeaders,
+        model.extraBody,
+        model.imageGenerationMode,
+        model.apiFormat,
+    ];
+    return values.some(value => {
+        if (value === undefined || value === null || value === '') return false;
+        return typeof value === 'object' ? Object.keys(value).length > 0 : true;
+    });
+}
+
+function preserveProviderModelSettings(model: StoredProviderModel, previous: StoredProviderModel): StoredProviderModel {
+    return {
+        ...model,
+        ...(previous.capabilityOverrides !== undefined ? { capabilityOverrides: previous.capabilityOverrides } : {}),
+        ...(previous.providerOptions !== undefined ? { providerOptions: previous.providerOptions } : {}),
+        ...(previous.customHeaders !== undefined ? { customHeaders: previous.customHeaders } : {}),
+        ...(previous.extraBody !== undefined ? { extraBody: previous.extraBody } : {}),
+        ...(previous.imageGenerationMode !== undefined ? { imageGenerationMode: previous.imageGenerationMode } : {}),
+        ...(previous.apiFormat !== undefined ? { apiFormat: previous.apiFormat } : {}),
+        ...(previous.isManual ? { isManual: true } : {}),
+    };
+}
+
 /**
  * Merge a complete fetched catalog without touching the provider's enabled IDs.
- * Manual rows and every per-model user setting remain authoritative.
+ * Manual rows and every per-model user setting remain authoritative. A short
+ * successful response also keeps omitted rows that contain user-authored state;
+ * the next complete response can refresh their catalog metadata.
  */
 export function mergeProviderModelCatalog(existing: ModelCatalog, fetched: ModelCatalog): ModelCatalog {
     const existingById = new Map(existing.filter(model => model && typeof model.id === 'string').map(model => [model.id, model]));
     const fetchedIds = new Set(fetched.map(model => model.id));
     const next = fetched.map(model => {
         const previous = existingById.get(model.id);
-        return previous
-            ? {
-                  ...model,
-                  capabilityOverrides: previous.capabilityOverrides,
-                  providerOptions: previous.providerOptions,
-                  customHeaders: previous.customHeaders,
-                  extraBody: previous.extraBody,
-                  imageGenerationMode: previous.imageGenerationMode,
-                  ...(previous.isManual ? { isManual: true } : {}),
-              }
-            : model;
+        return previous ? preserveProviderModelSettings(model, previous) : model;
     });
     for (const model of existing) {
-        if (model.isManual && !fetchedIds.has(model.id)) next.push(model);
+        if (!fetchedIds.has(model.id) && hasProviderModelSettings(model)) next.push(model);
     }
     return next;
 }
@@ -64,16 +91,31 @@ export function mergeProviderModelCatalog(existing: ModelCatalog, fetched: Model
  */
 export async function syncProviderModelCatalog(input: {
     provider: SyncProvider;
-    existing: ModelCatalog;
-    fetchModels: () => Promise<ModelCatalog>;
+    existing?: ModelCatalog;
+    getState?: () => ProviderModelSyncState | undefined;
+    fetchModels: (provider: SyncProvider) => Promise<ModelCatalog>;
     updateModels: (models: ModelCatalog) => void | Promise<void>;
+    shouldContinue?: () => boolean;
 }): Promise<boolean> {
-    if (input.provider.enabled === false) return false;
+    if (input.provider.enabled === false || input.shouldContinue?.() === false) return false;
     return withProviderModelSyncLock(input.provider.id, async () => {
         try {
-            const fetched = await input.fetchModels();
-            if (fetched.length === 0) return false;
-            await input.updateModels(mergeProviderModelCatalog(input.existing, fetched));
+            if (input.shouldContinue?.() === false) return false;
+            const readState = input.getState ?? (() => ({ provider: input.provider, existing: input.existing ?? [] }));
+            const initial = readState();
+            if (!initial || initial.provider.id !== input.provider.id || initial.provider.enabled === false) return false;
+
+            const fetched = await input.fetchModels(initial.provider);
+            if (fetched.length === 0 || input.shouldContinue?.() === false) return false;
+
+            // Re-read under the per-provider lock. This prevents a snapshot taken
+            // before a PUT from overwriting newer model settings or enabled IDs.
+            const current = readState();
+            if (!current || current.provider.id !== input.provider.id || current.provider.enabled === false) return false;
+            if (current.provider.revision !== initial.provider.revision) return false;
+            if (input.shouldContinue?.() === false) return false;
+
+            await input.updateModels(mergeProviderModelCatalog(current.existing, fetched));
             return true;
         } catch {
             return false;
@@ -90,7 +132,7 @@ export type ProviderModelSyncScheduler = {
 
 export function createProviderModelSyncScheduler(input: {
     listProviders: () => SyncProvider[];
-    syncProvider: (providerId: string) => Promise<void>;
+    syncProvider: (providerId: string, shouldContinue: () => boolean) => Promise<void>;
     initialDelayMs?: number;
     intervalMs?: number;
     changedDelayMs?: number;
@@ -100,12 +142,15 @@ export function createProviderModelSyncScheduler(input: {
     let intervalTimer: ReturnType<typeof setInterval> | undefined;
     const changedTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const inFlight = new Set<string>();
+    let lifecycle = 0;
 
     const runProvider = async (providerId: string): Promise<void> => {
-        if (inFlight.has(providerId)) return;
+        if (!started || inFlight.has(providerId)) return;
         inFlight.add(providerId);
+        const runLifecycle = lifecycle;
+        const shouldContinue = () => started && lifecycle === runLifecycle;
         try {
-            await input.syncProvider(providerId);
+            await input.syncProvider(providerId, shouldContinue);
         } catch (error) {
             console.error(`[ProviderModels] ${providerId} sync failed:`, error);
         } finally {
@@ -122,6 +167,7 @@ export function createProviderModelSyncScheduler(input: {
         start() {
             if (started) return;
             started = true;
+            lifecycle++;
             initialTimer = setTimeout(() => {
                 void runNow();
             }, input.initialDelayMs ?? PROVIDER_MODEL_SYNC_INITIAL_DELAY_MS);
@@ -133,6 +179,7 @@ export function createProviderModelSyncScheduler(input: {
         },
         stop() {
             started = false;
+            lifecycle++;
             if (initialTimer) clearTimeout(initialTimer);
             if (intervalTimer) clearInterval(intervalTimer);
             for (const timer of changedTimers.values()) clearTimeout(timer);
@@ -178,4 +225,4 @@ export function resetProviderModelSyncForTests(): void {
     providerLocks.clear();
 }
 
-export type { ModelCatalog, SyncProvider };
+export type { ModelCatalog, ProviderModelSyncState, SyncProvider };

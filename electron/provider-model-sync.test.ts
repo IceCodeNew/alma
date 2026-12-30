@@ -54,6 +54,7 @@ describe('provider model catalog sync', () => {
                 customHeaders: '{"x-model":"one"}',
                 extraBody: '{"temperature":0.2}',
                 imageGenerationMode: 'async' as const,
+                apiFormat: 'anthropic',
             },
             { id: 'manual', name: 'Hand added', isManual: true },
         ];
@@ -80,6 +81,7 @@ describe('provider model catalog sync', () => {
             customHeaders: '{"x-model":"one"}',
             extraBody: '{"temperature":0.2}',
             imageGenerationMode: 'async',
+            apiFormat: 'anthropic',
         });
     });
 
@@ -136,14 +138,16 @@ describe('provider model catalog sync', () => {
     it('deduplicates a provider while keeping the timer lifecycle controllable', async () => {
         vi.useFakeTimers();
         const calls: string[] = [];
+        let writes = 0;
         const scheduler = createProviderModelSyncScheduler({
             listProviders: () => [
                 { id: 'enabled', enabled: true },
                 { id: 'disabled', enabled: false },
             ],
-            syncProvider: async providerId => {
+            syncProvider: async (providerId, shouldContinue) => {
                 calls.push(providerId);
                 await new Promise(resolve => setTimeout(resolve, 50));
+                if (shouldContinue()) writes++;
             },
             initialDelayMs: 10,
             intervalMs: 100,
@@ -160,10 +164,64 @@ describe('provider model catalog sync', () => {
         scheduler.stop();
         await vi.advanceTimersByTimeAsync(500);
         expect(calls).toEqual(['enabled']);
+        expect(writes).toBe(0);
+    });
+
+    it('discards a result when provider configuration changes during fetch', async () => {
+        let state = {
+            provider: { id: 'provider', enabled: true, revision: 1 },
+            existing: [{ id: 'old', name: 'Old model' }],
+        };
+        let releaseFetch!: () => void;
+        const fetchStarted = new Promise<void>(resolve => {
+            releaseFetch = resolve;
+        });
+        let markFetchEntered!: () => void;
+        const fetchEntered = new Promise<void>(resolve => {
+            markFetchEntered = resolve;
+        });
+        let updates = 0;
+
+        const sync = syncProviderModelCatalog({
+            provider: state.provider,
+            getState: () => state,
+            fetchModels: async () => {
+                markFetchEntered();
+                await fetchStarted;
+                return [{ id: 'new', name: 'New model' }];
+            },
+            updateModels: () => {
+                updates++;
+            },
+        });
+        await fetchEntered;
+        state = { ...state, provider: { ...state.provider, revision: 2 } };
+        releaseFetch();
+
+        expect(await sync).toBe(false);
+        expect(updates).toBe(0);
     });
 });
 
 describe('mergeProviderModelCatalog', () => {
+    it('retains an omitted model with user configuration after a short successful catalog', () => {
+        const configured: StoredProviderModel = {
+            id: 'configured',
+            name: 'Configured model',
+            capabilityOverrides: { vision: true },
+            providerOptions: { reasoning: { effort: 'high' } },
+            customHeaders: '{"x-model":"configured"}',
+            extraBody: '{"temperature":0.2}',
+            imageGenerationMode: 'async',
+            apiFormat: 'anthropic',
+        };
+
+        const next = mergeProviderModelCatalog([configured], [{ id: 'new', name: 'New' }]);
+
+        expect(next).toContainEqual(configured);
+        expect(next.map(model => model.id)).toEqual(['new', 'configured']);
+    });
+
     it('does not retain a non-manual model omitted from a successful catalog', () => {
         const next = mergeProviderModelCatalog(
             [
