@@ -8,6 +8,8 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -149,6 +151,9 @@ type refreshCall struct {
 type server struct {
 	name        string
 	conn        *rpc // nil for a placeholder
+	config      *jsonx.Object
+	stdio       bool
+	connectSecs float64
 	tools       []*jsonx.Object
 	withOutput  map[string]bool // tools with an outputSchema
 	resources   []*jsonx.Object
@@ -158,6 +163,25 @@ type server struct {
 	initialized bool
 	lastError   *string
 	listSecs    float64 // each list's timeout (listSecs(config))
+
+	contextMu    sync.Mutex
+	contextConns map[string]*rpc // one fixed-root stdio connection per session/root
+}
+
+func (s *server) close() {
+	s.contextMu.Lock()
+	conns := make([]*rpc, 0, len(s.contextConns))
+	for key, conn := range s.contextConns {
+		conns = append(conns, conn)
+		delete(s.contextConns, key)
+	}
+	s.contextMu.Unlock()
+	for _, conn := range conns {
+		conn.close()
+	}
+	if s.conn != nil {
+		s.conn.close()
+	}
 }
 
 // ServerState is one server as the routes and Node see it.
@@ -420,9 +444,9 @@ func (m *Manager) stopAllLocked() {
 	var wg sync.WaitGroup
 	for _, n := range names {
 		sv := m.remove(n)
-		if sv != nil && sv.conn != nil {
+		if sv != nil {
 			wg.Add(1)
-			go func(c *rpc) { defer wg.Done(); c.close() }(sv.conn)
+			go func(s *server) { defer wg.Done(); s.close() }(sv)
 		}
 	}
 	m.publish()
@@ -433,8 +457,8 @@ func (m *Manager) stopAllLocked() {
 func (m *Manager) stopServer(name string) {
 	sv := m.remove(name)
 	m.publish()
-	if sv != nil && sv.conn != nil {
-		sv.conn.close()
+	if sv != nil {
+		sv.close()
 	}
 }
 
@@ -550,7 +574,11 @@ func (m *Manager) startServer(name string, c any) {
 		fail(err)
 		return
 	}
-	sv := &server{name: name, conn: conn, listSecs: listTimeout, subscribed: map[string]bool{}, withOutput: map[string]bool{}}
+	sv := &server{
+		name: name, conn: conn, config: cfg, stdio: stdio, connectSecs: connectSecs,
+		listSecs: listTimeout, subscribed: map[string]bool{}, withOutput: map[string]bool{},
+		contextConns: map[string]*rpc{},
+	}
 	m.set(sv)
 	m.publish()
 
@@ -664,6 +692,12 @@ func parseTemplates(res any) ([]*jsonx.Object, error) {
 
 // connectStdio is createStdioTransport + client.connect with the 60s cap.
 func (m *Manager) connectStdio(cfg *jsonx.Object, ring *stderrRing, secs float64) (*rpc, *jsonx.Object, error) {
+	return m.connectStdioAt(cfg, ring, secs, "", "")
+}
+
+// connectStdioAt starts a stdio child with a fixed cwd and roots binding. The
+// binding is chosen before start and never mutated while the process lives.
+func (m *Manager) connectStdioAt(cfg *jsonx.Object, ring *stderrRing, secs float64, cwdOverride, rootURI string) (*rpc, *jsonx.Object, error) {
 	command, isStr := cfg.Val("command").(string)
 	if !isStr {
 		return nil, nil, fmt.Errorf(`The "file" argument must be of type string. Received %s`, receivedJS(cfg.Val("command")))
@@ -687,7 +721,11 @@ func (m *Manager) connectStdio(cfg *jsonx.Object, ring *stderrRing, secs float64
 		noProxy = m.NoProxyEnv()
 	}
 	conn := newRPC()
+	conn.setRoots(rootURI)
 	cwd, _ := cfg.Val("cwd").(string)
+	if cwdOverride != "" {
+		cwd = cwdOverride
+	}
 	t := &stdioTransport{command: command, args: args, env: stdioEnv(env, proxy, noProxy), cwd: cwd, h: conn.handlers(), onStderr: ring.push}
 	conn.t = t
 	caps, err := m.connect(conn, secs)
@@ -863,10 +901,71 @@ func (m *Manager) ready(name string) (*server, error) {
 	return sv, nil
 }
 
+// localWorkspaceRoot accepts only a verified local directory. Remote paths,
+// relative paths and missing paths deliberately fall back to the configured
+// stdio cwd without sending an unverified root to the child.
+func localWorkspaceRoot(ctx context.Context) (root, rootURI string, ok bool) {
+	w := workspaceOf(ctx)
+	if w.HostID != "" || w.Path == "" || !filepath.IsAbs(w.Path) {
+		return "", "", false
+	}
+	root, err := filepath.Abs(w.Path)
+	if err != nil {
+		return "", "", false
+	}
+	st, err := os.Stat(root)
+	if err != nil || !st.IsDir() {
+		return "", "", false
+	}
+	rootURI = (&url.URL{Scheme: "file", Path: filepath.ToSlash(root)}).String()
+	return root, rootURI, true
+}
+
+// connectionForCall returns the shared connection for calls without a usable
+// local workspace, or a long-lived connection isolated by session and root.
+// Roots are a connection-level MCP capability; sharing a connection between
+// roots would let a concurrent server roots/list request observe the wrong
+// workspace.
+func (m *Manager) connectionForCall(ctx context.Context, sv *server) (*rpc, error) {
+	if !sv.stdio {
+		return sv.conn, nil
+	}
+	root, rootURI, ok := localWorkspaceRoot(ctx)
+	if !ok {
+		return sv.conn, nil
+	}
+	key := workspaceOf(ctx).SessionID + "\x00" + root
+	sv.contextMu.Lock()
+	if conn := sv.contextConns[key]; conn != nil {
+		sv.contextMu.Unlock()
+		return conn, nil
+	}
+	sv.contextMu.Unlock()
+
+	ring := &stderrRing{}
+	conn, _, err := m.connectStdioAt(sv.config, ring, sv.connectSecs, root, rootURI)
+	if err != nil {
+		return nil, errors.New(ring.format(err))
+	}
+	sv.contextMu.Lock()
+	if existing := sv.contextConns[key]; existing != nil {
+		sv.contextMu.Unlock()
+		conn.close()
+		return existing, nil
+	}
+	sv.contextConns[key] = conn
+	sv.contextMu.Unlock()
+	return conn, nil
+}
+
 // CallTool is callTool(server, tool, args) with args already normalized
 // (Node does that against the tool's inputSchema before calling).
 func (m *Manager) CallTool(ctx context.Context, serverName, toolName string, args any, hasArgs bool) (any, error) {
 	sv, err := m.ready(serverName)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := m.connectionForCall(ctx, sv)
 	if err != nil {
 		return nil, err
 	}
@@ -875,7 +974,7 @@ func (m *Manager) CallTool(ctx context.Context, serverName, toolName string, arg
 	if hasArgs {
 		p.Set("arguments", args)
 	}
-	res, err := sv.conn.request(ctx, "tools/call", p, toolCallTimeout)
+	res, err := conn.request(ctx, "tools/call", p, toolCallTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -898,9 +997,13 @@ func (m *Manager) ReadResource(ctx context.Context, serverName, uri string) (*js
 	if err != nil {
 		return nil, err
 	}
+	conn, err := m.connectionForCall(ctx, sv)
+	if err != nil {
+		return nil, err
+	}
 	p := jsonx.NewObject()
 	p.Set("uri", uri)
-	res, err := sv.conn.request(ctx, "resources/read", p, 0)
+	res, err := conn.request(ctx, "resources/read", p, 0)
 	if err != nil {
 		return nil, err
 	}

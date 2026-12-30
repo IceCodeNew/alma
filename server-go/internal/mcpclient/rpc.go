@@ -68,6 +68,12 @@ type rpc struct {
 	// onNotification runs for every server notification, on its own
 	// goroutine (a handler may itself send requests).
 	onNotification func(method string, params *jsonx.Object)
+
+	// roots are fixed for this connection. MCP asks the client for roots with a
+	// roots/list request, so a connection must not be shared by workspaces.
+	rootsMu        sync.RWMutex
+	roots          []any
+	advertiseRoots bool
 }
 
 type rpcResult struct {
@@ -77,6 +83,30 @@ type rpcResult struct {
 
 func newRPC() *rpc {
 	return &rpc{pending: map[int64]chan rpcResult{}, done: make(chan struct{})}
+}
+
+func (r *rpc) setRoots(root string) {
+	r.rootsMu.Lock()
+	defer r.rootsMu.Unlock()
+	r.roots = nil
+	if root != "" {
+		o := jsonx.NewObject()
+		o.Set("uri", root)
+		r.roots = []any{o}
+	}
+	r.advertiseRoots = true
+}
+
+func (r *rpc) rootList() []any {
+	r.rootsMu.RLock()
+	defer r.rootsMu.RUnlock()
+	return append([]any(nil), r.roots...)
+}
+
+func (r *rpc) advertisesRoots() bool {
+	r.rootsMu.RLock()
+	defer r.rootsMu.RUnlock()
+	return r.advertiseRoots
 }
 
 func (r *rpc) setNotificationHandler(h func(method string, params *jsonx.Object)) {
@@ -118,14 +148,20 @@ func (r *rpc) handle(msg *jsonx.Object) {
 	idv, hasID := msg.Get("id")
 	switch {
 	case isReq && hasID && idv != nil:
-		// A request from the server: the SDK answers ping; with no client
-		// capabilities everything else is "Method not found".
+		// A request from the server: answer the standard roots/list request
+		// from this connection's immutable workspace binding. A shared
+		// connection could not answer this safely for concurrent workspaces.
 		resp := jsonx.NewObject()
 		resp.Set("jsonrpc", "2.0")
 		resp.Set("id", idv)
-		if method == "ping" {
+		switch method {
+		case "ping":
 			resp.Set("result", jsonx.NewObject())
-		} else {
+		case "roots/list":
+			result := jsonx.NewObject()
+			result.Set("roots", r.rootList())
+			resp.Set("result", result)
+		default:
 			e := jsonx.NewObject()
 			e.Set("code", -32601)
 			e.Set("message", "Method not found")
@@ -277,7 +313,7 @@ func (r *rpc) initialize(ctx context.Context, timeout time.Duration) (*jsonx.Obj
 	tried := map[string]bool{}
 	for {
 		tried[ask] = true
-		v, err := r.request(ctx, "initialize", initializeParams(ask), timeout)
+		v, err := r.request(ctx, "initialize", initializeParams(ask, r.advertisesRoots()), timeout)
 		if err != nil {
 			next := nextProtocolVersion(err, tried)
 			if next == "" {
@@ -307,13 +343,19 @@ func (r *rpc) initialize(ctx context.Context, timeout time.Duration) (*jsonx.Obj
 	}
 }
 
-func initializeParams(version string) *jsonx.Object {
+func initializeParams(version string, advertiseRoots bool) *jsonx.Object {
 	info := jsonx.NewObject()
 	info.Set("name", "alma")
 	info.Set("version", "1.0.0")
+	caps := jsonx.NewObject()
+	if advertiseRoots {
+		roots := jsonx.NewObject()
+		roots.Set("listChanged", true)
+		caps.Set("roots", roots)
+	}
 	p := jsonx.NewObject()
 	p.Set("protocolVersion", version)
-	p.Set("capabilities", jsonx.NewObject())
+	p.Set("capabilities", caps)
 	p.Set("clientInfo", info)
 	return p
 }

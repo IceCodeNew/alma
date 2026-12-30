@@ -22,9 +22,10 @@ import (
 
 // fakeMCP is an MCP manager with one server, "srv".
 type fakeMCP struct {
-	mu    sync.Mutex
-	calls []string // tool + " " + JSON args
-	reads []string
+	mu         sync.Mutex
+	calls      []string // tool + " " + JSON args
+	reads      []string
+	workspaces []mcpclient.WorkspaceContext
 	// result answers CallTool (a JSON text); err fails it; block waits for ctx.
 	result string
 	err    error
@@ -35,6 +36,9 @@ type fakeMCP struct {
 func (f *fakeMCP) CallTool(ctx context.Context, server, tool string, args any, hasArgs bool) (any, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, server+"/"+tool+" "+jsonx.MarshalString(args))
+	if workspace, ok := mcpclient.WorkspaceFromContext(ctx); ok {
+		f.workspaces = append(f.workspaces, workspace)
+	}
 	res, err, block := f.result, f.err, f.block
 	f.mu.Unlock()
 	if block {
@@ -137,6 +141,31 @@ func TestMCPDirectCall(t *testing.T) {
 	if len(fin.Rearview) != 1 || fin.Rearview[0] != (nodebridge.RearviewVisit{Tool: "srv__echo", Mark: "\u2713"}) {
 		t.Fatalf("rearview = %+v", fin.Rearview)
 	}
+}
+
+func TestMCPDirectCallCarriesWorkspaceToHost(t *testing.T) {
+	b := newFakeBridge()
+	h := &fakeMCP{result: `{"content":[]}`, view: mcpView(t)}
+	b.mcp = h
+	root := t.TempDir()
+	mcpTurnWithWorkspace(t, b, root)
+	if len(h.workspaces) != 1 || h.workspaces[0].Path != root || h.workspaces[0].SessionID != "t1" || h.workspaces[0].HostID != "" {
+		t.Fatalf("workspace context = %+v", h.workspaces)
+	}
+}
+
+func mcpTurnWithWorkspace(t *testing.T, b *fakeBridge, root string) {
+	t.Helper()
+	argsJSON, _ := json.Marshal(`{}`)
+	l := &llm{script: []func(http.ResponseWriter, http.Flusher){
+		sse(chunk(`{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"srv__echo","arguments":`+string(argsJSON)+`}}]}`, ""), chunk(`{}`, "tool_calls")),
+		sse(chunk(`{"role":"assistant","content":"done"}`, ""), chunk(`{}`, "stop")),
+	}}
+	_, _ = startTurn(t, l, b, &fakeThreads{}, func(p map[string]any) {
+		p["tools"] = []any{map[string]any{"name": "srv__echo", "type": "function", "mcp": map[string]any{"server": "srv", "tool": "echo"}, "inputSchema": map[string]any{"type": "object"}}}
+		p["mcpDirect"] = defaultDirect
+		p["workspacePath"] = root
+	})
 }
 
 func TestMCPWithoutDirectGoesToNode(t *testing.T) {

@@ -204,11 +204,18 @@ func (t *turn) callMCPTool(ctx context.Context, host MCPHost, server, tool strin
 			callArgs = parsed
 		}
 	}
-	res, err := host.CallTool(mcpclient.WithSession(ctx, turnSession(t.p)), server, tool, callArgs, hasArgs)
+	res, err := host.CallTool(mcpclient.WithWorkspace(ctx, turnSession(t.p), turnOptionalString(t.p.WorkspacePath), turnOptionalString(t.p.WorkspaceHostID)), server, tool, callArgs, hasArgs)
 	if err != nil {
 		return jsjson.Obj("__mcp_error", true, "message", err.Error()), err
 	}
 	return fromJSONX(res), nil
+}
+
+func turnOptionalString(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
 }
 
 // turnSession is the x-session-id the turn's model calls carry

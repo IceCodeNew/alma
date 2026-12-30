@@ -291,14 +291,35 @@ func rpcErrorIn(body string) *McpError {
 }
 
 type sessionKey struct{}
+type workspaceKey struct{}
+
+// WorkspaceContext identifies the Alma turn that owns an MCP call. Path is
+// only a candidate root: the MCP manager validates it on the local host before
+// using it. HostID is non-empty for remote workspaces, whose paths must never
+// be sent to a local stdio child.
+type WorkspaceContext struct {
+	SessionID string
+	Path      string
+	HostID    string
+}
 
 // WithSession is ctx with session as the chat the MCP calls made under it
 // are for: their requests name it (commonHeaders).
 func WithSession(ctx context.Context, session string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if session == "" {
 		return ctx
 	}
 	return context.WithValue(ctx, sessionKey{}, session)
+}
+
+// WithWorkspace carries the current Alma workspace to an MCP call without
+// putting it in a prompt or global process state.
+func WithWorkspace(ctx context.Context, session, path, hostID string) context.Context {
+	ctx = WithSession(ctx, session)
+	return context.WithValue(ctx, workspaceKey{}, WorkspaceContext{SessionID: session, Path: path, HostID: hostID})
 }
 
 func sessionOf(ctx context.Context) string {
@@ -307,4 +328,25 @@ func sessionOf(ctx context.Context) string {
 	}
 	s, _ := ctx.Value(sessionKey{}).(string)
 	return s
+}
+
+// WorkspaceFromContext returns the call's workspace binding, if one was set.
+// The manager still validates Path before using it.
+func WorkspaceFromContext(ctx context.Context) (WorkspaceContext, bool) {
+	if ctx == nil {
+		return WorkspaceContext{}, false
+	}
+	w, ok := ctx.Value(workspaceKey{}).(WorkspaceContext)
+	if !ok {
+		return WorkspaceContext{SessionID: sessionOf(ctx)}, false
+	}
+	if w.SessionID == "" {
+		w.SessionID = sessionOf(ctx)
+	}
+	return w, true
+}
+
+func workspaceOf(ctx context.Context) WorkspaceContext {
+	w, _ := WorkspaceFromContext(ctx)
+	return w
 }

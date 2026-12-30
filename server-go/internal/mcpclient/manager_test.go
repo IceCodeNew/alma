@@ -29,6 +29,9 @@ func TestMain(m *testing.M) {
 	case "crash":
 		fmt.Fprintln(os.Stderr, "boom: missing API key")
 		os.Exit(3)
+	case "roots":
+		serveWorkspaceMCP()
+		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
