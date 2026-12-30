@@ -261,7 +261,7 @@ func TestFetchCustomFallsBackWithWarning(t *testing.T) {
 	r.up.handle = func(w http.ResponseWriter, req *http.Request) { w.WriteHeader(404) }
 	r.insert(t, map[string]any{"id": "cu", "type": "custom", "baseURL": r.url + "/api", "availableModels": `[{"id":"man","name":"Manual","isManual":true,"capabilityOverrides":{"vision":true}},{"id":"old"},{"id":""}]`})
 	code, o := r.fetchModels(t, "cu")
-	want := `{"warning":"Could not list models from the provider (HTTP 404: Not Found). Showing previously stored models — add model names manually if the list is incomplete.","data":["man","old"],"models":[{"id":"man","name":"Manual","capabilities":{"auto":"custom:man","vision":true,"merged":true},"autoDetectedCapabilities":{"auto":"custom:man"}},{"id":"old","name":"old","capabilities":{"auto":"custom:old","merged":true},"autoDetectedCapabilities":{"auto":"custom:old"}}]}`
+	want := `{"warning":"Could not list models from the provider (HTTP 404: Not Found). Showing previously stored models — add model names manually if the list is incomplete.","data":["man","old"],"models":[{"id":"man","name":"Manual","capabilities":{"auto":"custom:man","vision":true,"merged":true},"autoDetectedCapabilities":{"auto":"custom:man"},"isManual":true},{"id":"old","name":"old","capabilities":{"auto":"custom:old","merged":true},"autoDetectedCapabilities":{"auto":"custom:old"}}]}`
 	if code != 200 || jsonx.MarshalString(o) != want {
 		t.Fatalf("got %d %s", code, jsonx.MarshalString(o))
 	}
@@ -270,7 +270,7 @@ func TestFetchCustomFallsBackWithWarning(t *testing.T) {
 		t.Fatalf("candidates: %d", len(q))
 	}
 	// Re-fetched models keep the stored overrides.
-	if got := r.stored(t, "cu"); got != `[{"id":"man","name":"Manual","capabilities":{"auto":"custom:man"},"capabilityOverrides":{"vision":true}},{"id":"old","name":"old","capabilities":{"auto":"custom:old"}}]` {
+	if got := r.stored(t, "cu"); got != `[{"id":"man","name":"Manual","capabilities":{"auto":"custom:man"},"capabilityOverrides":{"vision":true},"isManual":true},{"id":"old","name":"old","capabilities":{"auto":"custom:old"}}]` {
 		t.Fatalf("stored: %s", got)
 	}
 

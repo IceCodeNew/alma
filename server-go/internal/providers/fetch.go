@@ -350,33 +350,14 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 	}
 
 	// Merge with the stored list, keeping the user's per-model settings.
-	fetchedIDs := map[string]bool{}
 	autoByID := map[string]*jsonx.Object{}
 	for _, f := range list {
-		fetchedIDs[f.id] = true
 		autoByID[f.id] = f.caps
 	}
-	toStore := make([]*jsonx.Object, 0, len(list))
-	for _, f := range list {
-		o := normalizeModel(typ, f, existing[f.id])
-		toStore = append(toStore, o)
-	}
-	stored, _ := row.Val("availableModels").([]any)
-	for _, e := range stored {
-		m, ok := jsonx.AsObject(e)
-		if !ok || !jsonx.Truthy(m.Val("isManual")) {
-			continue
-		}
-		mid, _ := m.Val("id").(string)
-		if mid == "" || fetchedIDs[mid] {
-			continue
-		}
-		o := jsonx.NewObject()
-		o.Set("id", mid)
-		for _, k := range []string{"name", "isManual", "apiFormat", "capabilityOverrides", "providerOptions", "customHeaders", "extraBody", "imageGenerationMode"} {
-			copyIfPresent(o, m, k)
-		}
-		toStore = append(toStore, o)
+	all := mergeCatalog(row, existing, list)
+	toStore, err := asObjects(all)
+	if err != nil {
+		return err
 	}
 
 	// The answer's capabilities, computed before the write so a bridge
@@ -409,10 +390,6 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 		return err
 	}
 
-	all := make([]any, len(toStore))
-	for i, m := range toStore {
-		all[i] = m
-	}
 	valid := validModels(all)
 
 	cur, err := s.storeAvailable(ctx, db, row, valid, nil)
@@ -475,7 +452,7 @@ func normalizeModel(typ string, f fetched, ex *jsonx.Object) *jsonx.Object {
 	return o
 }
 
-// A timer cannot ask the user to restore a model omitted by a short list.
+// A short list cannot erase a configured model, even on a manual refresh.
 func mergeCatalog(row *jsonx.Object, existing map[string]*jsonx.Object, list []fetched) []any {
 	typ, _ := row.Val("type").(string)
 	next := make([]any, 0, len(list))
@@ -484,6 +461,7 @@ func mergeCatalog(row *jsonx.Object, existing map[string]*jsonx.Object, list []f
 		o := normalizeModel(typ, f, ex)
 		if ex != nil && ex.Val("isManual") == true {
 			o.Set("isManual", true)
+			copyIfPresent(o, ex, "name")
 		}
 		if keepModelFormat(typ, ex) {
 			copyIfPresent(o, ex, "apiFormat")
@@ -588,8 +566,13 @@ func (s *Service) fetchList(ctx context.Context, row *jsonx.Object, typ, apiKey,
 	}
 	switch typ {
 	case "openai":
-		u := or("https://api.openai.com/v1") + "/models"
-		h := append(bearer(apiKey), gatewayListHeaders(row, apiKey, baseURL)...)
+		u := trailingSlashes.ReplaceAllString(or("https://api.openai.com/v1"), "") + "/models"
+		h := bearer(apiKey)
+		if custom {
+			h = gatewayRequestHeaders(row, apiKey, baseURL)
+		} else {
+			h = append(h, gatewayListHeaders(row, apiKey, baseURL)...)
+		}
 		list, er, err := s.standard(ctx, custom, u, h,
 			func(data any) ([]fetched, error) {
 				items, err := s.itemsWithID(data)

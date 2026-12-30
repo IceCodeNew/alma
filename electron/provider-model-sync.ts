@@ -60,7 +60,7 @@ function preserveProviderModelSettings(model: StoredProviderModel, previous: Sto
         ...(previous.extraBody !== undefined ? { extraBody: previous.extraBody } : {}),
         ...(previous.imageGenerationMode !== undefined ? { imageGenerationMode: previous.imageGenerationMode } : {}),
         ...(keepModelFormat(previous, type) ? { apiFormat: previous.apiFormat } : {}),
-        ...(previous.isManual ? { isManual: true } : {}),
+        ...(previous.isManual ? { isManual: true, name: previous.name || model.name } : {}),
     };
 }
 
@@ -141,81 +141,93 @@ export type ProviderModelSyncScheduler = {
     notifyProviderChanged(providerId: string): void;
 };
 
-export function createProviderModelSyncScheduler(input: {
+type SchedulerInput = {
     listProviders: () => SyncProvider[];
-    syncProvider: (providerId: string, shouldContinue: () => boolean) => Promise<void>;
+    syncProvider: (providerId: string, signal: AbortSignal) => Promise<void>;
     initialDelayMs?: number;
     intervalMs?: number;
     changedDelayMs?: number;
-}): ProviderModelSyncScheduler {
+};
+
+function scheduledProviders(input: SchedulerInput, changedId?: string) {
+    try {
+        return input.listProviders().filter(p => p.enabled && (changedId === undefined || p.id === changedId));
+    } catch {
+        console.warn('[ProviderModels] Cannot list providers; retrying on the next pass');
+        return [];
+    }
+}
+
+async function refreshProvider(input: SchedulerInput, id: string, controller: AbortController) {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+    try {
+        await input.syncProvider(id, signal);
+    } catch {
+        if (!signal.aborted) console.warn('[ProviderModels] Refresh failed; retrying on the next pass');
+    }
+}
+
+export function createProviderModelSyncScheduler(input: SchedulerInput): ProviderModelSyncScheduler {
     let started = false;
     let initialTimer: ReturnType<typeof setTimeout> | undefined;
     let intervalTimer: ReturnType<typeof setInterval> | undefined;
     const changedTimers = new Map<string, ReturnType<typeof setTimeout>>();
-    const inFlight = new Set<string>();
-    let lifecycle = 0;
+    const running = new Map<string, AbortController>();
+    const pending = new Set<string>();
 
-    const runProvider = async (providerId: string): Promise<void> => {
-        if (!started || inFlight.has(providerId)) return;
-        inFlight.add(providerId);
-        const runLifecycle = lifecycle;
-        const shouldContinue = () => started && lifecycle === runLifecycle;
-        try {
-            await input.syncProvider(providerId, shouldContinue);
-        } catch (error) {
-            console.error(`[ProviderModels] ${providerId} sync failed:`, error);
-        } finally {
-            inFlight.delete(providerId);
+    async function runProvider(id: string, changed: boolean): Promise<void> {
+        if (running.has(id)) {
+            if (changed) pending.add(id);
+            return;
         }
-    };
+        const controller = new AbortController();
+        running.set(id, controller);
+        await refreshProvider(input, id, controller);
+        if (running.get(id) !== controller) return;
+        running.delete(id);
+        if (pending.delete(id)) void runNow(id);
+    }
 
-    const runNow = async (): Promise<void> => {
-        const providers = input.listProviders().filter(provider => provider.enabled !== false);
-        await Promise.all(providers.map(provider => runProvider(provider.id)));
-    };
+    async function runNow(changedId?: string): Promise<void> {
+        if (!started) return;
+        const providers = scheduledProviders(input, changedId);
+        await Promise.all(providers.map(p => runProvider(p.id, changedId !== undefined)));
+    }
 
-    const scheduler: ProviderModelSyncScheduler = {
+    return {
         start() {
             if (started) return;
             started = true;
-            lifecycle++;
-            initialTimer = setTimeout(() => {
-                void runNow();
-            }, input.initialDelayMs ?? PROVIDER_MODEL_SYNC_INITIAL_DELAY_MS);
+            initialTimer = setTimeout(() => void runNow(), input.initialDelayMs ?? PROVIDER_MODEL_SYNC_INITIAL_DELAY_MS);
             initialTimer.unref?.();
-            intervalTimer = setInterval(() => {
-                void runNow();
-            }, input.intervalMs ?? PROVIDER_MODEL_SYNC_INTERVAL_MS);
+            intervalTimer = setInterval(() => void runNow(), input.intervalMs ?? PROVIDER_MODEL_SYNC_INTERVAL_MS);
             intervalTimer.unref?.();
         },
         stop() {
             started = false;
-            lifecycle++;
-            if (initialTimer) clearTimeout(initialTimer);
-            if (intervalTimer) clearInterval(intervalTimer);
+            clearTimeout(initialTimer);
+            clearInterval(intervalTimer);
             for (const timer of changedTimers.values()) clearTimeout(timer);
             changedTimers.clear();
-            initialTimer = undefined;
-            intervalTimer = undefined;
+            pending.clear();
+            for (const controller of running.values()) controller.abort();
+            running.clear();
         },
         runNow,
-        notifyProviderChanged(providerId: string) {
+        notifyProviderChanged(id: string) {
             if (!started) return;
-            const previous = changedTimers.get(providerId);
-            if (previous) clearTimeout(previous);
+            clearTimeout(changedTimers.get(id));
             const timer = setTimeout(() => {
-                changedTimers.delete(providerId);
-                const provider = input.listProviders().find(candidate => candidate.id === providerId);
-                if (provider && provider.enabled !== false) void runProvider(providerId);
+                changedTimers.delete(id);
+                void runNow(id);
             }, input.changedDelayMs ?? PROVIDER_MODEL_SYNC_CHANGED_DELAY_MS);
-            changedTimers.set(providerId, timer);
+            changedTimers.set(id, timer);
             timer.unref?.();
         },
     };
-    return scheduler;
 }
 
-export function startProviderModelSync(input: Parameters<typeof createProviderModelSyncScheduler>[0], goOwnsCatalogs: boolean): void {
+export function startProviderModelSync(input: SchedulerInput, goOwnsCatalogs: boolean): void {
     stopProviderModelSync();
     if (goOwnsCatalogs) return;
     activeScheduler = createProviderModelSyncScheduler(input);
@@ -229,11 +241,6 @@ export function stopProviderModelSync(): void {
 
 export function providerModelSyncChanged(providerId: string): void {
     activeScheduler?.notifyProviderChanged(providerId);
-}
-
-export function resetProviderModelSyncForTests(): void {
-    stopProviderModelSync();
-    providerLocks.clear();
 }
 
 export type { ModelCatalog, ProviderModelSyncState, SyncProvider };

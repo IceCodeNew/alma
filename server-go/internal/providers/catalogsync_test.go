@@ -220,3 +220,31 @@ func TestCatalogSyncRejectsConcurrentWrites(t *testing.T) {
 		t.Fatalf("stale write: %s", got)
 	}
 }
+
+func TestCatalogSyncGatewayHeaders(t *testing.T) {
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/v1/models" || req.Header.Get("X-Team") != "team" || req.Header.Get("Authorization") != "Bearer k" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte(`{"data":[{"id":"team-model"}]}`))
+	})
+	r.insert(t, map[string]any{"id": "gw", "type": "openai", "baseURL": r.url + "/v1/", "customHeaders": `{"X-Team":"team"}`})
+	(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+	if got := r.stored(t, "gw"); !strings.Contains(got, `"id":"team-model"`) {
+		t.Fatalf("gateway did not accept the catalog request: %s", got)
+	}
+}
+
+func TestCatalogSyncKeepsManualName(t *testing.T) {
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		w.Write([]byte(`{"data":[{"id":"model"}]}`))
+	})
+	r.insert(t, map[string]any{"id": "local", "type": "custom", "baseURL": r.url,
+		"availableModels": `[{"id":"model","name":"Alias","isManual":true}]`})
+	(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+	got := r.stored(t, "local")
+	if !strings.Contains(got, `"name":"Alias"`) || !strings.Contains(got, `"capabilities"`) {
+		t.Fatalf("expected updated metadata without a rename: %s", got)
+	}
+}

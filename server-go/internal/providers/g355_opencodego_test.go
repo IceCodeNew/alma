@@ -84,7 +84,9 @@ func TestG355OpenCodeGoFetch(t *testing.T) {
 	// A bare array and the models key are read too.
 	for _, body := range []string{`[{"id":"glm-5"}]`, `{"models":[{"id":"glm-5"}]}`} {
 		r.up.handle = func(w http.ResponseWriter, req *http.Request) { w.Write([]byte(body)) }
-		if code, o = r.fetchModels(t, "ocg"); code != 200 || jsonx.MarshalString(o.Val("data")) != `["glm-5","mine"]` {
+		// The short response must keep both the configured row and the manual one.
+		if code, o = r.fetchModels(t, "ocg"); code != 200 || jsonx.MarshalString(o.Val("data")) != `["glm-5","kimi-k3","mine"]` ||
+			!strings.Contains(r.stored(t, "ocg"), `"providerOptions":{"x":1}`) {
 			t.Fatalf("%s: %d %s", body, code, jsonx.MarshalString(o))
 		}
 	}

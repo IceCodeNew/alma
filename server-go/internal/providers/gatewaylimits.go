@@ -312,15 +312,10 @@ func (g *GatewayLimits) refresh(ctx context.Context, magpieOnly bool) {
 	}
 }
 
-func (g *GatewayLimits) refreshProvider(ctx context.Context, db *sql.DB, p *jsonx.Object, typ, base string) {
-	stored, _ := p.Val("availableModels").([]any)
-	if len(stored) == 0 {
-		return
-	}
+func gatewayRequestHeaders(p *jsonx.Object, key, base string) []header {
 	hdr := jsonx.NewObject()
-	key, _ := p.Val("apiKey").(string)
-	primaryKey := PrimaryAPIKey(key)
-	for _, g := range gatewayListHeaders(p, primaryKey, base) {
+	hdr.Set("Content-Type", "application/json")
+	for _, g := range gatewayListHeaders(p, key, base) {
 		hdr.Set(g.Name, g.Value)
 	}
 	if raw, _ := p.Val("customHeaders").(string); raw != "" {
@@ -333,12 +328,22 @@ func (g *GatewayLimits) refreshProvider(ctx context.Context, db *sql.DB, p *json
 		}
 	}
 	if key != "" {
-		hdr.Set("Authorization", "Bearer "+primaryKey)
+		hdr.Set("Authorization", "Bearer "+key)
 	}
 	h := make([]header, 0, hdr.Len())
 	for _, k := range hdr.Keys() {
 		h = append(h, header{k, hdr.Val(k).(string)})
 	}
+	return h
+}
+
+func (g *GatewayLimits) refreshProvider(ctx context.Context, db *sql.DB, p *jsonx.Object, typ, base string) {
+	stored, _ := p.Val("availableModels").([]any)
+	if len(stored) == 0 {
+		return
+	}
+	key, _ := p.Val("apiKey").(string)
+	h := gatewayRequestHeaders(p, PrimaryAPIKey(key), base)
 	id, _ := p.Val("id").(string)
 	f := &netFetcher{DB: g.Service.DB, Cancelable: true, ResolveSystemProxy: g.ResolveSystemProxy}
 	for _, u := range gatewayModelsURLs(typ, base) {

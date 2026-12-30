@@ -101,8 +101,7 @@ describe('provider model catalog sync', () => {
         expect(calls).toEqual(['gw', 'gw']);
     });
 
-    it('adds fetched models without changing enabled IDs or per-model settings', async () => {
-        const enabledModels = ['m1'];
+    it('adds fetched models without changing per-model settings', async () => {
         const existing: StoredProviderModel[] = [
             {
                 id: 'm1',
@@ -129,7 +128,6 @@ describe('provider model catalog sync', () => {
         });
 
         expect(updated).toBe(true);
-        expect(enabledModels).toEqual(['m1']);
         expect(stored.map(model => model.id)).toEqual(['m1', 'm2', 'manual']);
         expect(stored[0]).toMatchObject({
             id: 'm1',
@@ -208,10 +206,10 @@ describe('provider model catalog sync', () => {
                 { id: 'enabled', enabled: true },
                 { id: 'disabled', enabled: false },
             ],
-            syncProvider: async (providerId, shouldContinue) => {
+            syncProvider: async (providerId, signal) => {
                 calls.push(providerId);
                 await new Promise(resolve => setTimeout(resolve, 50));
-                if (shouldContinue()) writes++;
+                if (!signal.aborted) writes++;
             },
             initialDelayMs: 10,
             intervalMs: 100,
@@ -229,6 +227,60 @@ describe('provider model catalog sync', () => {
         await vi.advanceTimersByTimeAsync(500);
         expect(calls).toEqual(['enabled']);
         expect(writes).toBe(0);
+    });
+
+    it('aborts the in-flight request at stop and permits an immediate restart', async () => {
+        const runs: AbortSignal[] = [];
+        const scheduler = createProviderModelSyncScheduler({
+            listProviders: () => [{ id: 'active', enabled: true }],
+            syncProvider: async (_, signal) => {
+                runs.push(signal);
+                await fetch(baseUrl + '/catalog', { signal });
+            },
+        });
+        scheduler.start();
+        const first = scheduler.runNow();
+        scheduler.stop();
+        scheduler.start();
+        await Promise.all([first, scheduler.runNow()]);
+        expect(runs.map(run => run.aborted)).toEqual([true, false]);
+        scheduler.stop();
+    });
+
+    it('retries after a list failure and replays changes received during a refresh', async () => {
+        vi.useFakeTimers();
+        let unavailable = true;
+        const completed: string[] = [];
+        const scheduler = createProviderModelSyncScheduler({
+            listProviders: () => {
+                if (unavailable) throw new Error('database busy');
+                return [{ id: 'a', enabled: true }];
+            },
+            syncProvider: async id => {
+                await new Promise(resolve => setTimeout(resolve, 20));
+                completed.push(id);
+            },
+            initialDelayMs: 500,
+            intervalMs: 100,
+            changedDelayMs: 1,
+        });
+        scheduler.start();
+        try {
+            await scheduler.runNow();
+            unavailable = false;
+            await vi.advanceTimersByTimeAsync(100);
+            scheduler.notifyProviderChanged('a');
+            scheduler.notifyProviderChanged('a');
+            await vi.advanceTimersByTimeAsync(50);
+            expect(completed).toEqual(['a', 'a']);
+        } finally {
+            scheduler.stop();
+        }
+    });
+
+    it('retains the local name when a manual model appears in a provider list', () => {
+        const manual = { id: 'm', name: 'Alias', isManual: true };
+        expect(mergeProviderModelCatalog([manual], [{ id: 'm', name: 'Remote' }])).toEqual([manual]);
     });
 
     it('discards a result when provider configuration changes during fetch', async () => {

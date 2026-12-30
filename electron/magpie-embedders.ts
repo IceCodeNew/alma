@@ -51,13 +51,17 @@ export async function fetchMagpieEmbedders(
     chatItems: unknown[],
     listUrl: string,
     headers: Record<string, string>,
-    capabilitiesOf: (modelId: string) => Promise<ModelCapabilities>
+    capabilitiesOf: (modelId: string) => Promise<ModelCapabilities>,
+    signal?: AbortSignal
 ): Promise<Array<{ id: string; name: string; capabilities: ModelCapabilities }>> {
     if (!listedByMagpie(provider, chatItems)) return [];
     let items: EmbeddingItem[] = [];
     try {
-        const response = await networkFetch(embeddingListUrl(listUrl), { headers });
-        if (response.ok) items = embeddingItems(((await response.json()) as { data?: unknown } | null)?.data);
+        const response = await networkFetch(embeddingListUrl(listUrl), { headers, signal });
+        if (response.ok && response.status !== 206) {
+            const body = (await response.json()) as { data?: unknown; has_more?: boolean; nextPageToken?: string } | null;
+            if (!body?.has_more && !body?.nextPageToken) items = embeddingItems(body?.data);
+        }
     } catch {
         // the chat models are here all the same
     }
