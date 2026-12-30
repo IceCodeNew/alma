@@ -146,7 +146,7 @@ func TestG309PRRoutes(t *testing.T) {
 	// Create: git config, git rev-list (nothing unpushed), gh pr create, gh pr view.
 	routetest.Obj(t, r, http.MethodPost, "/api/workspaces/w/github/pr", `{"title":"T"}`, 200)
 	check("create", calls(),
-		[2]string{"git", `config -z --get-regexp ^(remote\.pushdefault|branch\.feat/x\.(pushremote|merge|remote))$`},
+		[2]string{"git", `config -z --get-regexp ^(remote\.pushdefault|branch\.)`},
 		[2]string{gitExe, "rev-list --count origin/feat/x..feat/x"},
 		[2]string{ghExe, "pr create --title T --body "},
 		[2]string{ghExe, view})
