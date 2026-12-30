@@ -161,9 +161,8 @@ func firstString(vs ...any) string {
 	return ""
 }
 
-// parseOpenCodeGoModels is parseOpenCodeGoModels: a bare array, data or
-// models; entries without an id or seen before are skipped.
-func parseOpenCodeGoModels(payload any) []ocgModel {
+// A preview can skip malformed rows. A replacement catalog must be complete.
+func parseOpenCodeGoModels(payload any, requireComplete bool) []ocgModel {
 	raw, isArr := payload.([]any)
 	if !isArr {
 		if root, ok := jsonx.AsObject(payload); ok {
@@ -177,11 +176,11 @@ func parseOpenCodeGoModels(payload any) []ocgModel {
 	var out []ocgModel
 	seen := map[string]bool{}
 	for _, e := range raw {
-		m, ok := jsonx.AsObject(e)
-		if !ok {
-			continue
-		}
+		m, _ := jsonx.AsObject(e)
 		id := firstString(m.Val("id"), m.Val("model_id"), m.Val("modelId"))
+		if id == "" && requireComplete {
+			return nil
+		}
 		if id == "" || seen[id] {
 			continue
 		}
@@ -257,7 +256,7 @@ func (s *Service) fetchOpenCodeGo(ctx context.Context, row *jsonx.Object, apiKey
 	if !ok {
 		return nil, "", nil, errDefer // the SyntaxError's V8 message
 	}
-	catalog := parseOpenCodeGoModels(data)
+	catalog := parseOpenCodeGoModels(data, s.catalogOnly)
 	if len(catalog) == 0 {
 		return nil, "", &early{502, errorBody("OpenCode Go returned an empty or unsupported model catalog")}, nil
 	}

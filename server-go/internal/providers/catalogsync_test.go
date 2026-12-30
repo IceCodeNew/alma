@@ -236,6 +236,77 @@ func TestCatalogSyncGatewayHeaders(t *testing.T) {
 	}
 }
 
+func TestCatalogSyncDuplicateSettings(t *testing.T) {
+	const stored = `[{"id":"m","name":"Alias","isManual":true,"capabilityOverrides":{"contextWindow":400000,"vision":false},"extraBody":"first"},
+		{"id":"m","name":"Other","capabilityOverrides":{"vision":true,"streaming":true},"providerOptions":{"effort":"high"},"extraBody":"second"},
+		{"id":"m","customHeaders":"headers"}]`
+	for _, id := range []string{"m", "other"} {
+		r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+			w.Write([]byte(`{"data":[{"id":"` + id + `"}]}`))
+		})
+		r.insert(t, map[string]any{"id": "gw", "type": "custom", "baseURL": r.url, "availableModels": stored})
+		(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+		got := r.stored(t, "gw")
+		if strings.Count(got, `"id":"m"`) != 1 {
+			t.Errorf("duplicate settings rows: %s", got)
+		}
+		for _, want := range []string{`"name":"Alias"`, `"isManual":true`, `"contextWindow":400000`, `"vision":false`, `"streaming":true`, `"effort":"high"`, `"extraBody":"first"`, `"customHeaders":"headers"`} {
+			if !strings.Contains(got, want) || strings.Contains(got, `"vision":true`) {
+				t.Errorf("refresh %s: expected %s with first-row vision in %s", id, want, got)
+				break
+			}
+		}
+	}
+}
+
+func TestCatalogSyncGatewayHints(t *testing.T) {
+	const stored = `[{"id":"m","capabilities":{"serviceTiers":["priority"],"reasoning":true,"reasoningLevels":["high"],"contextWindow":500000,"maxOutputTokens":51000}}]`
+	for _, typ := range []string{"openai", "custom"} {
+		var calls atomic.Int32
+		r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+			if calls.Add(1) == 1 {
+				w.Write([]byte(`{"data":[{"id":"m"}]}`))
+				return
+			}
+			w.Write([]byte(`{"data":[{"id":"m","service_tiers":[],"reasoning_levels":[],"context_length":300000,"max_completion_tokens":12000}]}`))
+		})
+		r.insert(t, map[string]any{"id": "gw", "type": typ, "baseURL": r.url, "availableModels": stored})
+		g := &GatewayLimits{Service: r.svc}
+		for _, hints := range [][]string{
+			{`"serviceTiers":["priority"]`, `"reasoning":true`, `"reasoningLevels":["high"]`, `"contextWindow":500000`, `"maxOutputTokens":51000`},
+			{`"serviceTiers":[]`, `"reasoningLevels":[]`, `"contextWindow":300000`, `"maxOutputTokens":12000`},
+		} {
+			g.syncCatalogs(t.Context(), false)
+			got := r.stored(t, "gw")
+			for _, want := range hints {
+				if !strings.Contains(got, want) {
+					t.Errorf("%s: expected %s in %s", typ, want, got)
+					break
+				}
+			}
+		}
+	}
+}
+
+func TestCatalogSyncOpenCodeRows(t *testing.T) {
+	const stored = `[{"id":"old"}]`
+	for _, row := range []string{`null`, `{"id":" "}`, `{"modelId":1}`, `{"model_id":"m"}`} {
+		r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+			w.Write([]byte(`{"models":[{"modelId":"m","name":"First"},` + row + `]}`))
+		})
+		r.insert(t, map[string]any{"id": "go", "type": "opencode-go", "baseURL": r.url, "availableModels": stored})
+		(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+		got := r.stored(t, "go")
+		if row == `{"model_id":"m"}` {
+			if strings.Count(got, `"id":"m"`) != 1 || !strings.Contains(got, `"name":"First"`) {
+				t.Errorf("valid duplicate: %s", got)
+			}
+		} else if got != stored {
+			t.Errorf("bad row %s replaced catalog: %s", row, got)
+		}
+	}
+}
+
 func TestCatalogSyncKeepsManualName(t *testing.T) {
 	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
 		w.Write([]byte(`{"data":[{"id":"model"}]}`))

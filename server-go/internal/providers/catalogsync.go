@@ -82,7 +82,7 @@ func (g *GatewayLimits) syncCatalog(ctx context.Context, db *sql.DB, id string, 
 	if err != nil || row == nil || row.Val("enabled") != true || (magpieOnly && !IsMagpieProviderRow(row)) {
 		return
 	}
-	existing, err := existingModelMap(row.Val("availableModels"))
+	existing, err := catalogModelMap(row)
 	if err != nil {
 		return
 	}

@@ -197,7 +197,22 @@ func (s *Service) catalogJSON(res *fetchResult) (any, bool) {
 	return data, ok
 }
 
-func (s *Service) gatewayModels(ctx context.Context, items []*jsonx.Object, typ string, magpie bool) ([]fetched, error) {
+// Gateway declarations outrank stored hints, which outrank local guesses.
+func gatewayCatalogBase(inferred, saved *jsonx.Object) *jsonx.Object {
+	old, ok := jsonx.AsObject(propOf(saved, "capabilities"))
+	if !ok {
+		return inferred
+	}
+	base := inferred.Clone()
+	for _, key := range []string{"serviceTiers", "reasoningLevels", "reasoning", "contextWindow", "maxOutputTokens"} {
+		if v := old.Val(key); jsonx.Truthy(v) {
+			base.Set(key, v)
+		}
+	}
+	return base
+}
+
+func (s *Service) gatewayModels(ctx context.Context, row *jsonx.Object, items []*jsonx.Object, typ string, magpie bool) ([]fetched, error) {
 	ids := make([]string, len(items))
 	names := make([]any, len(items))
 	for i, m := range items {
@@ -208,8 +223,16 @@ func (s *Service) gatewayModels(ctx context.Context, items []*jsonx.Object, typ 
 	if err != nil {
 		return nil, err
 	}
+	var saved map[string]*jsonx.Object
+	if jsonx.Truthy(row.Val("baseURL")) {
+		saved, err = catalogModelMap(row)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for i := range list {
-		list[i].caps = applyGatewayModelHints(list[i].caps, items[i], magpie)
+		base := gatewayCatalogBase(list[i].caps, saved[list[i].id])
+		list[i].caps = applyGatewayModelHints(base, items[i], magpie)
 		if typ == "custom" {
 			list[i].apiFormat = GatewayModelAPIFormat(items[i], magpie)
 		}
@@ -309,7 +332,7 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 	// Inputs the merge after the switch throws on, and values the URL and
 	// headers are built from that this port only handles as strings: leave
 	// them to Node before calling the provider.
-	existing, err := existingModelMap(row.Val("availableModels"))
+	existing, err := catalogModelMap(row)
 	if err != nil {
 		return err
 	}
@@ -452,6 +475,34 @@ func normalizeModel(typ string, f fetched, ex *jsonx.Object) *jsonx.Object {
 	return o
 }
 
+// Desktop displays the first row for an ID. Keep its choices and fill in
+// settings that were saved on later rows, without changing the PUT path.
+func catalogModelMap(row *jsonx.Object) (map[string]*jsonx.Object, error) {
+	typ, _ := row.Val("type").(string)
+	return indexStoredModels(row.Val("availableModels"), func(first, later *jsonx.Object) *jsonx.Object {
+		merged := first.Clone()
+		for _, key := range []string{"capabilities", "capabilityOverrides", "providerOptions"} {
+			if extra, ok := jsonx.AsObject(later.Val(key)); ok {
+				prior, _ := jsonx.AsObject(first.Val(key))
+				merged.Set(key, jsonx.Assign(extra, prior))
+			}
+		}
+		for _, key := range []string{"customHeaders", "extraBody", "imageGenerationMode"} {
+			if !jsonx.Truthy(first.Val(key)) {
+				copyIfPresent(merged, later, key)
+			}
+		}
+		if !keepModelFormat(typ, first) && keepModelFormat(typ, later) {
+			copyIfPresent(merged, later, "apiFormat")
+		}
+		if first.Val("isManual") != true && later.Val("isManual") == true {
+			merged.Set("isManual", true)
+			copyIfPresent(merged, later, "name")
+		}
+		return merged
+	})
+}
+
 // A short list cannot erase a configured model, even on a manual refresh.
 func mergeCatalog(row *jsonx.Object, existing map[string]*jsonx.Object, list []fetched) []any {
 	typ, _ := row.Val("type").(string)
@@ -471,13 +522,11 @@ func mergeCatalog(row *jsonx.Object, existing map[string]*jsonx.Object, list []f
 	}
 	stored, _ := row.Val("availableModels").([]any)
 	for _, e := range stored {
-		m, ok := jsonx.AsObject(e)
-		if !ok {
-			continue
-		}
-		id, _ := m.Val("id").(string)
-		if id != "" && existing[id] != nil && (m.Val("isManual") == true || hasOwnSettings(m) || keepModelFormat(typ, m)) {
-			next = append(next, m)
+		id, _ := propOf(e, "id").(string)
+		saved := existing[id]
+		if id != "" && saved != nil && (saved.Val("isManual") == true || hasOwnSettings(saved) || keepModelFormat(typ, saved)) {
+			next = append(next, saved)
+			delete(existing, id)
 		}
 	}
 	return next
@@ -580,7 +629,7 @@ func (s *Service) fetchList(ctx context.Context, row *jsonx.Object, typ, apiKey,
 					return nil, err
 				}
 				magpie := IsMagpieProvider(row.Val("id"), apiKey, baseURL)
-				list, err := s.gatewayModels(ctx, items, "openai", magpie)
+				list, err := s.gatewayModels(ctx, row, items, "openai", magpie)
 				if err != nil {
 					return nil, err
 				}
@@ -957,7 +1006,7 @@ func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, ba
 				return nil, "", nil, fetchDefer(err, "model list shape")
 			}
 			magpie := IsMagpieProvider(row.Val("id"), apiKey, baseURL)
-			list, err := s.gatewayModels(ctx, items, capType, magpie)
+			list, err := s.gatewayModels(ctx, row, items, capType, magpie)
 			if err == nil {
 				list, err = s.withEmbedders(ctx, row, list, items, from, h, capType, magpie)
 			}
@@ -973,18 +1022,17 @@ func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, ba
 	stored, _ := row.Val("availableModels").([]any)
 	var ids []string
 	var names []any
-	embedders := map[string]bool{}
+	saved, err := catalogModelMap(row)
+	if err != nil {
+		return nil, warning, nil, err
+	}
 	for _, e := range stored {
-		m, ok := jsonx.AsObject(e)
-		if !ok {
-			continue
-		}
-		mid, _ := m.Val("id").(string)
+		mid, _ := propOf(e, "id").(string)
 		if mid == "" {
 			continue
 		}
+		m := saved[mid]
 		ids = append(ids, mid)
-		embedders[mid] = storedEmbeds(m)
 		var name any = mid
 		if n := m.Val("name"); jsonx.Truthy(n) {
 			name = n
@@ -996,7 +1044,9 @@ func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, ba
 	}
 	list, err := s.withCaps(ctx, ids, names, "custom")
 	for i := range list {
-		if embedders[list[i].id] { // only the gateway could say so
+		model := saved[list[i].id]
+		list[i].caps = gatewayCatalogBase(list[i].caps, model)
+		if storedEmbeds(model) { // only the gateway could say so
 			list[i].caps = list[i].caps.Clone()
 			list[i].caps.Set("embedding", true)
 		}

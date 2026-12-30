@@ -143,8 +143,8 @@ export function resolveOpenCodeGoApiFormat(modelId: string, metadata?: unknown):
     return 'openai-chat';
 }
 
-/** Parse both OpenAI-style `{ data: [...] }` and direct catalog arrays. */
-export function parseOpenCodeGoModels(payload: unknown): OpenCodeGoCatalogModel[] {
+/** A preview can skip malformed rows. A replacement catalog must be complete. */
+export function parseOpenCodeGoModels(payload: unknown, requireComplete = false): OpenCodeGoCatalogModel[] {
     const root = asRecord(payload);
     const rawModels = Array.isArray(payload) ? payload : Array.isArray(root?.data) ? root.data : Array.isArray(root?.models) ? root.models : [];
 
@@ -153,10 +153,12 @@ export function parseOpenCodeGoModels(payload: unknown): OpenCodeGoCatalogModel[
 
     for (const rawModel of rawModels) {
         const model = asRecord(rawModel);
-        if (!model) continue;
-
-        const id = optionalString(model.id) ?? optionalString(model.model_id) ?? optionalString(model.modelId);
-        if (!id || seen.has(id)) continue;
+        const id = optionalString(model?.id) ?? optionalString(model?.model_id) ?? optionalString(model?.modelId);
+        if (!model || !id) {
+            if (requireComplete) return [];
+            continue;
+        }
+        if (seen.has(id)) continue;
         seen.add(id);
 
         const limit = asRecord(model.limit);

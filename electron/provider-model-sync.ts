@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { StoredProviderModel } from './database-schema';
 
 /** Delay after server startup before the first provider catalog refresh. */
@@ -51,6 +52,34 @@ function hasProviderModelSettings(model: StoredProviderModel, type?: string): bo
     });
 }
 
+// Desktop displays the first row for an ID. Later rows can still carry settings
+// the first one lacks, including individual overrides set on another row.
+export function catalogById(existing: ModelCatalog, type?: string): Map<string, StoredProviderModel> {
+    const byId = new Map<string, StoredProviderModel>();
+    for (const row of existing) {
+        if (!row || typeof row.id !== 'string' || !row.id) continue;
+        const first = byId.get(row.id);
+        byId.set(row.id, first ? combineStoredRows(first, row, type) : row);
+    }
+    return byId;
+}
+
+function combineStoredRows(first: StoredProviderModel, later: StoredProviderModel, type?: string): StoredProviderModel {
+    const merged = { ...first };
+    for (const key of ['capabilities', 'capabilityOverrides', 'providerOptions'] as const) {
+        if (later[key]) merged[key] = { ...later[key], ...first[key] };
+    }
+    merged.customHeaders ||= later.customHeaders;
+    merged.extraBody ||= later.extraBody;
+    merged.imageGenerationMode ||= later.imageGenerationMode;
+    if (!keepModelFormat(first, type) && keepModelFormat(later, type)) merged.apiFormat = later.apiFormat;
+    if (!first.isManual && later.isManual) {
+        merged.isManual = true;
+        merged.name = later.name || first.name;
+    }
+    return merged;
+}
+
 function preserveProviderModelSettings(model: StoredProviderModel, previous: StoredProviderModel, type?: string): StoredProviderModel {
     return {
         ...model,
@@ -71,7 +100,7 @@ function preserveProviderModelSettings(model: StoredProviderModel, previous: Sto
  * the next complete response can refresh their catalog metadata.
  */
 export function mergeProviderModelCatalog(existing: ModelCatalog, fetched: ModelCatalog, type?: string, probedAcpModelIds?: ReadonlySet<string>): ModelCatalog {
-    const existingById = new Map(existing.filter(model => model && typeof model.id === 'string').map(model => [model.id, model]));
+    const existingById = catalogById(existing, type);
     const fetchedIds = new Set(fetched.map(model => model.id));
     const next = fetched.map(model => {
         const previous = existingById.get(model.id);
@@ -91,8 +120,8 @@ export function mergeProviderModelCatalog(existing: ModelCatalog, fetched: Model
         }
         return merged;
     });
-    for (const model of existing) {
-        if (model?.id && !fetchedIds.has(model.id) && hasProviderModelSettings(model, type)) next.push(model);
+    for (const model of existingById.values()) {
+        if (!fetchedIds.has(model.id) && hasProviderModelSettings(model, type)) next.push(model);
     }
     return next;
 }
@@ -127,7 +156,10 @@ export async function syncProviderModelCatalog(input: {
             if (current.provider.revision !== initial.provider.revision) return false;
             if (input.shouldContinue?.() === false) return false;
 
-            return input.updateModels(mergeProviderModelCatalog(current.existing, fetched, current.provider.type), initial.provider) !== false;
+            const next = mergeProviderModelCatalog(current.existing, fetched, current.provider.type);
+            // Compare the persisted JSON, not key order or transient undefined fields.
+            if (isDeepStrictEqual(current.existing, JSON.parse(JSON.stringify(next)))) return false;
+            return input.updateModels(next, initial.provider) !== false;
         } catch {
             return false;
         }

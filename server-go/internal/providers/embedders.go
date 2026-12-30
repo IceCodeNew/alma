@@ -111,7 +111,7 @@ func (s *Service) withEmbedders(ctx context.Context, row *jsonx.Object, list []f
 		}
 	}
 	if len(items) > 0 {
-		more, err := s.gatewayModels(ctx, items, typ, magpie)
+		more, err := s.gatewayModels(ctx, row, items, typ, magpie)
 		if err != nil {
 			return nil, err
 		}

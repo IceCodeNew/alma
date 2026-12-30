@@ -146,11 +146,17 @@ function magpieToolAndVisionHints(base: ModelCapabilities, m: Record<string, unk
     return next;
 }
 
+// Only an explicit empty list clears a stored list. Unknown entries do not.
+function replacesList(previous: string[] | undefined, raw: unknown, parsed: string[]): boolean {
+    return parsed.length > 0 || (!!previous && Array.isArray(raw) && raw.length === 0);
+}
+
 export function applyGatewayModelHints(base: ModelCapabilities, item: unknown, opts?: { magpie?: boolean }): ModelCapabilities {
     if (!item || typeof item !== 'object') return base;
     const m = item as Record<string, unknown>;
     if (opts?.magpie || isMagpieItem(m)) base = magpieToolAndVisionHints(base, m);
-    const levels = levelsOf(m.supported_reasoning_levels ?? m.reasoning_levels);
+    const rawLevels = m.supported_reasoning_levels ?? m.reasoning_levels;
+    const levels = levelsOf(rawLevels);
     const reasoning = base.reasoning === true || m.reasoning === true || m.supports_reasoning === true || levels.length > 0;
     const contextWindow = positive(m.context_window, m.context_length, m.max_input_tokens, m.max_context_length);
     const maxOutputTokens = positive(m.max_output_tokens, m.max_completion_tokens);
@@ -161,10 +167,10 @@ export function applyGatewayModelHints(base: ModelCapabilities, item: unknown, o
     return {
         ...base,
         ...(reasoning ? { reasoning: true } : {}),
-        ...(levels.length > 0 ? { reasoningLevels: levels } : {}),
+        ...(replacesList(base.reasoningLevels, rawLevels, levels) ? { reasoningLevels: levels } : {}),
         ...(contextWindow ? { contextWindow } : {}),
         ...(maxOutputTokens ? { maxOutputTokens } : {}),
-        ...(serviceTiers.length > 0 ? { serviceTiers } : {}),
+        ...(replacesList(base.serviceTiers, m.service_tiers, serviceTiers) ? { serviceTiers } : {}),
         ...(imageOutput ? { imageOutput: true } : {}),
         // One that embeds is sent to /embeddings: memory picks from these.
         ...(embeds(m) ? { embedding: true } : {}),

@@ -629,6 +629,10 @@ func (s *Service) PutModels(w http.ResponseWriter, r *http.Request, body []byte,
 // the string ids (the only ones a lookup can hit). errDefer when Node
 // would throw: a null entry, or a truthy list that is not an array.
 func existingModelMap(v any) (map[string]*jsonx.Object, error) {
+	return indexStoredModels(v, nil)
+}
+
+func indexStoredModels(v any, combine func(first, later *jsonx.Object) *jsonx.Object) (map[string]*jsonx.Object, error) {
 	out := map[string]*jsonx.Object{}
 	if !jsonx.Truthy(v) {
 		return out, nil
@@ -643,6 +647,9 @@ func existingModelMap(v any) (map[string]*jsonx.Object, error) {
 		}
 		if o, ok := jsonx.AsObject(e); ok {
 			if id, ok := o.Val("id").(string); ok {
+				if first := out[id]; first != nil && combine != nil {
+					o = combine(first, o)
+				}
 				out[id] = o
 			}
 		}

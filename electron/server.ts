@@ -591,6 +591,7 @@ import { applyGatewayModelHints, firstOfEachId, gatewayListHeaders, gatewayModel
 import { modelDisplayName } from './model-display-name';
 import { imagePromptOf } from './image-prompt';
 import {
+    catalogById,
     mergeProviderModelCatalog,
     providerModelSyncChanged,
     startProviderModelSync,
@@ -4387,6 +4388,54 @@ function canSyncLinkedCatalog(command: string, linked: Provider | undefined): bo
     if (command !== 'codex-acp' && command !== 'claude-code-acp') return false;
     if (linked.type === 'anthropic' || linked.type === 'kimi-coding-plan') return command === 'claude-code-acp';
     return ['openai', 'custom', 'deepseek', 'moonshot', 'volcengine', 'aihubmix', 'openrouter'].includes(linked.type);
+}
+
+// Gateway declarations outrank stored hints, which outrank local guesses.
+function gatewayCatalogBase(provider: Provider, type: string) {
+    const saved = catalogById(provider.availableModels || [], provider.type);
+    return async (id: string) => {
+        const inferred = await getModelCapabilitiesForApi(id, type);
+        const old = saved.get(id)?.capabilities;
+        if (!old || !provider.baseURL) return inferred;
+        return {
+            ...inferred,
+            ...(old.serviceTiers && { serviceTiers: old.serviceTiers }),
+            ...(old.reasoningLevels && { reasoningLevels: old.reasoningLevels }),
+            ...(old.reasoning && { reasoning: true }),
+            ...(old.contextWindow && { contextWindow: old.contextWindow }),
+            ...(old.maxOutputTokens && { maxOutputTokens: old.maxOutputTokens }),
+        };
+    };
+}
+
+async function readGatewayCatalog(
+    provider: Provider,
+    response: Response,
+    listUrl: string,
+    headers: Record<string, string>,
+    background: boolean,
+    signal?: AbortSignal
+): Promise<ModelWithCapabilities[]> {
+    const data = await readCatalog(response, background);
+    const items: Array<{ id?: unknown }> = Array.isArray(data.data) ? data.data : [];
+    const valid = items.filter((item): item is { id: string } => typeof item?.id === 'string' && item.id.length > 0);
+    if (background && (!valid.length || valid.length !== items.length)) return [];
+
+    const type = provider.type === 'openai' ? 'openai' : provider.apiFormat === 'anthropic' ? 'anthropic' : 'custom';
+    const capabilitiesOf = gatewayCatalogBase(provider, type);
+    const magpie = isMagpieProvider(provider);
+    const models = await Promise.all(
+        valid.map(async item => {
+            const apiFormat = type === 'custom' ? gatewayModelApiFormat(item, { magpie }) : undefined;
+            return {
+                id: item.id,
+                name: gatewayModelName(item, item.id),
+                capabilities: applyGatewayModelHints(await capabilitiesOf(item.id), item, { magpie }),
+                ...(apiFormat ? { apiFormat } : {}),
+            };
+        })
+    );
+    return [...models, ...(await fetchMagpieEmbedders(provider, items, listUrl, headers, capabilitiesOf, signal))];
 }
 
 async function readCatalog(response: Response, background: boolean) {
@@ -12301,32 +12350,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         const response = await catalogFetch(`${baseURL}/models`, { headers: listHeaders });
 
                         if (response.ok) {
-                            const data = await readCatalog(response, background);
-                            const items: Array<{ id?: unknown }> = Array.isArray(data.data) ? data.data : [];
-                            modelsWithCapabilities = await Promise.all(
-                                items
-                                    .filter((item): item is { id: string } => typeof item?.id === 'string' && item.id.length > 0)
-                                    .map(async item => ({
-                                        id: item.id,
-                                        name: gatewayModelName(item, item.id),
-                                        // An OpenAI-type provider pointed at a gateway (magpie, LiteLLM)
-                                        // gets the gateway's own reasoning levels and limits, as custom does.
-                                        capabilities: applyGatewayModelHints(await getModelCapabilitiesForApi(item.id, 'openai'), item, {
-                                            magpie: isMagpieProvider(provider),
-                                        }),
-                                    }))
-                            );
-                            if (background && (modelsWithCapabilities.length === 0 || modelsWithCapabilities.length !== items.length)) return [];
-                            modelsWithCapabilities.push(
-                                ...(await fetchMagpieEmbedders(
-                                    provider,
-                                    items,
-                                    `${baseURL}/models`,
-                                    listHeaders,
-                                    id => getModelCapabilitiesForApi(id, 'openai'),
-                                    signal
-                                ))
-                            );
+                            modelsWithCapabilities = await readGatewayCatalog(provider, response, `${baseURL}/models`, listHeaders, background, signal);
                         } else {
                             const errorText = await response.text().catch(() => response.statusText);
                             // If using custom base URL, return error instead of fallback
@@ -12799,7 +12823,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         });
                     }
 
-                    const catalog = parseOpenCodeGoModels(await readCatalog(response, background));
+                    const catalog = parseOpenCodeGoModels(await readCatalog(response, background), background);
                     if (catalog.length === 0) {
                         return res?.status(502).json({ error: 'OpenCode Go returned an empty or unsupported model catalog' });
                     }
@@ -12926,39 +12950,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }
 
                         if (response?.ok) {
-                            const data = await readCatalog(response, background);
-                            // Both OpenAI and Anthropic list endpoints return { data: [{ id }] }.
-                            const items: Array<{ id?: unknown }> = Array.isArray(data.data) ? data.data : [];
-                            modelsWithCapabilities = await Promise.all(
-                                items
-                                    .filter((item): item is { id: string } => typeof item?.id === 'string' && item.id.length > 0)
-                                    .map(async item => {
-                                        // A model the gateway passes Responses through for goes on Responses (resolveCustomApiFormat).
-                                        const apiFormat = provider.apiFormat === 'anthropic' ? undefined : gatewayModelApiFormat(item, { magpie: isMagpieProvider(provider) });
-                                        return {
-                                            id: item.id,
-                                            name: gatewayModelName(item, item.id),
-                                            // The gateway's own hints (reasoning levels, context window) win over models.dev.
-                                            capabilities: applyGatewayModelHints(
-                                                await getModelCapabilitiesForApi(item.id, provider.apiFormat === 'anthropic' ? 'anthropic' : 'custom'),
-                                                item,
-                                                { magpie: isMagpieProvider(provider) }
-                                            ),
-                                            ...(apiFormat ? { apiFormat } : {}),
-                                        };
-                                    })
-                            );
-                            if (background && (modelsWithCapabilities.length === 0 || modelsWithCapabilities.length !== items.length)) return [];
-                            modelsWithCapabilities.push(
-                                ...(await fetchMagpieEmbedders(
-                                    provider,
-                                    items,
-                                    listUrl,
-                                    listHeaders,
-                                    id => getModelCapabilitiesForApi(id, provider.apiFormat === 'anthropic' ? 'anthropic' : 'custom'),
-                                    signal
-                                ))
-                            );
+                            modelsWithCapabilities = await readGatewayCatalog(provider, response, listUrl, listHeaders, background, signal);
                         } else {
                             // Fall through to stored models fallback below
                             throw new Error(response ? `HTTP ${response.status}: ${response.statusText}` : 'no response');
@@ -12976,12 +12968,13 @@ Write it in the same language as the user's message (or the agent's reply if the
                             // No stored models to fall back to. Return an empty list so UI can still allow manual input.
                             modelsWithCapabilities = [];
                         } else {
+                            const capabilitiesOf = gatewayCatalogBase(provider, 'custom');
                             modelsWithCapabilities = await Promise.all(
                                 stored.map(async m => ({
                                     id: m.id,
                                     name: m.name || m.id,
                                     capabilities: {
-                                        ...(await getModelCapabilitiesForApi(m.id, 'custom')),
+                                        ...(await capabilitiesOf(m.id)),
                                         ...(storedEmbeds(m) ? { embedding: true } : {}), // only the gateway could say so
                                     },
                                 }))
@@ -13673,10 +13666,10 @@ Write it in the same language as the user's message (or the agent's reply if the
             const revision = JSON.stringify([current, linked]);
             return {
                 provider: { id: current.id, type: current.type, enabled: current.enabled, revision },
-                existing: current.availableModels || [],
+                existing: current.availableModels,
             };
         };
-        await syncProviderModelCatalog({
+        const changed = await syncProviderModelCatalog({
             provider: { id: providerId },
             getState: readState,
             fetchModels: async () => {
@@ -13700,6 +13693,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 }),
             shouldContinue,
         });
+        if (changed) this.broadcastProviderSync('provider_updated', { id: providerId });
     }
 
     private async updateProviderModels(req: express.Request, res: express.Response) {
