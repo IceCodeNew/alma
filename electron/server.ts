@@ -583,7 +583,12 @@ import { embedderOf, fetchMagpieEmbedders, storedEmbeds } from './magpie-embedde
 import { applyGatewayModelHints, firstOfEachId, gatewayListHeaders, gatewayModelApiFormat, gatewayModelName, isMagpieProvider, resolveCustomApiFormat } from './gateway-model-hints';
 import { modelDisplayName } from './model-display-name';
 import { imagePromptOf } from './image-prompt';
-import { magpieProviderChanged, startGatewayLimitsRefresh } from './gateway-limits-refresh';
+import {
+    providerModelSyncChanged,
+    startProviderModelSync,
+    syncProviderModelCatalog,
+    withProviderModelSyncLock,
+} from './provider-model-sync';
 import { withInferredReasoningLevels } from './reasoning-levels';
 import { DEEPSEEK_REASONING_LEVELS, createDeepSeekLanguageModel } from './deepseek-language-model';
 import { withUniversalMultimodalInput } from './multimodal-input';
@@ -4118,8 +4123,8 @@ delete process.env.ALMA_GO_ARCHIVE_URL;
 // go-bridge(usage-migration): the Go server runs the usage migration (B55).
 const GO_USAGE_MIGRATION = !!(GO_BRIDGE_SECRET && process.env.ALMA_GO_USAGE_MIGRATION);
 delete process.env.ALMA_GO_USAGE_MIGRATION;
-// G19b: the Go server re-reads the gateway model windows (startGatewayLimitsRefresh).
-const GO_GATEWAY_LIMITS = !!(GO_BRIDGE_SECRET && process.env.ALMA_GO_GATEWAY_LIMITS);
+// Provider model catalogs are refreshed by the Node backend; the gateway refresh
+// is folded into that same fetch so it cannot duplicate network work.
 delete process.env.ALMA_GO_GATEWAY_LIMITS;
 // B76: the Go server runs the memory sleep cycle (routes + daily scheduler).
 const GO_MEMORY_SLEEP = !!(GO_BRIDGE_SECRET && process.env.ALMA_GO_MEMORY_SLEEP);
@@ -11433,7 +11438,7 @@ Write it in the same language as the user's message (or the agent's reply if the
 
             // Broadcast provider update to all connected clients
             this.broadcastProviderSync('provider_updated', updatedProvider);
-            magpieProviderChanged(updatedProvider);
+            providerModelSyncChanged(updatedProvider.id);
 
             res.json(publicProvider(updatedProvider));
         } catch (error) {
@@ -12172,8 +12177,14 @@ Write it in the same language as the user's message (or the agent's reply if the
 
     // Fetches models from provider API and stores them in database
     private async fetchProviderModels(req: express.Request, res: express.Response) {
+        const providerId = req.params.id;
+        return withProviderModelSyncLock(providerId, () => this.fetchProviderModelsUnlocked(req, res));
+    }
+
+    private async fetchProviderModelsUnlocked(req: express.Request, res: express.Response) {
         try {
             const providerId = req.params.id;
+            const background = Boolean((req as express.Request & { backgroundModelSync?: boolean }).backgroundModelSync);
 
             // Check if this is a plugin provider
             if (providerRegistry.isPluginProvider(providerId)) {
@@ -12197,6 +12208,13 @@ Write it in the same language as the user's message (or the agent's reply if the
                             };
                         })
                     );
+
+                    if (background) {
+                        return res.json({
+                            syncable: modelsWithCapabilities.length > 0,
+                            models: modelsWithCapabilities.map(m => ({ id: m.id, name: m.name, capabilities: m.capabilities })),
+                        });
+                    }
 
                     // Persist fetched models into database so model capabilities are available
                     // when reopening Settings without needing to click Fetch every time.
@@ -12236,11 +12254,21 @@ Write it in the same language as the user's message (or the agent's reply if the
                 return res.status(404).json({ error: 'Provider not found' });
             }
 
+            // Azure deployments are user-defined and have no provider-wide model
+            // catalog endpoint; keep their configured suggestions/manual rows.
+            if (background && provider.type === 'azure') {
+                return res.json({ syncable: false, models: [] });
+            }
+
             let modelsWithCapabilities: ModelWithCapabilities[] = [];
             let probedAcpModelIds: Set<string> | undefined;
             // Set when live fetching failed and we silently fell back to stored/manual
             // models — surfaced to the UI so "Fetch did nothing" has an explanation.
             let fetchWarning: string | undefined;
+            let backgroundFetchFailed = false;
+            const markBackgroundFetchFailed = () => {
+                if (background) backgroundFetchFailed = true;
+            };
 
             switch (provider.type) {
                 case 'openai': {
@@ -12287,6 +12315,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
                     } catch (error) {
+                        markBackgroundFetchFailed();
                         console.error('Error fetching OpenAI models:', error);
                         // If using custom base URL, return error instead of fallback
                         if (isCustomBaseURL) {
@@ -12340,6 +12369,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
                     } catch (error) {
+                        markBackgroundFetchFailed();
                         console.error('Error fetching Anthropic models:', error);
                         // If using custom base URL, return error instead of fallback
                         if (isCustomBaseURL) {
@@ -12424,6 +12454,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
                     } catch (error) {
+                        markBackgroundFetchFailed();
                         console.error('Error fetching Google models:', error);
                         // If using custom base URL, return error instead of fallback
                         if (isCustomBaseURL) {
@@ -12478,6 +12509,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
                     } catch (error) {
+                        markBackgroundFetchFailed();
                         console.error('Error fetching AiHubMix models:', error);
                         const fallbackModels = ['gpt-4o-mini', 'gpt-4o', 'claude-3-5-sonnet-20241022', 'gemini-1.5-pro', 'deepseek-chat'];
                         modelsWithCapabilities = await Promise.all(
@@ -12520,6 +12552,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             }))
                         );
                     } catch (error) {
+                        markBackgroundFetchFailed();
                         console.error('Error fetching OpenRouter models:', error);
                         const fallbackModels = ['openai/gpt-4o-mini', 'openai/gpt-4o', 'anthropic/claude-3.5-sonnet', 'google/gemini-pro-1.5'];
                         modelsWithCapabilities = await Promise.all(
@@ -12556,6 +12589,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
                     } catch (error) {
+                        markBackgroundFetchFailed();
                         console.error('Error fetching DeepSeek models:', error);
                         // Fallback to known models if API call fails
                         const fallbackModels = ['deepseek-flash', 'deepseek-v4-pro'];
@@ -12653,6 +12687,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
                     } catch (error) {
+                        markBackgroundFetchFailed();
                         console.error('Error fetching Z.AI Coding Plan models:', error);
                         // Fallback to known GLM models if API call fails
                         const fallbackModels = ['glm-4.7', 'glm-4.6', 'glm-4.5'];
@@ -12704,6 +12739,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             capabilities: buildCapabilities(m),
                         }));
                     } catch (error) {
+                        markBackgroundFetchFailed();
                         console.error('Error fetching Kimi Coding Plan models:', error);
                         // Fallback to the unified "always-latest" alias if /models call fails
                         // (e.g. inactive membership). Kimi routes all legacy IDs to this anyway.
@@ -12894,6 +12930,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             throw new Error(response ? `HTTP ${response.status}: ${response.statusText}` : 'no response');
                         }
                     } catch (error) {
+                        markBackgroundFetchFailed();
                         console.warn('[Models] Error fetching custom provider models, falling back to stored models:', error);
                         fetchWarning = `Could not list models from the provider (${error instanceof Error ? error.message : String(error)}). Showing previously stored models — add model names manually if the list is incomplete.`;
 
@@ -12946,6 +12983,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             });
                         }
                     } catch (error) {
+                        markBackgroundFetchFailed();
                         console.error('Error fetching Ollama models:', error);
                         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
                         return res.status(500).json({
@@ -12979,6 +13017,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                                 );
                             }
                         } catch {
+                            markBackgroundFetchFailed();
                             const fallback = ['claude-sonnet-4-20250514', 'claude-opus-4-20250918', 'claude-3-5-haiku-20241022'];
                             modelsWithCapabilities = await Promise.all(
                                 fallback.map(async id => ({ id, name: id, capabilities: await getModelCapabilitiesForApi(id, 'anthropic') }))
@@ -13012,6 +13051,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                                 );
                             }
                         } catch {
+                            markBackgroundFetchFailed();
                             const fallback = ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo'];
                             modelsWithCapabilities = await Promise.all(
                                 fallback.map(async id => ({ id, name: id, capabilities: await getModelCapabilitiesForApi(id, 'openai') }))
@@ -13597,18 +13637,15 @@ Write it in the same language as the user's message (or the agent's reply if the
                 // Manual models that are not in fetched results (keep all their existing fields)
                 ...manualModels
                     .filter(m => !fetchedModelIds.has(m.id))
-                    .map(m => ({
-                        id: m.id,
-                        name: m.name,
-                        isManual: m.isManual,
-                        apiFormat: m.apiFormat,
-                        capabilityOverrides: m.capabilityOverrides,
-                        providerOptions: m.providerOptions,
-                        customHeaders: m.customHeaders,
-                        extraBody: m.extraBody,
-                        imageGenerationMode: m.imageGenerationMode,
-                    })),
+                    .map(m => ({ ...m })),
             ];
+
+            if (background) {
+                return res.json({
+                    syncable: !backgroundFetchFailed && !fetchWarning && modelsWithCapabilities.length > 0,
+                    models: modelsWithCapabilities,
+                });
+            }
 
             // Store in provider's availableModels field
             const updatedProvider = databaseService.updateProviderAvailableModels(providerId, modelsToStore);
@@ -13657,6 +13694,40 @@ Write it in the same language as the user's message (or the agent's reply if the
             console.error('Error fetching provider models:', error);
             res.status(500).json({ error: `Failed to fetch provider models: ${error instanceof Error ? error.message : String(error)}` });
         }
+    }
+
+    private async syncProviderModelsInBackground(providerId: string): Promise<void> {
+        const provider = databaseService.getProviderByIdFromDatabaseOnly(providerId);
+        if (!provider || provider.enabled === false) return;
+
+        await syncProviderModelCatalog({
+            provider,
+            existing: (provider.availableModels || []) as StoredProviderModel[],
+            fetchModels: async () => {
+                let statusCode = 200;
+                let body: { syncable?: boolean; models?: unknown } | undefined;
+                const req = { params: { id: providerId }, backgroundModelSync: true } as unknown as express.Request & { backgroundModelSync: boolean };
+                const res = {
+                    status(code: number) {
+                        statusCode = code;
+                        return this;
+                    },
+                    json(value: { syncable?: boolean; models?: unknown }) {
+                        body = value;
+                        return this;
+                    },
+                } as unknown as express.Response;
+
+                await this.fetchProviderModelsUnlocked(req, res);
+                if (statusCode < 200 || statusCode >= 300 || !body?.syncable || !Array.isArray(body.models)) return [];
+                return body.models.filter((model): model is StoredProviderModel => {
+                    return Boolean(model && typeof model === 'object' && typeof (model as StoredProviderModel).id === 'string');
+                });
+            },
+            updateModels: models => {
+                databaseService.updateProviderAvailableModels(providerId, models);
+            },
+        });
     }
 
     private async updateProviderModels(req: express.Request, res: express.Response) {
@@ -37002,8 +37073,12 @@ ${memoryList}`;
         initializeCapabilitiesCache().catch(error => {
             console.error('[Capabilities] Background initialization failed:', error);
         });
-        // A gateway's model windows can change after a model was added.
-        if (!GO_GATEWAY_LIMITS) startGatewayLimitsRefresh();
+        // Refresh complete catalogs off the launch path. This supersedes the old
+        // gateway-only timer so a gateway list is fetched once, not twice.
+        startProviderModelSync({
+            listProviders: () => databaseService.getAllProviders().map(provider => ({ id: provider.id, enabled: provider.enabled })),
+            syncProvider: providerId => this.syncProviderModelsInBackground(providerId),
+        });
         if (databaseService.getAllProviders().some(provider => provider.enabled && provider.type === 'aihubmix')) {
             getAihubmixModelCatalog().catch(error => {
                 console.error('[AIHubMix] Background model catalog initialization failed:', error);
