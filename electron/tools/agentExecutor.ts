@@ -96,7 +96,7 @@ import { contextLimitKey, effectiveContextWindow, parseRejectedTokens, recordRej
 import { estimateModelMessagesTokens } from '../context-compactor';
 import { isTokenLimitError } from '../generation-error';
 import { estimateTokensFromText } from '../token-counter';
-import { resolveAutoCompactSettings } from '../../shared/lib/autoCompactDefaults';
+import { resolveCompactionSettings } from '../compaction-settings';
 import { createSubagentCompactionStep } from './subagentCompaction';
 import { resolveSubagentVisionInput } from './subagentVision';
 import { providerRegistry } from '../plugins/providerRegistry';
@@ -2005,7 +2005,7 @@ async function executeAgentRun(
         const compactionStep = await (async () => {
             try {
                 const settingsResult = databaseService.getSettings();
-                const autoCompactSettings = resolveAutoCompactSettings(settingsResult ? JSON.parse(settingsResult.settingsData) : null);
+                const autoCompactSettings = resolveCompactionSettings(settingsResult ? JSON.parse(settingsResult.settingsData) : null, databaseService.getSqlite());
                 if (!autoCompactSettings.enabled) return null;
                 const capabilities = await resolveModelCapabilitiesFromString(executionModelString ?? execModelId ?? '');
                 const contextWindow = effectiveContextWindow(

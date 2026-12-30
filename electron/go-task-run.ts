@@ -61,7 +61,7 @@ import type { JSONObject } from '@ai-sdk/provider';
 import { resolveModelCapabilities, resolveModelCapabilitiesFromString } from './resolve-model-capabilities';
 import { contextLimitKey, effectiveContextWindow } from './contextLimits';
 import { estimateTokensFromText } from './token-counter';
-import { resolveAutoCompactSettings } from '../shared/lib/autoCompactDefaults';
+import { resolveCompactionSettings } from './compaction-settings';
 import { createSubagentCompactionStep } from './tools/subagentCompaction';
 import { resolveSubagentVisionInput } from './tools/subagentVision';
 import {
@@ -232,7 +232,7 @@ export async function goTaskRunSetup(body: Body): Promise<Body> {
     const compactionStep = await (async () => {
         try {
             const settingsResult = databaseService.getSettings();
-            const autoCompactSettings = resolveAutoCompactSettings(settingsResult ? JSON.parse(settingsResult.settingsData) : null);
+            const autoCompactSettings = resolveCompactionSettings(settingsResult ? JSON.parse(settingsResult.settingsData) : null, databaseService.getSqlite());
             if (!autoCompactSettings.enabled) return null;
             const capabilities = await resolveModelCapabilitiesFromString(executionModelString ?? execModelId ?? '');
             const contextWindow = effectiveContextWindow(contextLimitKey(parsedExec.providerId, execModelId ?? ''), capabilities.contextWindow);
@@ -415,11 +415,11 @@ export async function goTaskSetupTemplate(threadId: string): Promise<Body | null
     const providerOptions = mergeProviderOptions((await getStatelessResponsesProviderOptions(executionModelString)) as Record<string, JSONObject> | undefined, undefined);
     const headers = await resolveSubagentServiceTierHeader(executionModelString, threadId, undefined);
     // The compaction trigger for a model id (run-setup's execModelId).
-    let autoCompact: ReturnType<typeof resolveAutoCompactSettings>;
+    let autoCompact: ReturnType<typeof resolveCompactionSettings>;
     let capabilities: Awaited<ReturnType<typeof resolveModelCapabilitiesFromString>> | null = null;
     try {
         const settingsResult = databaseService.getSettings();
-        autoCompact = resolveAutoCompactSettings(settingsResult ? JSON.parse(settingsResult.settingsData) : null);
+        autoCompact = resolveCompactionSettings(settingsResult ? JSON.parse(settingsResult.settingsData) : null, databaseService.getSqlite());
         if (autoCompact.enabled) {
             capabilities = await resolveModelCapabilitiesFromString(executionModelString);
             const summaryParsed = autoCompact.summaryModel ? parseModelString(autoCompact.summaryModel) : null;
