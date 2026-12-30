@@ -33916,59 +33916,59 @@ ${memoryList}`;
                 }
                 lastStreamTimestamp = nowTimestamp;
 
-                // Extract memories from Recall tool results
-                if (uiMessage.parts) {
-                    for (const part of uiMessage.parts) {
-                        if (
-                            part.type === 'tool-Recall' &&
-                            (part as { state?: string }).state === 'output-available' &&
-                            (part as { output?: { memories?: Array<{ id: string; content: string }> } }).output?.memories
-                        ) {
-                            const recallOutput = (part as { output: { memories: Array<{ id: string; content: string }> } }).output;
-                            for (const memory of recallOutput.memories) {
-                                if (!usedMemories.some(m => m.id === memory.id)) {
-                                    usedMemories.push({ id: memory.id, content: memory.content });
+                    // Extract memories from Recall tool results
+                    if (uiMessage.parts) {
+                        for (const part of uiMessage.parts) {
+                            if (
+                                part.type === 'tool-Recall' &&
+                                (part as { state?: string }).state === 'output-available' &&
+                                (part as { output?: { memories?: Array<{ id: string; content: string }> } }).output?.memories
+                            ) {
+                                const recallOutput = (part as { output: { memories: Array<{ id: string; content: string }> } }).output;
+                                for (const memory of recallOutput.memories) {
+                                    if (!usedMemories.some(m => m.id === memory.id)) {
+                                        usedMemories.push({ id: memory.id, content: memory.content });
+                                    }
                                 }
                             }
-                        }
 
-                        // Write tool file_path tracking
-                        const writeInput = (part as { input?: { file_path?: string; content?: string } }).input;
-                        if (!isAcpProvider && part.type === 'tool-Write' && turn.workspacePath && writeInput?.file_path && writeInput.content) {
-                            const filePath = writeInput.file_path;
-                            const toolCallId = (part as { toolCallId?: string }).toolCallId;
-                            const trackerKey = toolCallId ?? `idx-${uiMessage.parts!.indexOf(part)}`;
-                            const tracker = writeToolPathTracker.get(trackerKey);
+                            // Write tool file_path tracking
+                            const writeInput = (part as { input?: { file_path?: string; content?: string } }).input;
+                            if (!isAcpProvider && part.type === 'tool-Write' && turn.workspacePath && writeInput?.file_path && writeInput.content) {
+                                const filePath = writeInput.file_path;
+                                const toolCallId = (part as { toolCallId?: string }).toolCallId;
+                                const trackerKey = toolCallId ?? `idx-${uiMessage.parts!.indexOf(part)}`;
+                                const tracker = writeToolPathTracker.get(trackerKey);
 
-                            if (!tracker || tracker.path !== filePath) {
-                                writeToolPathTracker.set(trackerKey, { path: filePath, stableCount: 1 });
-                            } else {
-                                tracker.stableCount++;
-                                if (tracker.stableCount >= REQUIRED_STABLE_COUNT && !touchedFilesThisGeneration.has(filePath)) {
-                                    touchedFilesThisGeneration.add(filePath);
-                                    // Only files that will actually land in this workspace get a
-                                    // placeholder. An external absolute path has no position in the
-                                    // tree — the old `startsWith` + `slice` left it absolute and
-                                    // handed it to touchFile, where path.join folded it back under
-                                    // the root and grew a shadow of the machine's filesystem here.
-                                    const relativePath = relativeInsideWorkspace(turn.workspacePath, filePath);
-                                    if (relativePath) {
-                                        // Never creates directories: create_directories
-                                        // may still be streaming (it follows content), and
-                                        // a directory made here let a Write with
-                                        // create_directories:false succeed. A missing
-                                        // parent just means no placeholder; the Write
-                                        // itself creates (or refuses) the directory.
-                                        touchFile(turn.workspacePath, relativePath, { mkdirp: false }).catch(err => {
-                                            if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return;
-                                            console.error('[Streaming] Failed to touch file:', err);
-                                        });
+                                if (!tracker || tracker.path !== filePath) {
+                                    writeToolPathTracker.set(trackerKey, { path: filePath, stableCount: 1 });
+                                } else {
+                                    tracker.stableCount++;
+                                    if (tracker.stableCount >= REQUIRED_STABLE_COUNT && !touchedFilesThisGeneration.has(filePath)) {
+                                        touchedFilesThisGeneration.add(filePath);
+                                        // Only files that will actually land in this workspace get a
+                                        // placeholder. An external absolute path has no position in the
+                                        // tree — the old `startsWith` + `slice` left it absolute and
+                                        // handed it to touchFile, where path.join folded it back under
+                                        // the root and grew a shadow of the machine's filesystem here.
+                                        const relativePath = relativeInsideWorkspace(turn.workspacePath, filePath);
+                                        if (relativePath) {
+                                            // Never creates directories: create_directories
+                                            // may still be streaming (it follows content), and
+                                            // a directory made here let a Write with
+                                            // create_directories:false succeed. A missing
+                                            // parent just means no placeholder; the Write
+                                            // itself creates (or refuses) the directory.
+                                            touchFile(turn.workspacePath, relativePath, { mkdirp: false }).catch(err => {
+                                                if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+                                                console.error('[Streaming] Failed to touch file:', err);
+                                            });
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
                 applyBashApprovalDecisions(uiMessage.parts as UIPart[] | undefined);
                 this.annotateToolCallDurations(uiMessage, toolTimingTracker);
