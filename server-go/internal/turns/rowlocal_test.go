@@ -66,9 +66,6 @@ func TestAppendInsertOptions(t *testing.T) {
 	if got := string(jsonx.Marshal(appendInsertOptions(nil))); got != `{"parentId":null,"slotId":null,"depth":0,"appendToActivePath":true}` {
 		t.Fatal(got)
 	}
-	if !sameJSON([]byte(`{"a":1,"b":null}`), []byte(`{"b":null,"a":1.0}`)) || sameJSON([]byte(`{"depth":1}`), []byte(`{"depth":2}`)) {
-		t.Fatal("sameJSON")
-	}
 }
 
 type fakeRowStore struct{ marked []string }

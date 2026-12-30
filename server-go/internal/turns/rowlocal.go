@@ -33,7 +33,6 @@
 package turns
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -383,23 +382,9 @@ func (t *turn) checkInsertOptions(node []byte) {
 	t.mu.Lock()
 	mine := t.insertOpts
 	t.mu.Unlock()
-	if mine == nil {
-		return
-	}
-	if !sameJSON(mine, node) {
+	if mine != nil && !jsonx.Equal(mine, node) {
 		log.Printf("[turn-row] turn %s: insert options mismatch: Go %s, Node %s", t.p.TurnID, mine, node)
 	}
-}
-
-// sameJSON: a and b are the same JSON value (key order aside).
-func sameJSON(a, b []byte) bool {
-	var x, y any
-	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
-		return bytes.Equal(a, b)
-	}
-	xa, _ := json.Marshal(x)
-	ya, _ := json.Marshal(y)
-	return bytes.Equal(xa, ya)
 }
 
 // appendInsertOptions is computeInsertOptions' bubble at the active path's

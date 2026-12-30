@@ -101,7 +101,7 @@ func (g *GatewayLimits) syncCatalog(ctx context.Context, db *sql.DB, id string, 
 		}
 	}
 	next := mergeCatalog(row, existing, list)
-	if jsonx.MarshalString(next) == jsonx.MarshalString(row.Val("availableModels")) {
+	if jsonx.Equal(jsonx.Marshal(next), jsonx.Marshal(row.Val("availableModels"))) {
 		return
 	}
 	if updated, err := s.storeAvailable(ctx, db, row, next, linked); err == nil && updated != nil {

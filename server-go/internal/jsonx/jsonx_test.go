@@ -6,6 +6,24 @@ import (
 	"testing"
 )
 
+func TestEqual(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{`{"a":1,"b":null}`, `{"b":null,"a":1.0}`, true},
+		{`{"depth":1}`, `{"depth":2}`, false},
+		{`{"a":null}`, `{}`, false},
+		{`[1,2]`, `[2,1]`, false},
+		{`{`, `{`, true},
+		{`{`, `[`, false},
+	} {
+		if got := Equal([]byte(tc.a), []byte(tc.b)); got != tc.want {
+			t.Errorf("Equal(%s, %s) = %t, want %t", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
 func TestObjectOrderIsJS(t *testing.T) {
 	v, err := Parse([]byte(`{"b":1,"10":2,"a":3,"2":4,"01":5}`))
 	if err != nil {

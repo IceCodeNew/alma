@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+	"github.com/yetone/alma/server-go/internal/jsonx"
 	"github.com/yetone/alma/server-go/internal/modelcaps"
 	"github.com/yetone/alma/server-go/internal/router"
 	"github.com/yetone/alma/server-go/internal/store"
@@ -315,6 +317,79 @@ func TestCatalogSyncEmbeddingSupplement(t *testing.T) {
 		}
 		if len(mustParse(t, got).([]any)) != 2 || modelOf(t, got, "chat") == nil || capsOf(t, got, want).Val("embedding") != true {
 			t.Errorf("supplement with %s: %s", row, got)
+		}
+	}
+}
+
+func gatewayUpdates(t *testing.T, ctx context.Context, conn *websocket.Conn) int {
+	t.Helper()
+	for n := 0; ; n++ {
+		_, frame, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(frame) == "end" {
+			return n
+		}
+		event := mustParse(t, string(frame))
+		if propOf(event, "type") != "provider_updated" || propOf(propOf(event, "data"), "id") != "gw" {
+			t.Fatalf("unexpected event: %s", frame)
+		}
+	}
+}
+
+func TestCatalogSyncGatewayReplay(t *testing.T) {
+	steps := []struct {
+		tiers  string
+		writes int
+	}{
+		{`["priority"]`, 1},
+		{`["priority"]`, 1},
+		{`["priority","default"]`, 2},
+		{`["default","priority"]`, 3},
+	}
+	var calls atomic.Int32
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		i := int(calls.Add(1)) - 1
+		if i >= len(steps) {
+			t.Errorf("unexpected request %s", req.URL)
+			return
+		}
+		w.Write([]byte(`{"data":[{"id":"unknown","reasoning_levels":["high"],"service_tiers":` + steps[i].tiers + `}]}`))
+	})
+	r.insert(t, map[string]any{"id": "gw", "type": "custom", "baseURL": r.url})
+	if _, err := r.db.Exec(`CREATE TABLE writes (id TEXT);
+		CREATE TRIGGER log_catalog AFTER UPDATE OF available_models ON providers
+		BEGIN INSERT INTO writes VALUES (NEW.id); END`); err != nil {
+		t.Fatal(err)
+	}
+	ws := httptest.NewServer(r.svc.Channel)
+	defer ws.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ws.URL, "http")+"/ws/providers", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	g := &GatewayLimits{Service: r.svc}
+	updates := 0
+	for i, step := range steps {
+		g.syncCatalogs(ctx, false)
+		// A marker on the same queue lets us check silence without a sleep.
+		r.svc.Channel.Broadcast([]byte("end"), nil)
+		updates += gatewayUpdates(t, ctx, conn)
+		var writes int
+		if err := r.db.QueryRow(`SELECT count(*) FROM writes`).Scan(&writes); err != nil {
+			t.Fatal(err)
+		}
+		got := r.stored(t, "gw")
+		caps := capsOf(t, got, "unknown")
+		if jsonx.MarshalString(caps.Val("serviceTiers")) != step.tiers || jsonx.MarshalString(caps.Val("reasoningLevels")) != `["high"]` {
+			t.Fatalf("sync %d: unexpected capabilities: %s", i+1, got)
+		}
+		if int(calls.Load()) != i+1 || writes != step.writes || updates != step.writes {
+			t.Fatalf("sync %d: requests=%d writes=%d events=%d, want %d writes and events; catalog=%s", i+1, calls.Load(), writes, updates, step.writes, got)
 		}
 	}
 }

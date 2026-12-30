@@ -350,6 +350,21 @@ func IsJSObject(v any) bool {
 
 // ---- marshal -----------------------------------------------------------
 
+// Equal compares JSON documents ignoring object key order, not array order.
+// Invalid documents are equal only if their bytes match.
+func Equal(a, b []byte) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	xa, _ := json.Marshal(x)
+	ya, _ := json.Marshal(y)
+	return bytes.Equal(xa, ya)
+}
+
 // Marshal encodes v as JSON.stringify would.
 func Marshal(v any) []byte {
 	var b bytes.Buffer
