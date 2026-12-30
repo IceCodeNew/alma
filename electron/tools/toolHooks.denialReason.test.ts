@@ -54,9 +54,8 @@ describe('tool hook denial context', () => {
             Bash: { execute: async () => 'unexpected' },
         }) as { Bash: { execute: (input: unknown, options: unknown) => Promise<unknown> } };
 
-        const run = toolHooksContext.runWithContext(
-            { threadId: 'hook-generic-thread', messageId: 'hook-generic-message' },
-            () => tools.Bash.execute({ command: 'rm file' }, { toolCallId: 'hook-generic-call' })
+        const run = toolHooksContext.runWithContext({ threadId: 'hook-generic-thread', messageId: 'hook-generic-message' }, () =>
+            tools.Bash.execute({ command: 'rm file' }, { toolCallId: 'hook-generic-call' })
         );
 
         await expect(run).rejects.toThrow('Tool execution cancelled by plugin hook: Bash');
