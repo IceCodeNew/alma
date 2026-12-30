@@ -186,18 +186,19 @@ func sCheckChip(c *ui.Context, p *theme.Palette, label string, on bool) bool {
 // sItem is a thing in a group (a project, a host, a secret): what it is
 // on the left, what can be done with it on the right.
 type sItem struct {
-	icon     *ui.SVG
-	lead     func() // drawn instead of icon
-	name     string
-	nameMono bool
-	badges   func() // after the name
-	sub      string // one quiet line under the name, or subLines of them
-	subMono  bool
-	subLines int
-	alert    bool   // sub says what is wrong
-	dim      bool   // it is off
-	body     func() // drawn instead of name and sub
-	tail     func() // controls that always show
+	icon           *ui.SVG
+	lead           func() // drawn instead of icon
+	name           string
+	nameMono       bool
+	nameSelectable bool
+	badges         func() // after the name
+	sub            string // one quiet line under the name, or subLines of them
+	subMono        bool
+	subLines       int
+	alert          bool   // sub says what is wrong
+	dim            bool   // it is off
+	body           func() // drawn instead of name and sub
+	tail           func() // controls that always show
 	// acts are icon buttons shown while the pointer is on the row, or
 	// always with keep. op is how much of them shows, 0 to 1.
 	acts func(op float32)
@@ -288,6 +289,9 @@ func sItemName(c *ui.Context, p *theme.Palette, it sItem) {
 		TextAlign(ui.Start).MaxLines(1).Ellipsis("…").Shrink(1).MinWidth(0)
 	if it.nameMono {
 		t.Font(theme.FontMono)
+	}
+	if it.nameSelectable {
+		t.Selectable()
 	}
 }
 
