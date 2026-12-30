@@ -266,9 +266,7 @@ func (a *App) rcPreload() {
 // rcCommit shows the computer id's chat ("" = this one's).
 func (a *App) rcCommit(id string) {
 	r := a.rcRoot()
-	if w := r.cmp.ws; r.rc.sel != id && w != nil && w.picking {
-		w.pickGen++
-	}
+	r.cmpWsBumpPick(r.rc.sel != id)
 	r.rc.sel = id
 	if id == "" {
 		artPrefSet(rcSelectedKey, herdr.LocalHostID)

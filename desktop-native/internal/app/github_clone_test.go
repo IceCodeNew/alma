@@ -21,12 +21,11 @@ func TestGitHubClone(t *testing.T) {
 	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/octocat/")
 	git := func(dir string, args ...string) string {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
-		out, err := cmd.CombinedOutput()
+		out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
-		return strings.TrimSpace(string(out))
+		return string(out)
 	}
 	repos := []string{"leaf.git", "module.git", "project.git"}
 	for i, name := range repos {
@@ -42,11 +41,12 @@ func TestGitHubClone(t *testing.T) {
 	for _, defaults := range []bool{true, false} {
 		a := &App{settingsTree: m2If(defaults, nil, full)}
 		parent := t.TempDir()
+		flags := a.githubCloneFlags()
 		want := m2If(defaults, []string{"--single-branch", "--depth", "100", "--recurse-submodules"}, []string{"--no-single-branch"})
-		if !slices.Equal(a.githubCloneFlags(), want) {
-			t.Fatalf("flags: %v, want %v", a.githubCloneFlags(), want)
+		if !slices.Equal(flags, want) {
+			t.Fatalf("flags: %v, want %v", flags, want)
 		}
-		if err := cloneGitHub(t.Context(), parent, "octocat/project", a.githubCloneFlags()); err != nil {
+		if err := cloneGitHub(t.Context(), parent, "octocat/project", flags); err != nil {
 			t.Fatal(err)
 		}
 		dir := filepath.Join(parent, "project")

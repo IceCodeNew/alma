@@ -815,9 +815,7 @@ func (a *App) openThread(id string) {
 	if id != "" {
 		a.rcRoot().updRestoreUserNav()
 	}
-	if w := a.cmp.ws; w != nil && w.picking {
-		w.pickGen++ // Returning to the same chat must not revive an old folder choice.
-	}
+	a.cmpWsBumpPick(true)         // Returning to the same chat must not revive an old folder choice.
 	a.sbLeaveFresh(a.current, id) // sb_fresh.go: an untouched + chat goes
 	a.cv.page = ""
 	a.current = id

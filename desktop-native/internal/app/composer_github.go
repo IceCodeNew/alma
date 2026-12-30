@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -42,14 +41,31 @@ func (w *cmpWsState) closeGitHub() {
 
 func (a *App) openGitHubPicker(key string) {
 	w := a.cmpWs()
+	w.p.open, w.p.gen = false, w.p.gen+1
 	w.closeGitHub()
 	ctx, cancel := context.WithCancel(a.ctx)
 	b := &githubPicker{key: key, loading: true, ctx: ctx, cancel: cancel}
 	w.clone = b
 	go func() {
-		err := githubRepos(ctx, func(page []string) {
-			a.update(func() { b.repos = append(b.repos, page...) })
-		})
+		listCtx, stop := context.WithTimeout(ctx, 2*time.Minute)
+		defer stop()
+		cmd := githubCommand(listCtx, "gh", "api", "--hostname", "github.com", "--paginate",
+			"user/repos?per_page=100&sort=pushed", "--jq", "map(.full_name) | @tsv")
+		out, err := cmd.StdoutPipe()
+		if err == nil {
+			err = cmd.Start()
+		}
+		if err == nil {
+			scan := bufio.NewScanner(out)
+			for scan.Scan() {
+				page := slices.DeleteFunc(strings.Split(scan.Text(), "\t"), func(r string) bool { return githubRepoName(r) == "" })
+				a.update(func() { b.repos = append(b.repos, page...) })
+			}
+			if scan.Err() != nil {
+				stop()
+			}
+			err = errors.Join(scan.Err(), cmd.Wait())
+		}
 		a.update(func() {
 			b.loading = false
 			if err != nil {
@@ -72,19 +88,20 @@ func (a *App) githubDialog(c *ui.Context, p *theme.Palette) {
 	T := i18n.T
 	msgDialog(c, p, "github-picker", &b.pres, true, w.closeGitHub, 480, func() {
 		g4DlgHeader(c, p, T("workspace.selectGitHub", "Select GitHub repository…"), "")
+		var dir string
 		ui.Column(c).Gap(sgStep10).Padding(0, sgStep16).Children(func() {
 			if !b.busy {
 				b.repositoryList(c, p)
 				label := T("workspace.worktreesDirChoose", "Choose folder…")
 				if g4Btn(c.Key("parent"), p, g4B{icon: luFolder, label: label, v: g4Outline}).AlignSelf(ui.Start).Clicked() {
-					a.rcPickDirAt(b.parent, label, func(dir string) {
-						a.update(func() { b.parent, b.err = dir, "" })
+					a.rcPickDirAt(b.parent, label, func(d string) {
+						a.update(func() { b.parent, b.err = d, "" })
 					}, nil)
 				}
 			}
+			dir = githubDestination(b.parent, b.repo)
 			if b.parent != "" {
-				path := cmp.Or(githubDestination(b.parent, b.repo), b.parent)
-				g4Sm(c, path, p.Foreground).Font(theme.FontMono).FillWidth()
+				g4Sm(c, cmp.Or(dir, b.parent), p.Foreground).Font(theme.FontMono).FillWidth()
 			}
 			if msg := cmp.Or(b.err, b.loadErr); !b.busy && msg != "" {
 				g4Sm(c, msg, p.Destructive).FillWidth()
@@ -95,7 +112,6 @@ func (a *App) githubDialog(c *ui.Context, p *theme.Palette) {
 				w.closeGitHub()
 			}
 			label := m2If(b.busy, T("outputs.working", "Working…"), T("workspace.githubClone", "Clone"))
-			dir := githubDestination(b.parent, b.repo)
 			disabled := b.busy || dir == "" || a.client == nil || a.rcRemote() || webBuild
 			if g4Btn(c.Key("clone"), p, g4B{v: g4Primary, label: label, disabled: disabled}).Clicked() && !disabled {
 				a.startGitHubClone(b, dir)
@@ -145,17 +161,15 @@ func (b *githubPicker) repositoryList(c *ui.Context, p *theme.Palette) {
 	ui.Column(c).Height(180).Border(1, p.Border).Radius(radiusMd).Padding(3.25).Children(func() {
 		if len(matches) == 0 {
 			if b.loading || (b.loadErr == "" && b.err == "") {
-				status := m2If(b.loading, i18n.T("common.loading", "Loading…"), i18n.T("projectCard.picker.empty", "No matches"))
-				g4Sm(c, status, p.MutedForeground).Padding(6.5)
+				g4Sm(c, m2If(b.loading, i18n.T("common.loading", "Loading…"), i18n.T("projectCard.picker.empty", "No matches")), p.MutedForeground).Padding(6.5)
 			}
 			return
 		}
 		ui.List(c.Key("repos"), &b.list, len(matches), func(i int) {
 			repo := matches[i]
-			row := outPickItem(c.Key(repo), p, func() {
+			if outPickItem(c.Key(repo), p, func() {
 				ui.Icon(c, luGitBranch).Size(13, 13).TextColor(p.MutedForeground)
-			}, repo, b.repo == repo)
-			if row.Clicked() {
+			}, repo, b.repo == repo).Clicked() {
 				b.repo, b.err = repo, ""
 			}
 		}).Fill()
@@ -165,6 +179,7 @@ func (b *githubPicker) repositoryList(c *ui.Context, p *theme.Palette) {
 // Finder may omit the directories needed by both gh and Git’s credential helper.
 func githubCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
+	gd1HideConsole(cmd)
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		return cmd
 	}
@@ -184,43 +199,22 @@ func githubCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-func githubRepos(ctx context.Context, add func([]string)) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	cmd := githubCommand(ctx, "gh", "api", "--hostname", "github.com", "--paginate",
-		"user/repos?per_page=100&sort=pushed", "--jq", "map(.full_name) | @tsv")
-	gd1HideConsole(cmd)
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	scan := bufio.NewScanner(out)
-	for scan.Scan() {
-		page := strings.Split(scan.Text(), "\t")
-		add(slices.DeleteFunc(page, invalidGitHubRepo))
-	}
-	if scan.Err() != nil {
-		cancel()
-	}
-	return errors.Join(scan.Err(), cmd.Wait())
-}
-
 var githubFullName = lazyre.New(`^[a-zA-Z0-9][a-zA-Z0-9_-]*/[a-zA-Z0-9_.-]+$`)
 
 // Only a GitHub owner/name can contribute a path component.
-func invalidGitHubRepo(repo string) bool {
+func githubRepoName(repo string) string {
 	_, name, _ := strings.Cut(repo, "/")
-	return !githubFullName.MatchString(repo) || !filepath.IsLocal(name) || strings.HasSuffix(name, ".") || strings.EqualFold(name, ".git")
+	if !githubFullName.MatchString(repo) || !filepath.IsLocal(name) || strings.HasSuffix(name, ".") || strings.EqualFold(name, ".git") {
+		return ""
+	}
+	return name
 }
 
 func githubDestination(parent, repo string) string {
-	if !filepath.IsAbs(parent) || invalidGitHubRepo(repo) {
-		return ""
+	if name := githubRepoName(repo); name != "" && filepath.IsAbs(parent) {
+		return filepath.Join(parent, name)
 	}
-	return filepath.Join(parent, filepath.Base(repo))
+	return ""
 }
 
 func (a *App) githubCloneFlags() []string {
@@ -232,7 +226,7 @@ func (a *App) githubCloneFlags() []string {
 		depth = settingsDefaults["git.cloneDepth"].(float64)
 	}
 	if depth > 0 {
-		flags = append(flags, "--depth", strconv.Itoa(int(depth)))
+		flags = append(flags, "--depth", itoa(int(depth)))
 	}
 	if s.on("git.cloneRecurseSubmodules") {
 		flags = append(flags, "--recurse-submodules")
@@ -253,10 +247,8 @@ func cloneGitHub(ctx context.Context, parent, repo string, flags []string) error
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
 	}
-	args := []string{"-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential", "clone"}
-	args = append(args, flags...)
-	args = append(args, "--", "https://github.com/"+repo+".git", dir)
-	cmd := githubCommand(ctx, "git", args...)
+	args := append([]string{"-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential", "clone"}, flags...)
+	cmd := githubCommand(ctx, "git", append(args, "--", "https://github.com/"+repo+".git", dir)...)
 	githubCloneProcessTree(cmd)
 	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0")
 	err := cmd.Run()

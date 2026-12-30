@@ -720,8 +720,6 @@ func (a *App) cmpWsBody(c *ui.Context, p *theme.Palette, key string, sel cmpWsSe
 		}
 		if !webBuild && !a.rcRemote() && cmpWsFooterButton(c.Key("ws-github"), p, luGitBranch,
 			i18n.T("workspace.selectGitHub", "Select GitHub repository…"), w.picking).Clicked() && !w.picking {
-			w.p.open = false
-			w.p.gen++
 			a.openGitHubPicker(key)
 		}
 		if cmpWsFooterButton(c.Key("ws-remote"), p, cmpServer, i18n.T("workspace.remote.selectRemoteFolder", "Remote folder…"), w.picking).Clicked() && !w.picking {
@@ -824,14 +822,19 @@ func (a *App) cmpWsPickDirectory(key string) {
 	a.rcPickDir(a.cmpWsRegister(a.ctx, key), func() { w.picking = false })
 }
 
+func (a *App) cmpWsBumpPick(changed bool) {
+	if w := a.cmp.ws; changed && w != nil && w.picking {
+		w.pickGen++
+	}
+}
+
 // Between frames current is the main chat, even for a picker opened in a pane.
 func (a *App) cmpWsTargetVisible(key string) bool {
 	if a.rcFront() != a {
 		return false
 	}
 	if a.cvRoute() == "/team" {
-		st := cvTeamStates[a]
-		return key != "" && st != nil && st.pane.thread == key
+		return key != "" && cvTeamStates[a] != nil && cvTeamStates[a].pane.thread == key
 	}
 	return a.cvRoute() == key || a.cvSplitShowsThread(key)
 }
@@ -840,8 +843,7 @@ func (a *App) cmpWsRegister(ctx context.Context, key string) func(string) {
 	w, cl := a.cmpWs(), a.client
 	gen, project := w.pickGen, a.cmpWsSelection(key).id
 	// Reopening a pane raises its entry fence without navigating the main chat.
-	ts := a.states[key]
-	var entry int64
+	ts, entry := a.states[key], int64(0)
 	if ts != nil {
 		entry = ts.entryFence
 	}
@@ -872,10 +874,8 @@ func (a *App) cmpWsRegister(ctx context.Context, key string) func(string) {
 			if b := w.clone; b != nil && b.busy {
 				w.closeGitHub()
 			}
-			if a.client != cl || a.cmp.ws != w || w.pickGen != gen || !a.cmpWsTargetVisible(key) {
-				return
-			}
-			if ts != nil && (a.states[key] != ts || ts.entryFence != entry) {
+			if a.client != cl || a.cmp.ws != w || w.pickGen != gen || !a.cmpWsTargetVisible(key) ||
+				(ts != nil && (a.states[key] != ts || ts.entryFence != entry)) {
 				return
 			}
 			if err != nil {
