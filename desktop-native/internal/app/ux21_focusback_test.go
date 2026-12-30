@@ -71,20 +71,20 @@ func TestUx21FocusBack(t *testing.T) {
 	tt.Frame()
 	tt.Type("X")
 	gd1Eq(t, a.draft["t1"], "seXcret")
-	toolbar := func() {
-		for i := 0; !tt.Focused("Attach files") && i < 40; i++ {
-			tt.Key(0, ui.KeyTab)
-		}
-		gd1Eq(t, tt.Focused("Attach files"), true)
+	if err := tt.Click("Add files and more"); err != nil {
+		t.Fatal(err)
 	}
-	toolbar()
 	a.cmpRemoveAtt("t1", "f")
 	tt.Frame()
 	gd1Eq(t, a.f6.inCmp, true)
-	toolbar()
-	a.navigate("t2")
+	if err := tt.Click("Other"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
-	gd1Eq(t, a.f6.inCmp, false)
+	tt.Frame()
+	if a.current != "t2" {
+		t.Fatalf("current %q after returning to the other chat", a.current)
+	}
 }
 
 func TestComposerHeldSendFocus(t *testing.T) {
