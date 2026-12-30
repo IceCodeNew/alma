@@ -3,10 +3,12 @@ package providers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/yetone/alma/server-go/internal/httpx"
 	"github.com/yetone/alma/server-go/internal/jsonx"
@@ -71,8 +73,16 @@ type fetched struct {
 // get is networkFetch: a *thrown for a rejection, errDefer for anything
 // this port does not reproduce.
 func (s *Service) get(ctx context.Context, url string, h []header) (*fetchResult, error) {
-	res, err := s.fetch.Fetch(ctx, url, h)
-	if err == nil && s.catalogOnly && res.Status == http.StatusPartialContent {
+	load := func() (*fetchResult, error) { return s.fetch.Fetch(ctx, url, h) }
+	if s.responses != nil {
+		// Share only immutable bytes for identical URLs and credentials in this pass.
+		// Each consumer decodes and commits independently. Never log the key.
+		key, _ := json.Marshal([]any{url, h})
+		cached, _ := s.responses.LoadOrStore(string(key), sync.OnceValues(load))
+		load = cached.(func() (*fetchResult, error))
+	}
+	res, err := load()
+	if err == nil && res.Status == http.StatusPartialContent {
 		return nil, errDefer
 	}
 	if err != nil {
@@ -186,11 +196,23 @@ func itemsWithID(data any, requireComplete bool) ([]*jsonx.Object, error) {
 	return out, nil
 }
 
+// A manual response can show the valid subset, but only a complete catalog may replace stored rows.
+func (s *Service) gatewayItems(data any) ([]*jsonx.Object, error) {
+	items, err := itemsWithID(data, s.catalogOnly)
+	if !s.catalogOnly {
+		raw, _ := propOf(data, "data").([]any)
+		if len(items) != len(raw) {
+			s.preview = true
+		}
+	}
+	return items, err
+}
+
 // Check pagination before provider-specific parsers discard the response envelope.
-// Manual fetches may preview a page, but a sync would replace the stored catalog.
+// No caller may persist a single page as a replacement catalog.
 func (s *Service) catalogJSON(res *fetchResult) (any, bool) {
 	data, ok := res.json()
-	if s.catalogOnly && (jsonx.Truthy(propOf(data, "has_more")) || jsonx.Truthy(propOf(data, "nextPageToken"))) {
+	if jsonx.Truthy(propOf(data, "has_more")) || jsonx.Truthy(propOf(data, "nextPageToken")) {
 		return nil, false
 	}
 	return data, ok
@@ -279,6 +301,7 @@ func (s *Service) standard(ctx context.Context, custom bool, url string, h []hea
 	if s.catalogOnly || fallback == nil {
 		return nil, nil, nil
 	}
+	s.preview = true
 	list, err := fallback()
 	return list, nil, err
 }
@@ -340,9 +363,17 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 	}
 	var list []fetched
 	var warning string
+	var linked *jsonx.Object
+	reader := &Service{Caps: s.Caps, fetch: s.fetch}
 	if typ == "acp" {
+		if link, _ := row.Val("acpApiProviderId").(string); link != "" {
+			linked, err = providerByID(ctx, db, link)
+			if err != nil {
+				return httpx.DeferBecause("provider row")
+			}
+		}
 		var er *early
-		if list, er, err = s.fetchACP(ctx, db, row); err != nil {
+		if list, er, err = s.fetchACP(ctx, db, row, linked); err != nil {
 			return err
 		}
 		if er != nil {
@@ -364,7 +395,7 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 			}
 		}
 		var er *early
-		list, warning, er, err = s.fetchEachKey(ctx, row, typ, apiKey, baseURL)
+		list, warning, er, err = reader.fetchEachKey(ctx, row, typ, apiKey, baseURL)
 		if err != nil {
 			return err
 		}
@@ -374,6 +405,13 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 		}
 	}
 
+	// A preview can still answer the caller, but cannot replace a complete list.
+	persist := !reader.preview && warning == "" && len(list) > 0
+	for _, f := range list {
+		if strings.TrimSpace(f.id) == "" {
+			persist = false
+		}
+	}
 	// Merge with the stored list, keeping the user's per-model settings.
 	autoByID := map[string]*jsonx.Object{}
 	for _, f := range list {
@@ -415,21 +453,20 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 		return err
 	}
 
-	valid := validModels(all)
-
-	cur, err := s.storeAvailable(ctx, db, row, valid, nil)
-	if errors.Is(err, errCatalogChanged) {
-		httpx.Error(w, r, 409, "Provider changed during fetch. Fetch models again.")
-		return nil
+	if persist {
+		valid := validModels(all)
+		cur, err := s.storeAvailable(ctx, db, row, valid, linked)
+		if errors.Is(err, errCatalogChanged) {
+			httpx.Error(w, r, 409, "Provider changed during fetch. Fetch models again.")
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if cur != nil {
+			s.broadcast("provider_updated", cur)
+		}
 	}
-	if err != nil {
-		return err
-	}
-	if cur == nil {
-		httpx.Error(w, r, 500, "Failed to update provider models")
-		return nil
-	}
-	s.broadcast("provider_updated", cur)
 
 	ids := make([]any, len(toStore))
 	models := make([]any, len(toStore))
@@ -514,7 +551,9 @@ func mergeCatalog(row *jsonx.Object, existing map[string]*jsonx.Object, list []f
 		o := normalizeModel(typ, f, ex)
 		if ex != nil && ex.Val("isManual") == true {
 			o.Set("isManual", true)
-			copyIfPresent(o, ex, "name")
+			if name, _ := ex.Val("name").(string); strings.TrimSpace(name) != "" {
+				o.Set("name", name)
+			}
 		}
 		if keepModelFormat(typ, ex) {
 			copyIfPresent(o, ex, "apiFormat")
@@ -527,6 +566,11 @@ func mergeCatalog(row *jsonx.Object, existing map[string]*jsonx.Object, list []f
 		id, _ := propOf(e, "id").(string)
 		saved := existing[id]
 		if id != "" && saved != nil && (saved.Val("isManual") == true || hasOwnSettings(saved) || keepModelFormat(typ, saved)) {
+			// A retained manual row need not remain the head of the ACP catalog.
+			if saved.Has("acpFallbackModelId") {
+				saved = saved.Clone()
+				saved.Delete("acpFallbackModelId")
+			}
 			next = append(next, saved)
 			delete(existing, id)
 		}
@@ -561,8 +605,11 @@ func (s *Service) fetchEachKey(ctx context.Context, row *jsonx.Object, typ, apiK
 	ok := false
 	for i, k := range keys {
 		list, warn, er, err := s.fetchList(ctx, row, typ, k, baseURL)
-		if s.catalogOnly && !completeList(list, warn, er, err) {
-			return nil, warn, er, err
+		if !completeList(list, warn, er, err) {
+			if s.catalogOnly {
+				return nil, warn, er, err
+			}
+			s.preview = true
 		}
 		if err != nil || er != nil {
 			if i == 0 {
@@ -617,16 +664,14 @@ func (s *Service) fetchList(ctx context.Context, row *jsonx.Object, typ, apiKey,
 	}
 	switch typ {
 	case "openai":
-		u := trailingSlashes.ReplaceAllString(or("https://api.openai.com/v1"), "") + "/models"
-		h := bearer(apiKey)
-		if custom {
-			h = gatewayRequestHeaders(row, apiKey, baseURL)
-		} else {
-			h = append(h, gatewayListHeaders(row, apiKey, baseURL)...)
+		urls, h, err := gatewayCatalogRequest(row, apiKey, or("https://api.openai.com/v1"))
+		if err != nil {
+			return nil, "", nil, err
 		}
+		u := urls[0]
 		list, er, err := s.standard(ctx, custom, u, h,
 			func(data any) ([]fetched, error) {
-				items, err := itemsWithID(data, s.catalogOnly)
+				items, err := s.gatewayItems(data)
 				if err != nil {
 					return nil, err
 				}
@@ -905,6 +950,7 @@ func (s *Service) fetchList(ctx context.Context, row *jsonx.Object, typ, apiKey,
 		if s.catalogOnly {
 			return nil, "", nil, err
 		}
+		s.preview = true
 		list, err := fb()
 		return list, "", nil, err
 	}
@@ -934,20 +980,22 @@ func kimiCaps(m *jsonx.Object) *jsonx.Object {
 	return c
 }
 
-// fetchCustom is the 'custom' case: /models (and /v1/models) with the
-// provider's headers; any failure falls back to the stored list with a
-// warning.
-func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, baseURL string) ([]fetched, string, *early, error) {
+// Direct and linked catalogs must use the same tenant path and credential headers.
+func gatewayCatalogRequest(row *jsonx.Object, apiKey, baseURL string) ([]string, []header, error) {
+	if _, ok := parseFetchURL(jsonx.TrimJS(baseURL)); !ok {
+		return nil, nil, errDefer
+	}
 	var customHeaders any
 	if raw, _ := row.Val("customHeaders").(string); raw != "" {
-		if v, err := jsonx.Parse([]byte(raw)); err == nil {
-			customHeaders = v
+		v, err := jsonx.Parse([]byte(raw))
+		if err != nil {
+			return nil, nil, errDefer
 		}
+		customHeaders = v
 	}
-	if baseURL == "" {
-		return nil, "", &early{400, errorBody("Base URL is required for custom providers")}, nil
-	}
-	anthropic := row.Val("apiFormat") == "anthropic"
+
+	typ, _ := row.Val("type").(string)
+	anthropic := typ == "custom" && row.Val("apiFormat") == "anthropic"
 
 	// {...authHeaders, 'Content-Type': ..., ...customHeadersObj}
 	hdr := jsonx.NewObject()
@@ -967,30 +1015,43 @@ func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, ba
 		for _, k := range ch.Keys() {
 			v, ok := ch.Val(k).(string)
 			if !ok {
-				return nil, "", nil, httpx.DeferBecause("custom header value not a string") // undici's String() of the value
+				return nil, nil, httpx.DeferBecause("custom header value not a string") // undici's String() of the value
 			}
 			hdr.Set(k, v)
 		}
 	default:
-		return nil, "", nil, httpx.DeferBecause("custom headers not an object") // a string or an array spreads its indexes
+		return nil, nil, httpx.DeferBecause("custom headers not an object") // a string or an array spreads its indexes
 	}
 	h := make([]header, 0, hdr.Len())
 	for _, k := range hdr.Keys() {
 		h = append(h, header{k, hdr.Val(k).(string)})
 	}
 
-	base := trailingSlashes.ReplaceAllString(baseURL, "")
-	urls := []string{base + "/models"}
-	if !versionSuffix.MatchString(base) {
-		urls = append(urls, base+"/v1/models")
+	urls := gatewayModelsURLs(typ, baseURL)
+	if len(urls) == 0 {
+		return nil, nil, errDefer
 	}
+	return urls, h, nil
+}
+
+// fetchCustom is the 'custom' case: /models (and /v1/models) with the
+// provider's headers; any failure falls back to the stored list with a
+// warning.
+func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, baseURL string) ([]fetched, string, *early, error) {
+	if baseURL == "" {
+		return nil, "", &early{400, errorBody("Base URL is required for custom providers")}, nil
+	}
+	urls, h, err := gatewayCatalogRequest(row, apiKey, baseURL)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	anthropic := row.Val("apiFormat") == "anthropic"
 	capType := "custom"
 	if anthropic {
 		capType = "anthropic"
 	}
 
 	var res *fetchResult
-	var err error
 	var from string
 	for _, from = range urls {
 		if res, err = s.get(ctx, from, h); err != nil || res.ok() {
@@ -1003,7 +1064,7 @@ func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, ba
 			if !ok {
 				return nil, "", nil, httpx.DeferBecause("response not JSON") // the SyntaxError's text is in the warning
 			}
-			items, err := itemsWithID(data, s.catalogOnly)
+			items, err := s.gatewayItems(data)
 			if err != nil {
 				return nil, "", nil, fetchDefer(err, "model list shape")
 			}
@@ -1056,7 +1117,7 @@ func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, ba
 	return list, warning, nil, err
 }
 
-// storeAvailable is updateProviderAvailableModels: nil when the row is gone.
+// storeAvailable returns a row only after commit. A replay is silent; deletion is a conflict.
 func (s *Service) storeAvailable(ctx context.Context, db *sql.DB, expected *jsonx.Object, valid []any, linked *jsonx.Object) (*jsonx.Object, error) {
 	id, _ := expected.Val("id").(string)
 	s.mu.Lock()
@@ -1071,7 +1132,7 @@ func (s *Service) storeAvailable(ctx context.Context, db *sql.DB, expected *json
 		return nil, httpx.DeferBecause("store")
 	}
 	if cur == nil {
-		return nil, nil
+		return nil, errCatalogChanged
 	}
 	// Model PUTs do not bump updatedAt. Compare the whole snapshot inside
 	// the SQLite transaction, including edits made by the other process.
@@ -1081,9 +1142,13 @@ func (s *Service) storeAvailable(ctx context.Context, db *sql.DB, expected *json
 	if linked != nil {
 		linkedID, _ := linked.Val("id").(string)
 		current, err := providerByID(ctx, tx, linkedID)
-		if err != nil || current == nil || jsonx.MarshalString(current) != jsonx.MarshalString(linked) {
+		if err != nil || current == nil || linkedRevision(current) != linkedRevision(linked) {
 			return nil, errCatalogChanged
 		}
+	}
+	// Check after CAS: even a replay must report a conflicting edit, but needs no write or broadcast.
+	if jsonx.Equal(jsonx.Marshal(valid), jsonx.Marshal(cur.Val("availableModels"))) {
+		return nil, nil
 	}
 	if _, err := tx.ExecContext(ctx, `update "providers" set "available_models" = ? where "providers"."id" = ?`, jsonx.MarshalString(valid), id); err != nil {
 		return nil, httpx.DeferBecause("store")

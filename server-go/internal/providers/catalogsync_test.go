@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"database/sql"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/yetone/alma/server-go/internal/jsonx"
 	"github.com/yetone/alma/server-go/internal/modelcaps"
+	"github.com/yetone/alma/server-go/internal/nodebridge"
 	"github.com/yetone/alma/server-go/internal/router"
 	"github.com/yetone/alma/server-go/internal/store"
 )
@@ -36,8 +38,185 @@ func catalogRig(t *testing.T, handler http.HandlerFunc) *rig {
 	up := httptest.NewServer(handler)
 	t.Cleanup(up.Close)
 	svc := &Service{DB: func() *sql.DB { return db }, Caps: &modelcaps.Catalog{}}
-	svc.Register(router.New("all"))
-	return &rig{db: db, svc: svc, url: up.URL}
+	reg := router.New("all")
+	svc.Register(reg)
+	return &rig{db: db, svc: svc, reg: reg, url: up.URL}
+}
+
+// Arbitrary tenant headers are credentials too. A second port is a second origin.
+func TestCatalogRedirects(t *testing.T) {
+	var crossed, local atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		crossed.Add(1)
+		w.Write([]byte(`{"data":[{"id":"foreign"}]}`))
+	}))
+	defer other.Close()
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/safe/v1/models":
+			http.Redirect(w, req, "/same", http.StatusTemporaryRedirect)
+		case "/same":
+			if req.Header.Get("x-api-key") == "fixture" && req.Header.Get("X-Tenant") == "private" {
+				local.Add(1)
+			}
+			w.Write([]byte(`{"data":[{"id":"local"}]}`))
+		default:
+			http.Redirect(w, req, other.URL, http.StatusFound)
+		}
+	})
+	for _, id := range []string{"safe", "unsafe"} {
+		r.insert(t, map[string]any{"id": id, "type": "custom", "apiFormat": "anthropic", "apiKey": "fixture", "baseURL": r.url + "/" + id + "/v1", "customHeaders": `{"X-Tenant":"private","x-goog-api-key":"fixture"}`})
+	}
+	(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+	if crossed.Load() != 0 || local.Load() != 1 || !strings.Contains(r.stored(t, "safe"), `"local"`) || r.stored(t, "unsafe") != "[]" {
+		t.Fatalf("local=%d foreign=%d", local.Load(), crossed.Load())
+	}
+}
+
+// Prove the TLS endpoint was reached, not merely that a failed handshake preserved storage.
+func TestCatalogRejectsDowngrade(t *testing.T) {
+	var secure, plain atomic.Int32
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		plain.Add(1)
+		w.Write([]byte(`{"data":[{"id":"wrong"}]}`))
+	})
+	tls := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		secure.Add(1)
+		http.Redirect(w, req, r.url, http.StatusTemporaryRedirect)
+	}))
+	defer tls.Close()
+	client := tls.Client()
+	client.CheckRedirect = checkCatalogRedirect
+	res, err := client.Get(tls.URL + "/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if secure.Load() != 1 || plain.Load() != 0 || res.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("HTTPS=%d HTTP=%d", secure.Load(), plain.Load())
+	}
+}
+
+// A short list can omit settings or previously advertised limits, not revoke them.
+func TestCatalogGatewayPersistence(t *testing.T) {
+	for _, mode := range []string{"manual", "scheduled"} {
+		t.Run(mode, func(t *testing.T) {
+			var calls atomic.Int32
+			r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+				if req.RequestURI != "/tenant/v1/models" || req.Header.Get("X-Tenant") != "tenant" {
+					t.Errorf("wrong gateway request: %s", req.RequestURI)
+				}
+				if calls.Add(1) == 1 {
+					w.Write([]byte(`{"data":[{"id":"gpt-4o","context_window":321000,"max_output_tokens":6000,"service_tiers":["priority"],"reasoning_levels":["high"]}]}`))
+				} else {
+					w.Write([]byte(`{"data":[{"id":"gpt-4o","max_output_tokens":7000}]}`))
+				}
+			})
+			r.insert(t, map[string]any{"id": "gw", "type": "openai", "baseURL": r.url + "/tenant/v1///", "customHeaders": `{"X-Tenant":"tenant"}`, "availableModels": `[{"id":"gpt-4o","name":"My name","isManual":true,"apiFormat":"anthropic"},{"id":"saved","extraBody":{"a":1}},{"id":"gone"}]`})
+			for range 2 {
+				if mode == "manual" {
+					// Route admission requires a bridge; modelcaps runs locally without a child.
+					r.svc.Bridge = nodebridge.New(nil, "")
+					if code, _ := r.fetchModels(t, "gw"); code != 200 {
+						t.Fatal(code)
+					}
+				} else {
+					(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+				}
+			}
+			got := r.stored(t, "gw")
+			for _, want := range []string{`"name":"My name"`, `"isManual":true`, `"apiFormat":"anthropic"`, `"id":"saved"`, `"contextWindow":321000`, `"maxOutputTokens":7000`, `"serviceTiers":["priority"]`, `"reasoningLevels":["high"]`} {
+				if !strings.Contains(got, want) {
+					t.Errorf("missing %s in %s", want, got)
+				}
+			}
+			if strings.Contains(got, `"gone"`) {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+// Unsupported links must stop before either the network or the agent sees the key.
+func TestManualLinkedDestination(t *testing.T) {
+	for _, tc := range []struct{ typ, base, path string }{
+		{"zai-coding-plan", "/zai", ""},
+		{"custom", "", ""},
+		{"custom", "/tenant/v1/", "/tenant/v1/models"},
+		{"anthropic", "/tenant", "/tenant/v1/models"},
+		{"anthropic", "/tenant/v1/", "/tenant/v1/models"},
+	} {
+		t.Run(tc.typ+tc.base, func(t *testing.T) {
+			var calls atomic.Int32
+			r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+				calls.Add(1)
+				if req.URL.Path != tc.path || (tc.typ == "anthropic" && req.Header.Get("x-api-key") != "fixture") {
+					t.Errorf("unexpected linked request to %s", req.URL.Path)
+				}
+				w.Write([]byte(`{"data":[{"id":"listed"}]}`))
+			})
+			base := tc.base
+			if base != "" {
+				base = r.url + base
+			}
+			r.insert(t, map[string]any{"id": "api", "type": tc.typ, "baseURL": base, "apiKey": "fixture"})
+			r.insert(t, map[string]any{"id": "agent", "type": "acp", "acpCommand": "claude-code-acp", "acpApiProviderId": "api"})
+			r.svc.Bridge = nodebridge.New(nil, "")
+			code, _ := r.fetchModels(t, "agent")
+			if tc.path == "" {
+				if calls.Load() != 0 || code != 502 || r.stored(t, "agent") != "[]" {
+					t.Fatalf("unverified link: calls=%d code=%d", calls.Load(), code)
+				}
+			} else if calls.Load() != 1 || code != 200 || !strings.Contains(r.stored(t, "agent"), `"listed"`) {
+				t.Fatalf("valid link: calls=%d code=%d", calls.Load(), code)
+			}
+		})
+	}
+}
+
+// A configuration write during HTTP invalidates the agent's result, even when its own row stayed unchanged.
+func TestManualLinkedConflict(t *testing.T) {
+	var other *sql.DB
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		if _, err := other.Exec(`UPDATE providers SET enabled=0 WHERE id='api'`); err != nil {
+			t.Error(err)
+		}
+		w.Write([]byte(`{"data":[{"id":"stale"}]}`))
+	})
+	var seq int
+	var name, path string
+	if err := r.db.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	other, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	r.insert(t, map[string]any{"id": "api", "type": "custom", "baseURL": r.url})
+	r.insert(t, map[string]any{"id": "agent", "type": "acp", "acpCommand": "codex-acp", "acpApiProviderId": "api"})
+	r.svc.Bridge = nodebridge.New(nil, "")
+	if code, _ := r.fetchModels(t, "agent"); code != 409 || r.stored(t, "agent") != "[]" {
+		t.Fatalf("code=%d stored=%s", code, r.stored(t, "agent"))
+	}
+}
+
+// One wire response may feed different model schemas, never another key.
+func TestCatalogSourceIdentity(t *testing.T) {
+	var calls atomic.Int32
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		calls.Add(1)
+		w.Write([]byte(`{"data":[{"id":"` + req.Header.Get("Authorization") + `"}]}`))
+	})
+	for _, id := range []string{"api", "other"} {
+		r.insert(t, map[string]any{"id": id, "type": "openai", "apiKey": id, "baseURL": r.url})
+	}
+	r.insert(t, map[string]any{"id": "client", "type": "acp", "acpCommand": "codex-acp", "acpApiProviderId": "api"})
+	(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+	if calls.Load() != 2 || !strings.Contains(r.stored(t, "api"), "Bearer api") || !strings.Contains(r.stored(t, "client"), "Bearer api") || !strings.Contains(r.stored(t, "other"), "Bearer other") {
+		t.Fatalf("requests=%d client=%s", calls.Load(), r.stored(t, "client"))
+	}
 }
 
 func TestCatalogSyncRunsWithoutNode(t *testing.T) {
@@ -135,7 +314,7 @@ func TestCatalogSyncRejectsPartialPages(t *testing.T) {
 					row["acpCommand"], row["acpApiProviderId"] = "claude-code-acp", "api"
 				}
 				r.insert(t, row)
-				(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, "target", false)
+				(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, "target", false, nil)
 				got := r.stored(t, "target")
 				if calls.Load() != 1 {
 					t.Fatalf("requests=%d", calls.Load())
@@ -171,7 +350,7 @@ func TestCatalogSyncLinkedOpenRouterDestination(t *testing.T) {
 			}
 			r.insert(t, map[string]any{"id": "api", "type": "openrouter", "baseURL": r.url + "/tenant/v1/", "apiKey": "fixture"})
 			r.insert(t, map[string]any{"id": "client", "type": "acp", "acpCommand": cmd, "acpApiProviderId": "api"})
-			(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, "client", false)
+			(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, "client", false, nil)
 			if got := r.stored(t, "client"); !strings.Contains(got, `"id":"tenant-model"`) {
 				t.Fatalf("missing linked model: %s", got)
 			}
@@ -186,7 +365,7 @@ func TestCatalogSyncLinkedACP(t *testing.T) {
 	r.insert(t, map[string]any{"id": "api", "type": "custom", "baseURL": r.url})
 	r.insert(t, map[string]any{"id": "client", "type": "acp", "acpCommand": "codex-acp", "acpApiProviderId": "api",
 		"availableModels": `[{"id":"agent","capabilities":{"acpEffortLevels":["high"],"acpFastMode":true,"acpUltrafast":false}}]`})
-	(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, "client", false)
+	(&GatewayLimits{Service: r.svc}).syncCatalog(t.Context(), r.db, "client", false, nil)
 	got := r.stored(t, "client")
 	for _, want := range []string{`"id":"new"`, `"acpEffortLevels":["high"]`, `"acpFastMode":true`, `"acpUltrafast":false`} {
 		if !strings.Contains(got, want) {
@@ -347,6 +526,7 @@ func TestCatalogSyncGatewayReplay(t *testing.T) {
 		{`["priority"]`, 1},
 		{`["priority","default"]`, 2},
 		{`["default","priority"]`, 3},
+		{`["default","priority"]`, 3}, // manual replay of the same catalog
 	}
 	var calls atomic.Int32
 	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
@@ -375,7 +555,14 @@ func TestCatalogSyncGatewayReplay(t *testing.T) {
 	g := &GatewayLimits{Service: r.svc}
 	updates := 0
 	for i, step := range steps {
-		g.syncCatalogs(ctx, false)
+		if i == len(steps)-1 {
+			r.svc.Bridge = nodebridge.New(nil, "")
+			if code, _ := r.fetchModels(t, "gw"); code != 200 {
+				t.Fatalf("manual replay: %d", code)
+			}
+		} else {
+			g.syncCatalogs(ctx, false)
+		}
 		// A marker on the same queue lets us check silence without a sleep.
 		r.svc.Channel.Broadcast([]byte("end"), nil)
 		updates += gatewayUpdates(t, ctx, conn)
@@ -452,5 +639,135 @@ func TestCatalogSyncKeepsManualName(t *testing.T) {
 	got := r.stored(t, "local")
 	if !strings.Contains(got, `"name":"Alias"`) || !strings.Contains(got, `"capabilities"`) {
 		t.Fatalf("expected updated metadata without a rename: %s", got)
+	}
+}
+
+// The coder takes the first available ACP model when no model is enabled.
+func TestCatalogACPFallback(t *testing.T) {
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		w.Write([]byte(`{"data":[{"id":"new"},{"id":"chosen"}]}`))
+	})
+	r.insert(t, map[string]any{"id": "api", "type": "openai", "baseURL": r.url})
+	r.insert(t, map[string]any{"id": "client", "type": "acp", "models": "[]", "acpCommand": "codex-acp", "acpApiProviderId": "api", "availableModels": `[{"id":"chosen"}]`})
+	(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+	if got := r.stored(t, "client"); !strings.HasPrefix(got, `[{"id":"chosen"`) || !strings.Contains(got, `"new"`) {
+		t.Fatal(got)
+	}
+}
+
+// An empty catalog meant "default"; a removed first model was still the coder's choice.
+func TestCatalogDoesNotSelectACPModel(t *testing.T) {
+	for _, previous := range []string{"default", "withdrawn"} {
+		r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+			w.Write([]byte(`{"data":[{"id":"new"}]}`))
+		})
+		r.insert(t, map[string]any{"id": "api", "type": "openai", "baseURL": r.url})
+		stored := "[]"
+		if previous != "default" {
+			stored = `[{"id":"withdrawn"}]`
+		}
+		r.insert(t, map[string]any{"id": "client", "type": "acp", "acpCommand": "codex-acp", "acpApiProviderId": "api", "availableModels": stored})
+		for range 2 {
+			(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+			if got := r.stored(t, "client"); !strings.Contains(got, `"id":"new"`) || !strings.Contains(got, `"acpFallbackModelId":"`+previous+`"`) {
+				t.Errorf("lost %s: %s", previous, got)
+			}
+		}
+		r.svc.Bridge = nodebridge.New(nil, "")
+		if code, _ := r.fetchModels(t, "client"); code != 200 || strings.Contains(r.stored(t, "client"), "acpFallbackModelId") {
+			t.Fatal("manual fetch must restore the normal catalog order")
+		}
+	}
+}
+
+// A Go PUT must reach a Node-owned clock without starting a second catalog reader.
+func TestForwardMagpieWrite(t *testing.T) {
+	seen := make(chan string, 2)
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		seen <- req.URL.Path + ":" + string(body)
+		w.Write([]byte(`{"ok":true}`))
+	})
+	r.svc.Bridge = nodebridge.New(func() string { return strings.TrimPrefix(r.url, "http://") }, "fixture")
+	r.insert(t, map[string]any{"id": "magpie", "type": "custom", "baseURL": r.url})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.svc.ForwardMagpieChanges(ctx)
+	}()
+	if w, err := r.do(t, "PUT", "/api/providers/magpie", `{"name":"Changed"}`); err != nil || w.Code != 200 {
+		t.Fatalf("PUT: %v %v", w, err)
+	}
+	select {
+	case got := <-seen:
+		if got != `/__alma_go/providers-written:{"magpieChanged":true}` {
+			t.Fatal(got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no notification")
+	}
+	cancel()
+	<-done
+}
+
+// The owner must quiesce even when a provider has sent headers but no body.
+func TestCatalogStopDuringRead(t *testing.T) {
+	entered := make(chan struct{})
+	r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+		w.(http.Flusher).Flush()
+		close(entered)
+		<-req.Context().Done()
+	})
+	r.insert(t, map[string]any{"id": "slow", "type": "custom", "baseURL": r.url})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		(&GatewayLimits{Service: r.svc, First: time.Millisecond}).Run(ctx, nil)
+	}()
+	select {
+	case <-entered:
+		cancel()
+	case <-time.After(3 * time.Second):
+		t.Fatal("no request")
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("catalog reader outlived shutdown")
+	}
+}
+
+// A damaged secondary list cannot retire the last known embedder.
+func TestCatalogEmbeddingPages(t *testing.T) {
+	for _, suffix := range []string{`,null]}`, `,{"id":" "}]}`, `],"has_more":true}`, `],"nextPageToken":"more"}`, `]}`} {
+		r := catalogRig(t, func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Query().Get("kind") == "embedding" {
+				if suffix == "]}" {
+					w.WriteHeader(http.StatusPartialContent)
+				}
+				w.Write([]byte(`{"data":[{"id":"partial","kind":"embedding"}` + suffix))
+				return
+			}
+			w.Write([]byte(`{"data":[{"id":"chat"}]}`))
+		})
+		r.insert(t, map[string]any{"id": "magpie", "type": "custom", "baseURL": r.url, "availableModels": `[{"id":"old","capabilities":{"embedding":true}}]`})
+		for _, manual := range []bool{false, true} {
+			if manual {
+				r.svc.Bridge = nodebridge.New(nil, "")
+				r.fetchModels(t, "magpie")
+			} else {
+				(&GatewayLimits{Service: r.svc}).syncCatalogs(t.Context(), false)
+			}
+			if got := r.stored(t, "magpie"); !strings.Contains(got, `"old"`) || strings.Contains(got, `"partial"`) {
+				t.Errorf("%s manual=%v: %s", suffix, manual, got)
+			}
+		}
 	}
 }

@@ -274,6 +274,26 @@ func (s *Service) magpieProviderChanged(row *jsonx.Object) {
 	if !IsMagpieProviderRow(row) {
 		return
 	}
+	s.NotifyMagpieChanged()
+}
+
+// ForwardMagpieChanges runs instead of the Go clock when Node owns refreshes.
+// Keep bridge I/O outside the writer's lock; Node alone owns the one-second delay.
+func (s *Service) ForwardMagpieChanges(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.magpieChanged():
+			if err := s.Bridge.MagpieChanged(ctx); err != nil && ctx.Err() == nil {
+				log.Print("[ProviderModels] Could not notify Node of a Magpie write")
+			}
+		}
+	}
+}
+
+// NotifyMagpieChanged coalesces configuration writes only, never catalog commits.
+func (s *Service) NotifyMagpieChanged() {
 	select {
 	case s.magpieChanged() <- struct{}{}:
 	default:
@@ -345,7 +365,7 @@ func (g *GatewayLimits) refreshProvider(ctx context.Context, db *sql.DB, p *json
 	key, _ := p.Val("apiKey").(string)
 	h := gatewayRequestHeaders(p, PrimaryAPIKey(key), base)
 	id, _ := p.Val("id").(string)
-	f := &netFetcher{DB: g.Service.DB, Cancelable: true, ResolveSystemProxy: g.ResolveSystemProxy}
+	f := &netFetcher{Catalog: true, DB: g.Service.DB, Cancelable: true, ResolveSystemProxy: g.ResolveSystemProxy}
 	for _, u := range gatewayModelsURLs(typ, base) {
 		items, ok := g.fetchItems(ctx, f, u, h)
 		if !ok {

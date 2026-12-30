@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -22,11 +23,11 @@ import (
 // it to Node.
 
 func (s *Service) acpFetchInGo() bool {
-	return s.ACPDiscover != nil && os.Getenv("ALMA_NODE_ACP_FETCH") != "1"
+	return os.Getenv("ALMA_NODE_ACP_FETCH") != "1"
 }
 
 // fetchACP is fetchProviderModels' case 'acp'.
-func (s *Service) fetchACP(ctx context.Context, db *sql.DB, row *jsonx.Object) ([]fetched, *early, error) {
+func (s *Service) fetchACP(ctx context.Context, db *sql.DB, row, lp *jsonx.Object) ([]fetched, *early, error) {
 	if !jsonx.Truthy(row.Val("acpCommand")) {
 		return nil, &early{400, errorBody("ACP command is required for ACP providers")}, nil
 	}
@@ -39,21 +40,24 @@ func (s *Service) fetchACP(ctx context.Context, db *sql.DB, row *jsonx.Object) (
 		return nil, nil, httpx.DeferBecause("acp linked provider id")
 	}
 	if linkedID != "" && (acpCommand == "claude-code-acp" || acpCommand == "codex-acp") {
-		lp, err := providerByID(ctx, db, linkedID)
-		if err != nil {
-			return nil, nil, httpx.DeferBecause("provider row")
+		if lp == nil || lp.Val("enabled") != true {
+			return nil, &early{400, errorBody("Linked provider unavailable")}, nil
 		}
-		if lp != nil && jsonx.Truthy(lp.Val("apiKey")) {
-			list, ok, err := s.acpLinkedModels(ctx, acpCommand, lp)
-			if err != nil {
-				return nil, nil, err
-			}
-			if ok {
-				return uniqueFetched(list), nil, nil
-			}
+		list, ok, err := s.acpLinkedModels(ctx, acpCommand, lp)
+		if err != nil {
+			return nil, nil, err
+		}
+		if ok {
+			return uniqueFetched(list), nil, nil
+		}
+		// A vendor CLI defaults to its own API. Never pass another vendor's key to it.
+		if !(acpCommand == "claude-code-acp" && lp.Val("type") == "anthropic" || acpCommand == "codex-acp" && lp.Val("type") == "openai") {
+			return nil, &early{502, errorBody("Cannot list models for this linked provider")}, nil
 		}
 	}
-
+	if s.ACPDiscover == nil {
+		return nil, nil, httpx.DeferBecause("provider type acp")
+	}
 	run, ok := s.ACPDiscover(ctx, db, row)
 	if !ok {
 		return nil, nil, httpx.DeferBecause("acp launch")
@@ -69,87 +73,80 @@ func (s *Service) fetchACP(ctx context.Context, db *sql.DB, row *jsonx.Object) (
 	return uniqueFetched(list), nil, nil
 }
 
-// acpLinkedModels lists the linked provider's models: ok false falls back
-// to the agent (no URL for the type, a failed request, an answer Node's
-// mapping would throw on).
-func (s *Service) acpLinkedModels(ctx context.Context, acpCommand string, lp *jsonx.Object) ([]fetched, bool, error) {
-	key, ok := lp.Val("apiKey").(string)
-	if !ok {
-		return nil, false, httpx.DeferBecause("acp linked key")
-	}
+// A linked catalog write changes only availableModels, not the source of an ACP request.
+func linkedRevision(row *jsonx.Object) string {
+	config := row.Clone()
+	config.Delete("availableModels")
+	return jsonx.MarshalString(config)
+}
+
+// Resolve by provider, never by agent. Unknown types and missing custom bases have no trusted destination.
+func linkedCatalogRequest(cmd string, lp *jsonx.Object) ([]string, []header, error) {
+	key, _ := lp.Val("apiKey").(string)
 	base, ok := stringOrFalsy(lp.Val("baseURL"))
-	if !ok || !isASCII(base) {
-		return nil, false, httpx.DeferBecause("acp linked baseURL")
+	if !ok || !isASCII(base) || len(SplitAPIKeys(key)) != 1 || (cmd != "claude-code-acp" && cmd != "codex-acp") {
+		return nil, nil, nil
 	}
-	or := func(def string) string {
-		if base != "" {
-			return base
+	if base != "" {
+		base = strings.TrimRight(strings.TrimSpace(base), "/")
+		if _, valid := parseFetchURL(base); !valid {
+			return nil, nil, nil
 		}
-		return def
 	}
-	ltype, _ := lp.Val("type").(string)
-	bearer := []header{{"Authorization", "Bearer " + key}}
-	anthropic := []header{{"x-api-key", key}, {"anthropic-version", "2023-06-01"}}
-	var url string
-	var h []header
+	h := bearer(key)
+	switch lp.Val("type") {
+	case "openai":
+		return gatewayCatalogRequest(lp, key, cmp.Or(base, "https://api.openai.com/v1"))
+	case "custom":
+		if base == "" {
+			return nil, nil, nil
+		}
+		return gatewayCatalogRequest(lp, key, base)
+	case "anthropic":
+		if cmd != "claude-code-acp" {
+			return nil, nil, nil
+		}
+		base = cmp.Or(base, "https://api.anthropic.com")
+		if !strings.HasSuffix(base, "/v1") {
+			base += "/v1"
+		}
+		h = anthropicHeaders(key)
+	case "kimi-coding-plan":
+		if cmd != "claude-code-acp" {
+			return nil, nil, nil
+		}
+		base = cmp.Or(base, "https://api.kimi.com/coding/v1")
+	case "moonshot":
+		base = cmp.Or(base, "https://api.moonshot.cn/v1")
+	case "volcengine":
+		base = cmp.Or(base, "https://ark.cn-beijing.volces.com/api/v3")
+	case "deepseek":
+		base = cmp.Or(base, "https://api.deepseek.com")
+	case "openrouter":
+		return gatewayCatalogRequest(lp, key, openRouterCatalogBase(base))
+	case "aihubmix":
+		base = AihubmixOpenAIBase(base)
+		h = append(h, header{"APP-Code", "OJQA1051"})
+	default:
+		return nil, nil, nil
+	}
+	return []string{base + "/models"}, h, nil
+}
+
+// Both timer and manual reads use the same destinations. Only the latter may launch a native agent.
+func (s *Service) acpLinkedModels(ctx context.Context, acpCommand string, lp *jsonx.Object) ([]fetched, bool, error) {
+	urls, h, err := linkedCatalogRequest(acpCommand, lp)
+	if err != nil || len(urls) == 0 {
+		return nil, false, err
+	}
 	claude := acpCommand == "claude-code-acp"
-	if ltype == "openrouter" {
-		url, h = openRouterCatalogBase(base)+"/models", bearer
-	} else if claude {
-		h = bearer
-		switch ltype {
-		case "anthropic":
-			url, h = or("https://api.anthropic.com")+"/v1/models", anthropic
-		case "moonshot":
-			if b := or("https://api.moonshot.ai/v1"); strings.HasSuffix(b, "/v1") {
-				url = b + "/models"
-			} else {
-				url = b + "/v1/models"
-			}
-		case "volcengine":
-			url = or("https://ark.cn-beijing.volces.com/api/v3") + "/models"
-		case "kimi-coding-plan":
-			url, h = or("https://api.kimi.com/coding/v1")+"/models", anthropic
-		case "aihubmix":
-			url = AihubmixOpenAIBase(base) + "/models"
-		case "openai":
-			url = or("https://api.openai.com/v1") + "/models"
-		case "deepseek":
-			url = or("https://api.deepseek.com") + "/models"
-		case "azure":
-			url = ""
-		case "custom":
-			if base != "" {
-				url = base + "/models"
-			}
-		default:
-			url, h = or("https://api.anthropic.com")+"/v1/models", append(anthropic, bearer...)
+	var res *fetchResult
+	for _, u := range urls {
+		res, err = s.get(ctx, u, h)
+		if err != nil || res.ok() {
+			break
 		}
-	} else {
-		var b string
-		switch ltype {
-		case "aihubmix":
-			b = AihubmixOpenAIBase(base)
-		case "deepseek":
-			b = or("https://api.deepseek.com")
-		case "azure", "custom":
-			b = base
-		case "moonshot":
-			b = or("https://api.moonshot.cn/v1")
-		case "volcengine":
-			b = or("https://ark.cn-beijing.volces.com/api/v3")
-		default:
-			b = or("https://api.openai.com/v1")
-		}
-		if b != "" { // "/models" alone is no URL: the fetch throws
-			url = b + "/models"
-		}
-		h = bearer
 	}
-	if url == "" {
-		return nil, false, nil
-	}
-	res, err := s.get(ctx, url, h)
 	if err != nil {
 		var th *thrown
 		if errors.As(err, &th) {

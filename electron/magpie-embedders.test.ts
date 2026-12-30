@@ -35,7 +35,7 @@ describe('fetchMagpieEmbedders', () => {
     it('asks Magpie for the models it embeds with, and nobody else', async () => {
         networkFetch.mockResolvedValue(answer([image, small, gemini]));
         const got = await fetchMagpieEmbedders({ id: 'magpie' }, [chat], url, { a: 'b' }, caps);
-        expect(networkFetch).toHaveBeenCalledWith(`${url}?kind=embedding`, { headers: { a: 'b' } });
+        expect(networkFetch).toHaveBeenCalledWith(`${url}?kind=embedding`, { headers: { a: 'b' }, redirect: 'manual' });
         expect(got).toEqual([
             { id: small.id, name: small.magpie_label, capabilities: { streaming: true, embedding: true, contextWindow: 8191 } },
             { id: gemini.id, name: gemini.magpie_label, capabilities: { streaming: true, embedding: true } },

@@ -138,6 +138,13 @@ func (c *Client) ProviderModelsWritten(ctx context.Context, forget []string) err
 	return c.post(ctx, "/__alma_go/providers-written", b)
 }
 
+// MagpieChanged hands configuration writes to the Node clock without sending provider data.
+func (c *Client) MagpieChanged(ctx context.Context) error {
+	body := jsonx.NewObject()
+	body.Set("magpieChanged", true)
+	return c.post(ctx, "/__alma_go/providers-written", body)
+}
+
 // SecretsWritten tells Node the Go server changed the secrets table (B52):
 // secretsService drops its decrypted-value cache.
 func (c *Client) SecretsWritten(ctx context.Context) error {

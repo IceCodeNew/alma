@@ -10,7 +10,7 @@
 import type { StoredProviderModel } from './database-schema';
 import { applyGatewayModelHints, embeds, gatewayModelName, hasGatewayModelId, isMagpieItem, isMagpieProvider } from './gateway-model-hints';
 import type { ModelCapabilities } from './model-capabilities';
-import { networkFetch } from './network';
+import { createCatalogFetch, readCatalogItems } from './catalog-http';
 
 type GatewayProvider = { id?: string | null; baseURL?: string | null; apiKey?: string | null; availableModels?: unknown };
 type EmbeddingItem = { id: string; kind: 'embedding' } & Record<string, unknown>;
@@ -50,19 +50,13 @@ export async function fetchMagpieEmbedders(
     listUrl: string,
     headers: Record<string, string>,
     capabilitiesOf: (modelId: string) => Promise<ModelCapabilities>,
-    signal?: AbortSignal
+    catalogFetch = createCatalogFetch()
 ): Promise<Array<{ id: string; name: string; capabilities: ModelCapabilities }>> {
     if (!listedByMagpie(provider, chatItems)) return [];
     let items: EmbeddingItem[] = [];
     try {
-        const response = await networkFetch(embeddingListUrl(listUrl), { headers, signal });
-        if (response.ok && response.status !== 206) {
-            const body = (await response.json()) as { data?: unknown; has_more?: boolean; nextPageToken?: string } | null;
-            // Validate the whole supplement before filtering out chat and image models.
-            if (!body?.has_more && !body?.nextPageToken && Array.isArray(body?.data) && body.data.every(hasGatewayModelId)) {
-                items = embeddingItems(body.data);
-            }
-        }
+        const response = await catalogFetch(embeddingListUrl(listUrl), { headers });
+        if (response.ok) items = embeddingItems(await readCatalogItems(response));
     } catch {
         // the chat models are here all the same
     }

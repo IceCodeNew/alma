@@ -161,8 +161,11 @@ func (s *Service) openRouterCatalog(ctx context.Context, baseURL string, h []hea
 		if g.err != nil {
 			return nil, false, g.err
 		}
-		if s.catalogOnly && !validRouterList(g.list) {
-			return nil, false, errDefer
+		if !validRouterList(g.list) {
+			if s.catalogOnly {
+				return nil, false, errDefer
+			}
+			s.preview = true
 		}
 		if g.list != nil {
 			catalogs = append(catalogs, g.list)
@@ -182,31 +185,9 @@ func (s *Service) openRouterCatalog(ctx context.Context, baseURL string, h []hea
 
 // fetchOpenRouter is the 'openrouter' case.
 func (s *Service) fetchOpenRouter(ctx context.Context, row *jsonx.Object, apiKey, baseURL string) ([]fetched, error) {
-	hdr := jsonx.NewObject()
-	hdr.Set("Authorization", "Bearer "+apiKey)
-	hdr.Set("Content-Type", "application/json")
-	if raw, _ := row.Val("customHeaders").(string); raw != "" {
-		if v, err := jsonx.Parse([]byte(raw)); err == nil {
-			switch ch := v.(type) {
-			case nil, float64, bool:
-			case *jsonx.Object:
-				for _, k := range ch.Keys() {
-					v, ok := ch.Val(k).(string)
-					if !ok {
-						return nil, errDefer // undici's String() of the value
-					}
-					hdr.Set(k, v)
-				}
-			default:
-				return nil, errDefer // a string or an array spreads its indexes
-			}
-		} else {
-			log.Printf("[OpenRouter] Ignoring invalid custom headers")
-		}
-	}
-	h := make([]header, 0, hdr.Len())
-	for _, k := range hdr.Keys() {
-		h = append(h, header{k, hdr.Val(k).(string)})
+	_, h, err := gatewayCatalogRequest(row, apiKey, openRouterCatalogBase(baseURL))
+	if err != nil {
+		return nil, err
 	}
 
 	models, ok, err := s.openRouterCatalog(ctx, baseURL, h)

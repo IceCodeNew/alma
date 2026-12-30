@@ -191,7 +191,9 @@ function extractPreferredModelId(task: TaskRecord): string | undefined {
 }
 
 function getPreferredACPModelId(provider: Provider, task: TaskRecord): string {
-    return extractPreferredModelId(task) || provider.models?.[0] || provider.availableModels?.[0]?.id || 'default';
+    const first = provider.availableModels?.[0];
+    // Linked HTTP discovery is not a user selection. Manual Fetch restores ordinary first-row behavior.
+    return extractPreferredModelId(task) || provider.models?.[0] || (provider.acpApiProviderId && first?.acpFallbackModelId) || first?.id || 'default';
 }
 
 /** The task's explicit model when it is on an enabled ACP provider: that agent takes the whole task. */

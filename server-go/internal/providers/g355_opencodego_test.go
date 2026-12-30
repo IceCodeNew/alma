@@ -15,6 +15,7 @@ import (
 // capability lookup by protocol, and the error answers.
 func TestG355OpenCodeGoFetch(t *testing.T) {
 	r := newRig(t)
+	damaged := `,null,["x"],{"id":7}`
 	r.up.handle = func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path != "/go/v1/models" {
 			w.WriteHeader(404)
@@ -26,14 +27,21 @@ func TestG355OpenCodeGoFetch(t *testing.T) {
 			`{"id":"","model_id":"qwen3-max","display_name":"  ","reasoning":false},` +
 			`{"modelId":"gpt-5.5","context_length":400000,"attachment":false,"capabilities":{"vision":true,"reasoning":true}},` +
 			`{"id":"gemini-3-pro","provider":{"npm":"@AI-SDK/Anthropic"}},` +
-			`{"id":"minimax-m3","api":{"url":"https://example.invalid/v1/chat/completions"}},` +
-			`null,["x"],{"id":7}]}`))
+			`{"id":"minimax-m3","api":{"url":"https://example.invalid/v1/chat/completions"}}` + damaged + `]}`))
 	}
 	r.insert(t, map[string]any{"id": "ocg", "type": "opencode-go", "apiKey": "ocg-k", "baseURL": r.url + "/go/v1//",
 		"availableModels": `[{"id":"kimi-k3","name":"old","providerOptions":{"x":1}},{"id":"mine","isManual":true,"apiFormat":"anthropic"}]`})
 	code, o := r.fetchModels(t, "ocg")
 	if code != 200 || jsonx.MarshalString(o.Val("data")) != `["kimi-k3","qwen3-max","gpt-5.5","gemini-3-pro","minimax-m3","mine"]` {
 		t.Fatalf("fetch: %d %s", code, jsonx.MarshalString(o))
+	}
+	if got := r.stored(t, "ocg"); strings.Contains(got, "qwen3-max") {
+		t.Fatal("mixed preview replaced the stored list")
+	}
+	r.up.take()
+	damaged = ""
+	if code, _ := r.fetchModels(t, "ocg"); code != 200 {
+		t.Fatal(code)
 	}
 	stored := r.stored(t, "ocg")
 	for _, want := range []string{

@@ -269,7 +269,16 @@ func TestFetchCustomFallsBackWithWarning(t *testing.T) {
 	if len(q) != 2 || q[0].URL.Path != "/api/models" || q[1].URL.Path != "/api/v1/models" {
 		t.Fatalf("candidates: %d", len(q))
 	}
+	if got := r.stored(t, "cu"); got != `[{"id":"man","name":"Manual","isManual":true,"capabilityOverrides":{"vision":true}},{"id":"old"},{"id":""}]` {
+		t.Fatalf("a preview changed storage: %s", got)
+	}
 	// Re-fetched models keep the stored overrides.
+	r.up.handle = func(w http.ResponseWriter, req *http.Request) {
+		w.Write([]byte(`{"data":[{"id":"man"},{"id":"old"}]}`))
+	}
+	r.fetchModels(t, "cu")
+	r.up.take()
+	r.up.handle = func(w http.ResponseWriter, req *http.Request) { w.WriteHeader(404) }
 	if got := r.stored(t, "cu"); got != `[{"id":"man","name":"Manual","capabilities":{"auto":"custom:man"},"capabilityOverrides":{"vision":true},"isManual":true},{"id":"old","name":"old","capabilities":{"auto":"custom:old"}}]` {
 		t.Fatalf("stored: %s", got)
 	}

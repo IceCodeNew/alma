@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"sync"
 
 	"github.com/yetone/alma/server-go/internal/jsonx"
 )
@@ -61,15 +62,17 @@ func (g *GatewayLimits) syncCatalogs(ctx context.Context, magpieOnly bool) {
 		}
 	}
 	rows.Close()
+	var responses sync.Map
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return
 		}
-		g.syncCatalog(ctx, db, id, magpieOnly)
+		g.syncCatalog(ctx, db, id, magpieOnly, &responses)
 	}
 }
 
-func (g *GatewayLimits) syncCatalog(ctx context.Context, db *sql.DB, id string, magpieOnly bool) {
+// Only HTTP results are shared across a pass. Each target owns its deadline, snapshot and commit.
+func (g *GatewayLimits) syncCatalog(ctx context.Context, db *sql.DB, id string, magpieOnly bool, responses *sync.Map) {
 	s := g.Service
 	release := s.claimFetch(ctx, id, false)
 	if release == nil {
@@ -88,7 +91,7 @@ func (g *GatewayLimits) syncCatalog(ctx context.Context, db *sql.DB, id string, 
 	}
 	// Only the reader differs from a manual fetch: cancel network work on
 	// shutdown and reject synthetic lists. Writes use the shared service.
-	reader := &Service{Caps: s.Caps, catalogOnly: true, fetch: &netFetcher{
+	reader := &Service{Caps: s.Caps, catalogOnly: true, responses: responses, fetch: &netFetcher{Catalog: true,
 		DB: s.DB, Cancelable: true, ResolveSystemProxy: g.ResolveSystemProxy,
 	}}
 	list, linked := reader.liveCatalog(ctx, db, row)
@@ -101,12 +104,35 @@ func (g *GatewayLimits) syncCatalog(ctx context.Context, db *sql.DB, id string, 
 		}
 	}
 	next := mergeCatalog(row, existing, list)
+	if enabled, _ := row.Val("models").([]any); linked != nil && len(enabled) == 0 {
+		preserveACPFallback(row, next)
+	}
 	if jsonx.Equal(jsonx.Marshal(next), jsonx.Marshal(row.Val("availableModels"))) {
 		return
 	}
 	if updated, err := s.storeAvailable(ctx, db, row, next, linked); err == nil && updated != nil {
 		s.broadcast("provider_updated", updated)
 	}
+}
+
+// With no enabled IDs the coder uses the first ACP row or "default". An automatic
+// refresh can discover models, but only manual Fetch may replace that fallback.
+func preserveACPFallback(row *jsonx.Object, next []any) {
+	previous := "default"
+	if old, _ := row.Val("availableModels").([]any); len(old) > 0 {
+		if id, ok := firstTruthy(propOf(old[0], "acpFallbackModelId"), propOf(old[0], "id")).(string); ok && id != "" {
+			previous = id
+		}
+	}
+	for i, m := range next {
+		if propOf(m, "id") == previous {
+			copy(next[1:i+1], next[:i])
+			next[0] = m
+			return
+		}
+	}
+	// Do not fabricate a selectable model for a missing fallback.
+	next[0].(*jsonx.Object).Set("acpFallbackModelId", previous)
 }
 
 func (s *Service) liveCatalog(ctx context.Context, db *sql.DB, row *jsonx.Object) ([]fetched, *jsonx.Object) {
@@ -144,19 +170,6 @@ func (s *Service) linkedCatalog(ctx context.Context, db *sql.DB, row *jsonx.Obje
 	}
 	linked, err := providerByID(ctx, db, link)
 	if err != nil || linked == nil || linked.Val("enabled") != true {
-		return nil, nil
-	}
-	key, _ := linked.Val("apiKey").(string)
-	if len(SplitAPIKeys(key)) != 1 {
-		return nil, nil
-	}
-	switch linked.Val("type") {
-	case "openai", "custom", "deepseek", "moonshot", "volcengine", "aihubmix", "openrouter":
-	case "anthropic", "kimi-coding-plan":
-		if cmd != "claude-code-acp" {
-			return nil, nil
-		}
-	default:
 		return nil, nil
 	}
 	list, ok, err := s.acpLinkedModels(ctx, cmd, linked)

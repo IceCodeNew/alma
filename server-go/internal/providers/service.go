@@ -82,6 +82,8 @@ type Service struct {
 	changedOnce sync.Once // changedCh: magpieChanged
 	changedCh   chan struct{}
 	fetch       *netFetcher
+	preview     bool                     // set only on a manual request's private reader
+	responses   *sync.Map                // shared by HTTP readers in one scheduled pass
 	catalogOnly bool                     // background HTTP reader: never substitute manual fallback lists
 	fetching    map[string]chan struct{} // guarded by mu
 }
@@ -102,7 +104,7 @@ func (s *Service) Register(r *router.Registry) {
 		}
 	}
 	s.Channel.OnUpstreamReconnect = s.Resync
-	s.fetch = &netFetcher{DB: s.DB, ResolveSystemProxy: s.ResolveSystemProxy}
+	s.fetch = &netFetcher{Catalog: true, DB: s.DB, ResolveSystemProxy: s.ResolveSystemProxy}
 	s.enabled = r.Enabled(Group)
 
 	r.Handle(http.MethodGet, "/api/providers", Group, false, s.List)

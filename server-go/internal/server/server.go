@@ -240,6 +240,7 @@ type Server struct {
 	acpRow        func(context.Context, string) *jsonx.Object
 	Providers     *providers.Service
 	catalogSyncGo bool
+	catalogs      sync.WaitGroup
 	Caps          *modelcaps.Catalog
 	MCP           *mcpclient.Manager // nil while Node owns the MCP connections
 	Poppy         *poppy.Service
@@ -506,6 +507,8 @@ func New(cfg Config) *Server {
 		cfg.Child.Env = groupChildEnv(cfg.Child.Env, s.Registry, threadshttp.Group, threadshttp.WorktreeCleanupEnv)
 	}
 	cfg.Child.Env, s.catalogSyncGo = providerSyncOwner(cfg.Child.Env, s.Registry)
+	// Catalog ownership is independent of whether Go serves WebSockets without an upstream.
+	cfg.Child.Env = urlChildEnv(cfg.Child.Env, s.Registry, providers.Group, "ALMA_GO_CATALOG_URL", cfg.PublicPort)
 	cfg.Child.Env = groupChildEnv(cfg.Child.Env, s.Registry, threads.Group, "ALMA_GO_DB_READS") // Node's page cache shrinks
 	cfg.Child.Env, s.goTurns = turnsChildEnv(cfg.Child.Env, s.Registry)
 	cfg.Child.Env = threadshttp.UserSaveChildEnv(cfg.Child.Env, s.goTurns) // S4a
@@ -2637,6 +2640,13 @@ func (s *Server) settingsChannel() *wshub.Channel {
 func (s *Server) syncBroadcast(channel string, msg []byte) bool {
 	var ch *wshub.Channel
 	switch channel {
+	case "magpie-changed":
+		// A connector write is not a client frame. Never echo a refresh back to the writer.
+		if !s.catalogSyncGo || s.Providers == nil {
+			return false
+		}
+		s.Providers.NotifyMagpieChanged()
+		return true
 	case "settings":
 		ch = s.settingsChannel()
 		if ch != nil {
@@ -3046,29 +3056,38 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 		}()
 	}
-	if s.catalogSyncGo {
-		go (&providers.GatewayLimits{Service: s.Providers, ResolveSystemProxy: s.systemProxy}).Run(ctx, s.goReady)
-	}
 	// The Node child stops side by side with the Go services (it is bounded
 	// by its StopTimeout): a quit is over in the time Node's own shutdown
 	// takes, not in the sum of every stop.
 	s.startSelfUpdateGo() // G182
 	childCtx, stopChild := context.WithCancel(ctx)
 	defer stopChild()
+	if s.catalogSyncGo {
+		s.catalogs.Go(func() {
+			(&providers.GatewayLimits{Service: s.Providers, ResolveSystemProxy: s.systemProxy}).Run(childCtx, s.goReady)
+		})
+	} else if s.Registry.Enabled(providers.Group) {
+		s.catalogs.Go(func() { s.Providers.ForwardMagpieChanges(childCtx) })
+	}
 	childErr := make(chan error, 1)
 	go func() { childErr <- s.Child.Run(childCtx) }()
 	var err error
+	var exited, relaunch bool
 	select {
 	case err = <-childErr:
-		s.stopServices(shutdownBudget)
+		exited = true
 	case <-ctx.Done():
-		s.stopServices(shutdownBudget)
-		err = <-childErr
 	case <-s.su.relaunch: // G182: a new version is in place; the launcher starts it
-		stopChild()
-		s.stopServices(shutdownBudget)
-		<-childErr
-		err = nodechild.ErrRelaunch
+		relaunch = true
+	}
+	// Child exit and relaunch leave the parent context live. Join the database reader before close.
+	stopChild()
+	s.stopServices(shutdownBudget)
+	if !exited {
+		err = <-childErr
+	}
+	if relaunch {
+		return nodechild.ErrRelaunch
 	}
 	return err
 }
@@ -3205,6 +3224,7 @@ func (s *Server) stopServices(budget time.Duration) {
 	if s.Archive != nil {
 		stop("archiver", s.Archive.Stop, s.Archive.Wait) // a pass's reads end before the database closes
 	}
+	stop("provider catalogs", s.catalogs.Wait)
 	if s.UsageMig != nil {
 		stop("usage migration", s.UsageMig.Wait) // a migration stops at its next batch once ctx ends
 	}

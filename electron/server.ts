@@ -500,14 +500,7 @@ import {
     acpCatalogCapabilities,
     type ModelCapabilities,
 } from './model-capabilities';
-import {
-    fetchOpenRouterModelCatalog,
-    getOpenRouterApiCapabilities,
-    buildOpenRouterImageRequest,
-    linkedOpenRouterModelsRequest,
-    openRouterCatalogBase,
-    openRouterImageResponseToDataUrl,
-} from './openrouter-images';
+import { fetchOpenRouterModelCatalog, getOpenRouterApiCapabilities, buildOpenRouterImageRequest, openRouterImageResponseToDataUrl } from './openrouter-images';
 import { isImageModelForPicker, pickAutoImageModel } from './image-model-selection';
 import { IMAGEN_MODEL_NAME_RE, isImageOnlyModelName } from './image-model-name';
 import { claudeCodeAutoCompactWindow, isClaudeCodeAcp, withClaudeCodeCompactWindow } from './acp-context-window';
@@ -586,14 +579,15 @@ import { getProviderTypeById, getAIModelByProviderId, getUnifiedProvider } from 
 import { withUsageTracking } from './usage-tracking';
 import { goCallSession, runInLlmSession } from './llm-session';
 import { setHerdrCallRelay } from './herdr/client';
+import { isDeepStrictEqual } from 'node:util';
+import { createCatalogFetch, readCatalog, readCatalogItems, type CatalogResponses } from './catalog-http';
+import { catalogRevision, enabledCatalogIds, fetchLinkedCatalog, gatewayCatalogRequest } from './provider-catalog';
 import { embedderOf, fetchMagpieEmbedders, storedEmbeds } from './magpie-embedders';
 import {
     applyGatewayModelHints,
     firstOfEachId,
-    gatewayListHeaders,
     gatewayModelApiFormat,
     gatewayModelName,
-    hasGatewayModelId,
     isMagpieProvider,
     resolveCustomApiFormat,
 } from './gateway-model-hints';
@@ -3689,7 +3683,7 @@ delete process.env.ALMA_GO_SETTINGS_WS_URL;
 delete process.env.ALMA_GO_PROVIDERS_WS_URL;
 let goSyncQueue: Promise<void> = Promise.resolve();
 let goSyncPending = 0;
-function goSyncBroadcast(base: string, channel: 'settings' | 'providers', message: string): void {
+function goSyncBroadcast(base: string, channel: 'settings' | 'providers' | 'magpie-changed', message: string): void {
     goSyncPending++;
     goSyncQueue = goSyncQueue
         .then(async () => {
@@ -4145,6 +4139,14 @@ delete process.env.ALMA_GO_USAGE_MIGRATION;
 // The Go parent owns the complete catalog clock, including while this child sleeps.
 const GO_GATEWAY_LIMITS = !!GO_BRIDGE_SECRET && process.env.ALMA_GO_GATEWAY_LIMITS === '1';
 delete process.env.ALMA_GO_GATEWAY_LIMITS;
+const GO_CATALOG_URL = GO_GATEWAY_LIMITS && process.env.ALMA_GO_CATALOG_URL;
+delete process.env.ALMA_GO_CATALOG_URL;
+
+// Only configuration writes trigger the clock. Catalog broadcasts must not schedule another read.
+function catalogConfigurationChanged(provider: Provider) {
+    if (GO_CATALOG_URL && isMagpieProvider(provider)) goSyncBroadcast(GO_CATALOG_URL, 'magpie-changed', '{}');
+    else providerModelSyncChanged(provider.id);
+}
 // B76: the Go server runs the memory sleep cycle (routes + daily scheduler).
 const GO_MEMORY_SLEEP = !!(GO_BRIDGE_SECRET && process.env.ALMA_GO_MEMORY_SLEEP);
 delete process.env.ALMA_GO_MEMORY_SLEEP;
@@ -4382,23 +4384,6 @@ function storedGitPrefs(row?: { settingsData: string }) {
     }
 }
 
-function openAIListHeaders(provider: Provider): Record<string, string> {
-    return {
-        'Content-Type': 'application/json',
-        ...gatewayListHeaders(provider),
-        ...(provider.baseURL && provider.customHeaders ? JSON.parse(provider.customHeaders) : {}),
-        ...(provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {}),
-    };
-}
-
-// Never send a linked provider's key to an agent's default endpoint.
-function canSyncLinkedCatalog(command: string, linked: Provider | undefined): boolean {
-    if (!linked?.enabled || hasMultipleApiKeys(linked.apiKey)) return false;
-    if (command !== 'codex-acp' && command !== 'claude-code-acp') return false;
-    if (linked.type === 'anthropic' || linked.type === 'kimi-coding-plan') return command === 'claude-code-acp';
-    return ['openai', 'custom', 'deepseek', 'moonshot', 'volcengine', 'aihubmix', 'openrouter'].includes(linked.type);
-}
-
 // Gateway declarations outrank stored hints, which outrank local guesses.
 function gatewayCatalogBase(provider: Provider, type: string) {
     const saved = catalogById(provider.availableModels || [], provider.type);
@@ -4423,14 +4408,9 @@ async function readGatewayCatalog(
     response: Response,
     listUrl: string,
     headers: Record<string, string>,
-    background: boolean,
-    signal?: AbortSignal
+    catalogFetch: typeof fetch
 ): Promise<ModelWithCapabilities[]> {
-    const data = await readCatalog(response, background);
-    const items: Array<{ id?: unknown }> = Array.isArray(data.data) ? data.data : [];
-    const valid = items.filter(hasGatewayModelId);
-    if (background && (!valid.length || valid.length !== items.length)) return [];
-
+    const valid = await readCatalogItems(response);
     const type = provider.type === 'openai' ? 'openai' : provider.apiFormat === 'anthropic' ? 'anthropic' : 'custom';
     const capabilitiesOf = gatewayCatalogBase(provider, type);
     const magpie = isMagpieProvider(provider);
@@ -4445,13 +4425,7 @@ async function readGatewayCatalog(
             };
         })
     );
-    return [...models, ...(await fetchMagpieEmbedders(provider, items, listUrl, headers, capabilitiesOf, signal))];
-}
-
-async function readCatalog(response: Response, background: boolean) {
-    const data = await response.json();
-    if (background && (response.status === 206 || data?.has_more || data?.nextPageToken)) throw new Error('Incomplete model catalog');
-    return data;
+    return [...models, ...(await fetchMagpieEmbedders(provider, valid, listUrl, headers, capabilitiesOf, catalogFetch))];
 }
 
 export class APIServer {
@@ -11443,6 +11417,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 const updated = databaseService.updateProvider(magpie.id, updates);
                 if (updated) {
                     this.broadcastProviderSync('provider_updated', updated);
+                    catalogConfigurationChanged(updated);
                     return res.status(201).json(publicProvider(updated));
                 }
             }
@@ -11474,7 +11449,7 @@ Write it in the same language as the user's message (or the agent's reply if the
 
             // Broadcast provider creation to all connected clients
             this.broadcastProviderSync('provider_created', newProvider);
-            providerModelSyncChanged(newProvider.id);
+            catalogConfigurationChanged(newProvider);
 
             res.status(201).json(publicProvider(newProvider));
         } catch (error) {
@@ -11533,7 +11508,7 @@ Write it in the same language as the user's message (or the agent's reply if the
 
             // Broadcast provider update to all connected clients
             this.broadcastProviderSync('provider_updated', updatedProvider);
-            providerModelSyncChanged(updatedProvider.id);
+            catalogConfigurationChanged(updatedProvider);
 
             res.json(publicProvider(updatedProvider));
         } catch (error) {
@@ -12276,10 +12251,9 @@ Write it in the same language as the user's message (or the agent's reply if the
         return withProviderModelSyncLock(providerId, () => this.fetchProviderModelsUnlocked(providerId, res));
     }
 
-    private async fetchProviderModelsUnlocked(providerId: string, res?: express.Response, snapshot?: Provider, signal?: AbortSignal) {
+    private async fetchProviderModelsUnlocked(providerId: string, res?: express.Response, snapshot?: Provider, catalogFetch = createCatalogFetch()) {
         try {
             const background = !res;
-            const catalogFetch: typeof networkFetch = signal ? (url, init) => networkFetch(url, { ...init, signal }) : networkFetch;
 
             // Check if this is a plugin provider
             if (providerRegistry.isPluginProvider(providerId)) {
@@ -12350,17 +12324,22 @@ Write it in the same language as the user's message (or the agent's reply if the
             // Set when live fetching failed and we silently fell back to stored/manual
             // models — surfaced to the UI so "Fetch did nothing" has an explanation.
             let fetchWarning: string | undefined;
+            let preview = false;
+            const linkedProvider = provider.acpApiProviderId ? databaseService.getProviderByIdFromDatabaseOnly(provider.acpApiProviderId) : undefined;
+            const revision = catalogRevision(provider, linkedProvider);
 
             switch (provider.type) {
                 case 'openai': {
-                    const baseURL = (provider.baseURL || 'https://api.openai.com/v1').replace(/\/+$/, '');
                     const isCustomBaseURL = !!provider.baseURL;
                     try {
-                        const listHeaders = openAIListHeaders(provider);
-                        const response = await catalogFetch(`${baseURL}/models`, { headers: listHeaders });
+                        const {
+                            urls: [listUrl],
+                            headers: listHeaders,
+                        } = gatewayCatalogRequest(provider);
+                        const response = await catalogFetch(listUrl, { headers: listHeaders });
 
                         if (response.ok) {
-                            modelsWithCapabilities = await readGatewayCatalog(provider, response, `${baseURL}/models`, listHeaders, background, signal);
+                            modelsWithCapabilities = await readGatewayCatalog(provider, response, listUrl, listHeaders, catalogFetch);
                         } else {
                             const errorText = await response.text().catch(() => response.statusText);
                             // If using custom base URL, return error instead of fallback
@@ -12374,6 +12353,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }
                     } catch (error) {
                         if (background) return [];
+                        preview = true;
                         console.error('Error fetching OpenAI models:', error);
                         // If using custom base URL, return error instead of fallback
                         if (isCustomBaseURL) {
@@ -12406,7 +12386,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         });
 
                         if (response.ok) {
-                            const data = await readCatalog(response, background);
+                            const data = await readCatalog(response);
                             const modelIds = data.data?.map((model: { id: string }) => model.id) || [];
                             modelsWithCapabilities = await Promise.all(
                                 modelIds.map(async (id: string) => ({
@@ -12428,6 +12408,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }
                     } catch (error) {
                         if (background) return [];
+                        preview = true;
                         console.error('Error fetching Anthropic models:', error);
                         // If using custom base URL, return error instead of fallback
                         if (isCustomBaseURL) {
@@ -12475,7 +12456,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             },
                         });
                         if (response.ok) {
-                            const data = await readCatalog(response, background);
+                            const data = await readCatalog(response);
                             // Google API returns more detailed model info
                             interface GoogleModel {
                                 name: string;
@@ -12513,6 +12494,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }
                     } catch (error) {
                         if (background) return [];
+                        preview = true;
                         console.error('Error fetching Google models:', error);
                         // If using custom base URL, return error instead of fallback
                         if (isCustomBaseURL) {
@@ -12544,7 +12526,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         });
 
                         if (response.ok) {
-                            const data = await readCatalog(response, background);
+                            const data = await readCatalog(response);
                             // The authenticated legacy endpoint determines which models
                             // this API key may use. Decorate that list with AIHubMix's
                             // detailed catalog instead of guessing capabilities from IDs.
@@ -12568,6 +12550,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }
                     } catch (error) {
                         if (background) return [];
+                        preview = true;
                         console.error('Error fetching AiHubMix models:', error);
                         const fallbackModels = ['gpt-4o-mini', 'gpt-4o', 'claude-3-5-sonnet-20241022', 'gemini-1.5-pro', 'deepseek-chat'];
                         modelsWithCapabilities = await Promise.all(
@@ -12582,25 +12565,10 @@ Write it in the same language as the user's message (or the agent's reply if the
                 }
                 case 'openrouter': {
                     try {
-                        let customHeaders: Record<string, string> = {};
-                        if (provider.customHeaders) {
-                            try {
-                                customHeaders = JSON.parse(provider.customHeaders) as Record<string, string>;
-                            } catch (error) {
-                                console.warn('[OpenRouter] Ignoring invalid custom headers:', error);
-                            }
-                        }
-                        const { models, warnings } = await fetchOpenRouterModelCatalog(
-                            catalogFetch,
-                            provider.baseURL,
-                            {
-                                Authorization: `Bearer ${provider.apiKey}`,
-                                'Content-Type': 'application/json',
-                                ...customHeaders,
-                            },
-                            background
-                        );
+                        const { headers } = gatewayCatalogRequest(provider);
+                        const { models, warnings } = await fetchOpenRouterModelCatalog(catalogFetch, provider.baseURL, headers, background);
                         if (warnings.length > 0) {
+                            preview = true;
                             console.warn(`[OpenRouter] Partial model catalog: ${warnings.join('; ')}`);
                         }
                         modelsWithCapabilities = await Promise.all(
@@ -12615,6 +12583,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         );
                     } catch (error) {
                         if (background) return [];
+                        preview = true;
                         console.error('Error fetching OpenRouter models:', error);
                         const fallbackModels = ['openai/gpt-4o-mini', 'openai/gpt-4o', 'anthropic/claude-3.5-sonnet', 'google/gemini-pro-1.5'];
                         modelsWithCapabilities = await Promise.all(
@@ -12638,7 +12607,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         });
 
                         if (response.ok) {
-                            const data = await readCatalog(response, background);
+                            const data = await readCatalog(response);
                             const modelIds = data.data?.map((model: { id: string }) => model.id) || [];
                             modelsWithCapabilities = await Promise.all(
                                 modelIds.map(async (id: string) => ({
@@ -12652,6 +12621,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }
                     } catch (error) {
                         if (background) return [];
+                        preview = true;
                         console.error('Error fetching DeepSeek models:', error);
                         // Fallback to known models if API call fails
                         const fallbackModels = ['deepseek-flash', 'deepseek-v4-pro'];
@@ -12675,7 +12645,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     });
 
                     if (response.ok) {
-                        const data = await readCatalog(response, background);
+                        const data = await readCatalog(response);
                         const modelIds = data.data?.map((model: { id: string }) => model.id) || [];
                         modelsWithCapabilities = await Promise.all(
                             modelIds.map(async (id: string) => ({
@@ -12703,7 +12673,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     });
 
                     if (volcengineResponse.ok) {
-                        const data = await readCatalog(volcengineResponse, background);
+                        const data = await readCatalog(volcengineResponse);
                         const modelIds = data.data?.map((model: { id: string }) => model.id) || [];
                         modelsWithCapabilities = await Promise.all(
                             modelIds.map(async (id: string) => {
@@ -12736,7 +12706,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         });
 
                         if (response.ok) {
-                            const data = await readCatalog(response, background);
+                            const data = await readCatalog(response);
                             const modelIds = data.data?.map((model: { id: string }) => model.id) || [];
                             modelsWithCapabilities = await Promise.all(
                                 modelIds.map(async (id: string) => ({
@@ -12750,6 +12720,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }
                     } catch (error) {
                         if (background) return [];
+                        preview = true;
                         console.error('Error fetching Z.AI Coding Plan models:', error);
                         // Fallback to known GLM models if API call fails
                         const fallbackModels = ['glm-4.7', 'glm-4.6', 'glm-4.5'];
@@ -12793,7 +12764,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         if (!response.ok) {
                             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                         }
-                        const data = await readCatalog(response, background);
+                        const data = await readCatalog(response);
                         const items: KimiModel[] = data.data || [];
                         modelsWithCapabilities = items.map(m => ({
                             id: m.id,
@@ -12802,6 +12773,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }));
                     } catch (error) {
                         if (background) return [];
+                        preview = true;
                         console.error('Error fetching Kimi Coding Plan models:', error);
                         // Fallback to the unified "always-latest" alias if /models call fails
                         // (e.g. inactive membership). Kimi routes all legacy IDs to this anyway.
@@ -12833,7 +12805,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         });
                     }
 
-                    const catalog = parseOpenCodeGoModels(await readCatalog(response, background), background);
+                    const catalog = parseOpenCodeGoModels(await readCatalog(response), true);
                     if (catalog.length === 0) {
                         return res?.status(502).json({ error: 'OpenCode Go returned an empty or unsupported model catalog' });
                     }
@@ -12910,14 +12882,6 @@ Write it in the same language as the user's message (or the agent's reply if the
                     break;
                 }
                 case 'custom': {
-                    let customHeadersObj: Record<string, string> | undefined;
-                    if (provider.customHeaders) {
-                        try {
-                            customHeadersObj = JSON.parse(provider.customHeaders);
-                        } catch (e) {
-                            console.error('Failed to parse custom headers:', e);
-                        }
-                    }
                     if (!provider.baseURL) {
                         return res?.status(400).json({ error: 'Base URL is required for custom providers' });
                     }
@@ -12925,31 +12889,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                     // Custom/OpenAI-compatible providers often do not implement /models.
                     // Treat model listing as optional: if it fails, return stored manual models instead of erroring.
                     try {
-                        // Gateways (e.g. Bedrock access gateways, LiteLLM) mount the API surface
-                        // under varying prefixes, so `${baseURL}/models` alone is a bad assumption:
-                        // normalize trailing slashes and also try the conventional /v1/models.
-                        const customBase = provider.baseURL.trim().replace(/\/+$/, '');
-                        // An API key pasted into Base URL made fetch say "Failed to parse URL from sk-…",
-                        // putting the key on screen (Discord: Kevin): say what is wrong without echoing it.
-                        if (!/^https?:\/\//i.test(customBase)) {
-                            throw new Error('the Base URL must start with http:// or https:// — check that the API key was not pasted into it');
-                        }
-                        const candidateUrls = [`${customBase}/models`];
-                        if (!/\/v\d+[a-z]*$/i.test(customBase)) {
-                            candidateUrls.push(`${customBase}/v1/models`);
-                        }
-                        // Anthropic-format providers authenticate with x-api-key, not Bearer.
-                        const authHeaders: Record<string, string> =
-                            provider.apiFormat === 'anthropic'
-                                ? { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' }
-                                : { Authorization: `Bearer ${provider.apiKey}` };
-
-                        const listHeaders = {
-                            ...authHeaders,
-                            'Content-Type': 'application/json',
-                            ...gatewayListHeaders(provider),
-                            ...customHeadersObj,
-                        };
+                        const { urls: candidateUrls, headers: listHeaders } = gatewayCatalogRequest(provider);
                         let response: Awaited<ReturnType<typeof catalogFetch>> | undefined;
                         let listUrl = '';
                         for (const url of candidateUrls) {
@@ -12960,13 +12900,14 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }
 
                         if (response?.ok) {
-                            modelsWithCapabilities = await readGatewayCatalog(provider, response, listUrl, listHeaders, background, signal);
+                            modelsWithCapabilities = await readGatewayCatalog(provider, response, listUrl, listHeaders, catalogFetch);
                         } else {
                             // Fall through to stored models fallback below
                             throw new Error(response ? `HTTP ${response.status}: ${response.statusText}` : 'no response');
                         }
                     } catch (error) {
                         if (background) return [];
+                        preview = true;
                         console.warn('[Models] Error fetching custom provider models, falling back to stored models:', error);
                         fetchWarning = `Could not list models from the provider (${error instanceof Error ? error.message : String(error)}). Showing previously stored models — add model names manually if the list is incomplete.`;
 
@@ -13003,7 +12944,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         });
 
                         if (response.ok) {
-                            const data = await readCatalog(response, background);
+                            const data = await readCatalog(response);
                             const modelIds = data.data?.map((model: { id: string }) => model.id) || [];
                             modelsWithCapabilities = await Promise.all(
                                 modelIds.map(async (id: string) => ({
@@ -13021,6 +12962,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         }
                     } catch (error) {
                         if (background) return [];
+                        preview = true;
                         console.error('Error fetching Ollama models:', error);
                         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
                         return res?.status(500).json({
@@ -13047,7 +12989,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                                 headers: { 'x-api-key': provider.apiKey, 'anthropic-version': '2023-06-01' },
                             });
                             if (response.ok) {
-                                const data = await readCatalog(response, background);
+                                const data = await readCatalog(response);
                                 const modelIds = data.data?.map((m: { id: string }) => m.id) || [];
                                 modelsWithCapabilities = await Promise.all(
                                     modelIds.map(async (id: string) => ({ id, name: id, capabilities: await getModelCapabilitiesForApi(id, 'anthropic') }))
@@ -13055,6 +12997,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             }
                         } catch {
                             if (background) return [];
+                            preview = true;
                             const fallback = ['claude-sonnet-4-20250514', 'claude-opus-4-20250918', 'claude-3-5-haiku-20241022'];
                             modelsWithCapabilities = await Promise.all(
                                 fallback.map(async id => ({ id, name: id, capabilities: await getModelCapabilitiesForApi(id, 'anthropic') }))
@@ -13065,7 +13008,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         try {
                             const response = await catalogFetch(`${provider.baseURL}/models?key=${provider.apiKey}`);
                             if (response.ok) {
-                                const data = await readCatalog(response, background);
+                                const data = await readCatalog(response);
                                 const modelIds = (data.models || []).map((m: { name: string }) => m.name.replace('models/', ''));
                                 modelsWithCapabilities = await Promise.all(
                                     modelIds.map(async (id: string) => ({ id, name: id, capabilities: await getModelCapabilitiesForApi(id, 'google') }))
@@ -13081,7 +13024,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                                 headers: { Authorization: `Bearer ${provider.apiKey}`, 'Content-Type': 'application/json' },
                             });
                             if (response.ok) {
-                                const data = await readCatalog(response, background);
+                                const data = await readCatalog(response);
                                 const modelIds = data.data?.map((m: { id: string }) => m.id) || [];
                                 modelsWithCapabilities = await Promise.all(
                                     modelIds.map(async (id: string) => ({ id, name: id, capabilities: await getModelCapabilitiesForApi(id, 'openai') }))
@@ -13089,6 +13032,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             }
                         } catch {
                             if (background) return [];
+                            preview = true;
                             const fallback = ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo'];
                             modelsWithCapabilities = await Promise.all(
                                 fallback.map(async id => ({ id, name: id, capabilities: await getModelCapabilitiesForApi(id, 'openai') }))
@@ -13107,189 +13051,20 @@ Write it in the same language as the user's message (or the agent's reply if the
                         `[ACP] Fetching models for provider: ${provider.name}, acpCommand: ${provider.acpCommand}, acpApiProviderId: ${provider.acpApiProviderId || 'none'}`
                     );
 
-                    // If an external API provider is configured, fetch models from that provider instead
-                    if (provider.acpApiProviderId) {
-                        const linkedProvider = databaseService.getProviderByIdFromDatabaseOnly(provider.acpApiProviderId);
-                        if (background && !canSyncLinkedCatalog(provider.acpCommand, linkedProvider)) return [];
-                        if (linkedProvider && linkedProvider.apiKey) {
-                            console.log(`[ACP] Fetching models from linked provider: ${linkedProvider.name} (${linkedProvider.type})`);
-
-                            // Determine how to fetch models based on ACP command type
-                            if (provider.acpCommand === 'claude-code-acp') {
-                                // Claude Code ACP uses Anthropic-compatible API
-                                // For model listing, use the appropriate API based on provider type
-                                let modelsApiURL: string;
-                                let headers: Record<string, string>;
-
-                                switch (linkedProvider.type) {
-                                    case 'anthropic':
-                                        // Anthropic has a models endpoint
-                                        modelsApiURL = (linkedProvider.baseURL || 'https://api.anthropic.com') + '/v1/models';
-                                        headers = {
-                                            'x-api-key': linkedProvider.apiKey,
-                                            'anthropic-version': '2023-06-01',
-                                        };
-                                        break;
-                                    case 'openrouter':
-                                        ({ url: modelsApiURL, headers } = linkedOpenRouterModelsRequest(linkedProvider));
-                                        break;
-                                    case 'moonshot': {
-                                        // Moonshot uses OpenAI-compatible API for model listing
-                                        // baseURL is typically https://api.moonshot.cn/v1 or https://api.moonshot.ai/v1
-                                        const moonshotBaseURL = linkedProvider.baseURL || 'https://api.moonshot.ai/v1';
-                                        // Ensure we append /models correctly (baseURL may or may not end with /v1)
-                                        modelsApiURL = moonshotBaseURL.endsWith('/v1') ? `${moonshotBaseURL}/models` : `${moonshotBaseURL}/v1/models`;
-                                        headers = {
-                                            Authorization: `Bearer ${linkedProvider.apiKey}`,
-                                        };
-                                        break;
-                                    }
-                                    case 'volcengine': {
-                                        const volcengineBaseURL = linkedProvider.baseURL || 'https://ark.cn-beijing.volces.com/api/v3';
-                                        modelsApiURL = `${volcengineBaseURL}/models`;
-                                        headers = {
-                                            Authorization: `Bearer ${linkedProvider.apiKey}`,
-                                        };
-                                        break;
-                                    }
-                                    case 'kimi-coding-plan':
-                                        // Kimi Coding Plan uses Anthropic-compatible models endpoint
-                                        modelsApiURL = (linkedProvider.baseURL || 'https://api.kimi.com/coding/v1') + '/models';
-                                        headers = {
-                                            'x-api-key': linkedProvider.apiKey,
-                                            'anthropic-version': '2023-06-01',
-                                        };
-                                        break;
-                                    case 'aihubmix':
-                                        // AiHubMix uses OpenAI-compatible API for model listing
-                                        modelsApiURL = resolveAihubmixOpenAIBaseURL(linkedProvider.baseURL) + '/models';
-                                        headers = {
-                                            Authorization: `Bearer ${linkedProvider.apiKey}`,
-                                        };
-                                        break;
-                                    case 'openai':
-                                        // OpenAI models endpoint
-                                        modelsApiURL = (linkedProvider.baseURL || 'https://api.openai.com/v1') + '/models';
-                                        headers = {
-                                            Authorization: `Bearer ${linkedProvider.apiKey}`,
-                                        };
-                                        break;
-                                    case 'deepseek':
-                                        // DeepSeek uses OpenAI-compatible API
-                                        modelsApiURL = (linkedProvider.baseURL || 'https://api.deepseek.com') + '/models';
-                                        headers = {
-                                            Authorization: `Bearer ${linkedProvider.apiKey}`,
-                                        };
-                                        break;
-                                    case 'azure':
-                                        // Azure OpenAI - models endpoint varies by deployment
-                                        // For now, skip model fetching for Azure (use configured models)
-                                        modelsApiURL = '';
-                                        headers = {};
-                                        break;
-                                    case 'custom':
-                                        // Custom OpenAI-compatible provider
-                                        modelsApiURL = linkedProvider.baseURL ? `${linkedProvider.baseURL}/models` : '';
-                                        headers = {
-                                            Authorization: `Bearer ${linkedProvider.apiKey}`,
-                                        };
-                                        break;
-                                    default:
-                                        modelsApiURL = (linkedProvider.baseURL || 'https://api.anthropic.com') + '/v1/models';
-                                        headers = {
-                                            'x-api-key': linkedProvider.apiKey,
-                                            'anthropic-version': '2023-06-01',
-                                            Authorization: `Bearer ${linkedProvider.apiKey}`,
-                                        };
-                                }
-
-                                try {
-                                    if (!modelsApiURL) {
-                                        // Skip to ACP discovery
-                                        throw new Error('No models API URL configured');
-                                    }
-                                    const response = await catalogFetch(modelsApiURL, { headers });
-
-                                    if (response.ok) {
-                                        const data = await readCatalog(response, background);
-                                        const models = data.data || data.models || [];
-                                        modelsWithCapabilities = models.map((m: any) => ({
-                                            id: m.id || m.name,
-                                            name: gatewayModelName(m, m.id || m.name),
-                                            capabilities: {
-                                                vision: m.id?.includes('vision') || false,
-                                                streaming: true,
-                                                functionCalling: true,
-                                            },
-                                        }));
-                                        console.log(`[ACP] Fetched ${modelsWithCapabilities.length} models from ${linkedProvider.name}`);
-                                        break;
-                                    } else {
-                                        console.warn(`[ACP] Linked catalog unavailable (HTTP ${response.status})`);
-                                    }
-                                } catch {
-                                    console.warn('[ACP] Could not read the linked catalog');
-                                }
-                            } else if (provider.acpCommand === 'codex-acp') {
-                                // Codex ACP uses OpenAI-compatible API
-                                let openaiBaseURL: string;
-                                switch (linkedProvider.type) {
-                                    case 'openai':
-                                        openaiBaseURL = linkedProvider.baseURL || 'https://api.openai.com/v1';
-                                        break;
-                                    case 'openrouter':
-                                        openaiBaseURL = openRouterCatalogBase(linkedProvider.baseURL);
-                                        break;
-                                    case 'aihubmix':
-                                        openaiBaseURL = resolveAihubmixOpenAIBaseURL(linkedProvider.baseURL);
-                                        break;
-                                    case 'deepseek':
-                                        openaiBaseURL = linkedProvider.baseURL || 'https://api.deepseek.com';
-                                        break;
-                                    case 'azure':
-                                        openaiBaseURL = linkedProvider.baseURL || '';
-                                        break;
-                                    case 'moonshot':
-                                        openaiBaseURL = linkedProvider.baseURL || 'https://api.moonshot.cn/v1';
-                                        break;
-                                    case 'volcengine':
-                                        openaiBaseURL = linkedProvider.baseURL || 'https://ark.cn-beijing.volces.com/api/v3';
-                                        break;
-                                    case 'custom':
-                                        openaiBaseURL = linkedProvider.baseURL || '';
-                                        break;
-                                    default:
-                                        openaiBaseURL = linkedProvider.baseURL || 'https://api.openai.com/v1';
-                                }
-
-                                try {
-                                    const response = await catalogFetch(`${openaiBaseURL}/models`, {
-                                        headers: {
-                                            Authorization: `Bearer ${linkedProvider.apiKey}`,
-                                        },
-                                    });
-
-                                    if (response.ok) {
-                                        const data = await readCatalog(response, background);
-                                        const models = data.data || data.models || [];
-                                        modelsWithCapabilities = models.map((m: any) => ({
-                                            id: m.id || m.name,
-                                            name: m.id || m.name,
-                                            capabilities: {
-                                                streaming: true,
-                                                functionCalling: true,
-                                            },
-                                        }));
-                                        console.log(`[ACP] Fetched ${modelsWithCapabilities.length} models from ${linkedProvider.name}`);
-                                        break;
-                                    } else {
-                                        console.warn(`[ACP] Linked catalog unavailable (HTTP ${response.status})`);
-                                    }
-                                } catch {
-                                    console.warn('[ACP] Could not read the linked catalog');
-                                }
+                    if (provider.acpApiProviderId && ['claude-code-acp', 'codex-acp'].includes(provider.acpCommand)) {
+                        if (!linkedProvider?.enabled) return res?.status(400).json({ error: 'Linked provider unavailable' });
+                        try {
+                            const models = await fetchLinkedCatalog(provider.acpCommand, linkedProvider, catalogFetch);
+                            if (models) {
+                                modelsWithCapabilities = models;
+                                break;
                             }
+                        } catch {
+                            if (background) return [];
                         }
+                        // An agent launch would send the key to its own default host. Only native credentials may fall back.
+                        const native = provider.acpCommand === 'claude-code-acp' ? 'anthropic' : 'openai';
+                        if (linkedProvider.type !== native) return res?.status(502).json({ error: 'Cannot list models for this linked provider' });
                     }
 
                     // Never start a configured command on a timer, even if the linked HTTP request failed.
@@ -13311,7 +13086,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         if (provider.acpCommand === 'claude-code-acp') {
                             // Claude Code ACP handles auth externally via env vars - don't pass authMethodId
                             if (provider.acpApiProviderId) {
-                                const linkedProv = databaseService.getProviderByIdFromDatabaseOnly(provider.acpApiProviderId);
+                                const linkedProv = linkedProvider;
                                 if (linkedProv?.apiKey) {
                                     (acpDiscoverOptions as unknown as Record<string, unknown>).env = {
                                         ANTHROPIC_AUTH_TOKEN: linkedProv.apiKey,
@@ -13322,7 +13097,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         } else if (provider.acpCommand === 'codex-acp') {
                             // A linked provider's key goes along with the launch (codexKeyLaunch).
                             if (provider.acpApiProviderId) {
-                                const linkedProv = databaseService.getProviderByIdFromDatabaseOnly(provider.acpApiProviderId);
+                                const linkedProv = linkedProvider;
                                 if (linkedProv?.apiKey) {
                                     (acpDiscoverOptions as unknown as Record<string, unknown>).authMethodId = 'openai-api-key';
                                     (acpDiscoverOptions as unknown as Record<string, unknown>).env = {
@@ -13616,15 +13391,18 @@ Write it in the same language as the user's message (or the agent's reply if the
             }
 
             const mergedModelsToStore = mergeProviderModelCatalog(provider.availableModels || [], modelsWithCapabilities, provider.type, probedAcpModelIds);
-            const updatedProvider = databaseService.writeTransaction(() => {
-                const current = databaseService.getProviderByIdFromDatabaseOnly(providerId);
-                if (JSON.stringify(current) !== JSON.stringify(provider)) return undefined;
-                return databaseService.updateProviderAvailableModels(providerId, mergedModelsToStore);
-            });
-            if (!updatedProvider) return res.status(409).json({ error: 'Provider changed during fetch. Fetch models again.' });
-
-            // Broadcast provider update
-            this.broadcastProviderSync('provider_updated', updatedProvider);
+            // A manual fallback is a preview, not authority to replace a complete catalog.
+            if (!preview && !fetchWarning && modelsWithCapabilities.length && modelsWithCapabilities.every(m => typeof m.id === 'string' && m.id.trim())) {
+                const updatedProvider = databaseService.writeTransaction(() => {
+                    const current = databaseService.getProviderByIdFromDatabaseOnly(providerId);
+                    const linked = current?.acpApiProviderId ? databaseService.getProviderByIdFromDatabaseOnly(current.acpApiProviderId) : undefined;
+                    if (catalogRevision(current, linked) !== revision) return undefined;
+                    if (isDeepStrictEqual(current?.availableModels, JSON.parse(JSON.stringify(mergedModelsToStore)))) return true;
+                    return databaseService.updateProviderAvailableModels(providerId, mergedModelsToStore);
+                });
+                if (!updatedProvider) return res.status(409).json({ error: 'Provider changed during fetch. Fetch models again.' });
+                if (updatedProvider !== true) this.broadcastProviderSync('provider_updated', updatedProvider);
+            }
 
             // Build a map of auto-detected capabilities from the fetched models for response
             const autoDetectedCapsMap = new Map(modelsWithCapabilities.map(m => [m.id, m.capabilities]));
@@ -13666,16 +13444,16 @@ Write it in the same language as the user's message (or the agent's reply if the
         }
     }
 
-    private async syncProviderModelsInBackground(providerId: string, signal: AbortSignal): Promise<void> {
+    private async syncProviderModelsInBackground(providerId: string, signal: AbortSignal, responses?: CatalogResponses): Promise<void> {
         const shouldContinue = () => !signal.aborted;
         const readState = () => {
             const current = databaseService.getProviderByIdFromDatabaseOnly(providerId);
             if (!current?.enabled) return undefined;
             const linked = current.acpApiProviderId ? databaseService.getProviderByIdFromDatabaseOnly(current.acpApiProviderId) : undefined;
             // Neither backend bumps updatedAt when writing only the model list.
-            const revision = JSON.stringify([current, linked]);
+            const revision = catalogRevision(current, linked);
             return {
-                provider: { id: current.id, type: current.type, enabled: current.enabled, revision },
+                provider: { id: current.id, type: current.type, enabled: current.enabled, revision, keepFirst: !!linked && !current.models?.length },
                 existing: current.availableModels,
             };
         };
@@ -13688,9 +13466,10 @@ Write it in the same language as the user's message (or the agent's reply if the
                 const keys = provider.type === 'acp' ? [] : splitApiKeys(provider.apiKey);
                 const models: StoredProviderModel[] = [];
                 // The interactive multi-key fetch tolerates partial success. A timer must not.
+                const catalogFetch = createCatalogFetch(signal, responses);
                 for (const key of keys.length > 1 ? keys : [provider.apiKey]) {
                     if (!shouldContinue()) return [];
-                    const list = await this.fetchProviderModelsUnlocked(providerId, undefined, { ...provider, apiKey: key }, signal);
+                    const list = await this.fetchProviderModelsUnlocked(providerId, undefined, { ...provider, apiKey: key }, catalogFetch);
                     if (!Array.isArray(list) || !list.length) return [];
                     models.push(...list);
                 }
@@ -13820,7 +13599,7 @@ Write it in the same language as the user's message (or the agent's reply if the
 
             // Broadcast provider update to all connected clients
             this.broadcastProviderSync('provider_updated', updatedProvider);
-            providerModelSyncChanged(updatedProvider.id);
+            catalogConfigurationChanged(updatedProvider);
 
             res.json(publicProvider(updatedProvider));
         } catch (error) {
@@ -20928,6 +20707,16 @@ Write it in the same language as the user's message (or the agent's reply if the
         this.app.post('/__alma_go/providers-written', (req, res) => {
             if (!authorized(req)) return res.status(403).end();
             if (req.body?.usageStats === true) this.usageStatsCache = null;
+            // Go coalesces writes across Magpie rows. Only the local owner schedules them; never echo the kick.
+            if (req.body?.magpieChanged === true && !GO_GATEWAY_LIMITS) {
+                for (const { id } of enabledCatalogIds(databaseService)) {
+                    try {
+                        if (isMagpieProvider(databaseService.getProviderByIdFromDatabaseOnly(id))) providerModelSyncChanged(id);
+                    } catch {
+                        console.warn('[ProviderModels] Cannot read provider; skipping this refresh');
+                    }
+                }
+            }
             // The models whose options the user edited in Go's PUT
             // /api/providers/:id/models (as updateProviderModels does).
             if (Array.isArray(req.body?.forgetImageRejections)) {
@@ -37258,8 +37047,8 @@ ${memoryList}`;
                 // microtask (and IPC 'server-ready') fires without delay.
                 startProviderModelSync(
                     {
-                        listProviders: () => databaseService.getEnabledProviders(),
-                        syncProvider: (providerId, signal) => this.syncProviderModelsInBackground(providerId, signal),
+                        listProviders: () => enabledCatalogIds(databaseService).map(({ id }) => ({ id, enabled: true })),
+                        syncProvider: (providerId, signal, responses) => this.syncProviderModelsInBackground(providerId, signal, responses),
                     },
                     GO_GATEWAY_LIMITS
                 );

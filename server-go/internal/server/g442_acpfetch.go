@@ -19,7 +19,18 @@ func (s *Server) acpDiscoverGo(ctx context.Context, db *sql.DB, row *jsonx.Objec
 	if host == nil {
 		return nil, false
 	}
-	byID := func(ctx context.Context, id string) (*jsonx.Object, error) { return providers.ByID(ctx, db, id) }
+	// HTTP discovery can yield to a native CLI, but the link may have changed meanwhile.
+	byID := func(ctx context.Context, id string) (*jsonx.Object, error) {
+		lp, err := providers.ByID(ctx, db, id)
+		if err != nil || lp == nil || lp.Val("enabled") != true {
+			return nil, err
+		}
+		cmd := row.Val("acpCommand")
+		if cmd == "claude-code-acp" && lp.Val("type") == "anthropic" || cmd == "codex-acp" && lp.Val("type") == "openai" {
+			return lp, nil
+		}
+		return nil, nil
+	}
 	l, ok := acpLaunch(ctx, row, byID, acpPrepHost(), os.Getwd, true)
 	if !ok {
 		return nil, false

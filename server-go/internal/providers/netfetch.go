@@ -708,6 +708,8 @@ type netFetcher struct {
 	// Cancelable lets ctx abort the request and its retries (a caller's
 	// AbortSignal); by default Node does not abort on a client hang-up.
 	Cancelable bool
+	// Catalogs can carry credentials under arbitrary header names. Other network clients keep their own redirect policy.
+	Catalog bool
 	// Plain is a bare globalThis.fetch in Node's main process instead of
 	// networkFetch: GlobalProxyRoutingDispatcher gives it the same
 	// proxy / IPv4 / CA dispatcher, but there is no settings User-Agent,
@@ -957,6 +959,9 @@ func (f *netFetcher) Do(ctx context.Context, method, rawURL string, headers []he
 		return nil, err
 	}
 	client := &http.Client{Transport: tr, CheckRedirect: checkRedirect}
+	if f.Catalog {
+		client.CheckRedirect = checkCatalogRedirect
+	}
 	timeoutMs := jsClamp(s.TimeoutMs, 1000, 300000)
 	if f.Plain {
 		timeoutMs = 0 // none
@@ -1219,6 +1224,14 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 		req.Header.Del("Authorization")
 	}
 	return nil
+}
+
+// Reject the hop before the client can send tenant-specific headers, including on an HTTPS downgrade.
+func checkCatalogRedirect(req *http.Request, via []*http.Request) error {
+	if !sameOrigin(via[0].URL, req.URL) || req.URL.User != nil {
+		return http.ErrUseLastResponse
+	}
+	return checkRedirect(req, via)
 }
 
 func sameOrigin(a, b *url.URL) bool {

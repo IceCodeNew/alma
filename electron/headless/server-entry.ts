@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { HELP_TEXT, parseArgs, runPair, runStatus, runUnpair, runUpdate, type CliOptions } from './cli';
 import { dropStrayGoGates } from './go-gates';
 import { hardExit } from './hard-exit';
+import { stopProviderModelSync } from '../provider-model-sync';
 import { RELAUNCH_EXIT_CODE, setRelaunchHandler } from './self-update';
 
 // Mark as headless BEFORE any other imports
@@ -33,8 +34,13 @@ process.env.ALMA_HEADLESS = '1';
 // once, so our own children, whose stdin is not that pipe, don't inherit it.
 if (process.env.ALMA_STDIN_WATCHDOG === '1') {
     delete process.env.ALMA_STDIN_WATCHDOG;
-    process.stdin.on('end', () => hardExit(0));
-    process.stdin.on('error', () => hardExit(0));
+    // Parent loss bypasses the normal signal and relaunch handlers.
+    const parentGone = () => {
+        stopProviderModelSync();
+        hardExit(0);
+    };
+    process.stdin.on('end', parentGone);
+    process.stdin.on('error', parentGone);
     process.stdin.resume();
 }
 
@@ -124,6 +130,7 @@ async function serve(options: CliOptions) {
     const shutdown = async (code = 0) => {
         if (shuttingDown) return;
         shuttingDown = true;
+        stopProviderModelSync();
         console.log(code === RELAUNCH_EXIT_CODE ? '\n[alma-server] Restarting into the new version...' : '\n[alma-server] Shutting down...');
         // Both run side by side: the app kills this process 5 s after asking.
         // The Computer Use helper outlives a plain exit; left running, macOS

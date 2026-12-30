@@ -10,13 +10,23 @@ import {
     startProviderModelSync,
     stopProviderModelSync,
     syncProviderModelCatalog,
+    withProviderModelSyncLock,
 } from './provider-model-sync';
+import { fetchMagpieEmbedders } from './magpie-embedders';
 
 let server: Server;
 let baseUrl = '';
 
 beforeAll(async () => {
     server = createServer((req, res) => {
+        if (req.url?.endsWith('?kind=embedding')) {
+            const fault = req.url.split('/')[1];
+            const data: unknown[] = [{ id: 'new', kind: 'embedding' }];
+            if (fault === 'malformed') data.push({ kind: 'embedding' });
+            if (fault === 'partial') res.statusCode = 206;
+            res.end(JSON.stringify({ data, has_more: fault === 'more', nextPageToken: fault === 'token' ? 'next' : '' }));
+            return;
+        }
         if (req.url === '/tenant/v1/models') {
             res.setHeader('content-type', 'application/json');
             res.end(JSON.stringify({ path: req.url, authorized: req.headers.authorization === 'Bearer fixture' }));
@@ -63,6 +73,51 @@ afterEach(() => {
 });
 
 describe('provider model catalog sync', () => {
+    it.each(['partial', 'more', 'token', 'malformed', 'complete'])('keeps old embedders unless the list is complete: %s', async fault => {
+        const provider = { id: 'magpie', availableModels: [{ id: 'old', capabilities: { embedding: true } }] };
+        const models = await fetchMagpieEmbedders(provider, [], `${baseUrl}/${fault}/models`, {}, async () => ({
+            streaming: true,
+            vision: false,
+            functionCalling: false,
+        }));
+        expect(models.map(m => m.id)).toEqual([fault === 'complete' ? 'new' : 'old']);
+    });
+
+    it('keeps manual names and protocols when the provider starts listing the same ID', () => {
+        const manual = { id: 'm', name: 'Mine', apiFormat: 'anthropic' as const, isManual: true };
+        expect(mergeProviderModelCatalog([manual], [{ id: 'm', name: 'Default' }], 'custom')).toEqual([manual]);
+    });
+
+    it('allows a PUT while a background request is pending', async () => {
+        let start!: () => void;
+        let finish!: () => void;
+        const entered = new Promise<void>(resolve => {
+            start = resolve;
+        });
+        const release = new Promise<void>(resolve => {
+            finish = resolve;
+        });
+        let revision = 1;
+        const sync = syncProviderModelCatalog({
+            provider: { id: 'gw' },
+            getState: () => ({ provider: { id: 'gw', revision }, existing: [] }),
+            fetchModels: async () => {
+                start();
+                await release;
+                return [{ id: 'stale', name: 'Stale' }];
+            },
+            updateModels: () => true,
+        });
+        await entered;
+        const put = withProviderModelSyncLock('gw', async () => ++revision);
+        await new Promise(resolve => setImmediate(resolve));
+        const beforeResponse = revision;
+        finish();
+        await put;
+        expect(beforeResponse).toBe(2);
+        expect(await sync).toBe(false);
+    });
+
     it('sends the linked OpenRouter credential to the configured ACP catalog endpoint', async () => {
         const { url, headers } = linkedOpenRouterModelsRequest({ baseURL: `${baseUrl}/tenant/v1/`, apiKey: 'fixture' });
         expect(url).toBe(`${baseUrl}/tenant/v1/models`);

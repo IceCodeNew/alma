@@ -90,7 +90,7 @@ func hasMagpieItem(items []any) bool {
 // it stopped answering), the ones known from before stay.
 func (s *Service) withEmbedders(ctx context.Context, row *jsonx.Object, list []fetched, chat []*jsonx.Object, listURL string, h []header, typ string, magpie bool) ([]fetched, error) {
 	// Neither cached nor newly listed embedders prove that the primary catalog loaded.
-	if s.catalogOnly && len(list) == 0 {
+	if len(list) == 0 {
 		return nil, nil
 	}
 	for _, m := range chat {

@@ -1,3 +1,4 @@
+import type { CatalogResponses } from './catalog-http';
 import { isDeepStrictEqual } from 'node:util';
 import type { StoredProviderModel } from './database-schema';
 
@@ -8,7 +9,7 @@ export const PROVIDER_MODEL_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 /** Delay before an enabled provider changed notification is coalesced. */
 export const PROVIDER_MODEL_SYNC_CHANGED_DELAY_MS = 1_000;
 
-type SyncProvider = { id: string; type?: string; enabled?: boolean | null; revision?: string | number | null };
+type SyncProvider = { id: string; keepFirst?: boolean; type?: string; enabled?: boolean | null; revision?: string | number | null };
 
 type ProviderModelSyncState = {
     provider: SyncProvider;
@@ -20,7 +21,7 @@ type ModelCatalog = StoredProviderModel[];
 const providerLocks = new Map<string, Promise<void>>();
 let activeScheduler: ProviderModelSyncScheduler | undefined;
 
-/** Serialize manual and background work for one provider without blocking others. */
+/** Serialize manual work and background commits for one provider without blocking others. */
 export async function withProviderModelSyncLock<T>(providerId: string, work: () => Promise<T>): Promise<T> {
     const previous = providerLocks.get(providerId) ?? Promise.resolve();
     let release!: () => void;
@@ -89,7 +90,7 @@ function preserveProviderModelSettings(model: StoredProviderModel, previous: Sto
         ...(previous.extraBody !== undefined ? { extraBody: previous.extraBody } : {}),
         ...(previous.imageGenerationMode !== undefined ? { imageGenerationMode: previous.imageGenerationMode } : {}),
         ...(keepModelFormat(previous, type) ? { apiFormat: previous.apiFormat } : {}),
-        ...(previous.isManual ? { isManual: true, name: previous.name || model.name } : {}),
+        ...(previous.isManual ? { isManual: true, name: previous.name?.trim() ? previous.name : model.name } : {}),
     };
 }
 
@@ -99,7 +100,13 @@ function preserveProviderModelSettings(model: StoredProviderModel, previous: Sto
  * successful response also keeps omitted rows that contain user-authored state;
  * the next complete response can refresh their catalog metadata.
  */
-export function mergeProviderModelCatalog(existing: ModelCatalog, fetched: ModelCatalog, type?: string, probedAcpModelIds?: ReadonlySet<string>): ModelCatalog {
+export function mergeProviderModelCatalog(
+    existing: ModelCatalog,
+    fetched: ModelCatalog,
+    type?: string,
+    probedAcpModelIds?: ReadonlySet<string>,
+    keepFirst = false
+): ModelCatalog {
     const existingById = catalogById(existing, type);
     const fetchedIds = new Set(fetched.map(model => model.id));
     const next = fetched.map(model => {
@@ -121,7 +128,19 @@ export function mergeProviderModelCatalog(existing: ModelCatalog, fetched: Model
         return merged;
     });
     for (const model of existingById.values()) {
-        if (!fetchedIds.has(model.id) && hasProviderModelSettings(model, type)) next.push(model);
+        if (!fetchedIds.has(model.id) && hasProviderModelSettings(model, type)) {
+            // The fallback belongs to the catalog head, not to a retained manual model.
+            const { acpFallbackModelId: _fallback, ...retained } = model;
+            next.push(retained);
+        }
+    }
+    // agentExecutor uses the first available ACP model only when no model is enabled.
+    if (keepFirst && type === 'acp' && next.length) {
+        const previous = existing[0]?.acpFallbackModelId || existing[0]?.id || 'default';
+        const at = next.findIndex(model => model.id === previous);
+        if (at > 0) next.unshift(...next.splice(at, 1));
+        // Keep discovering models without inventing a selectable row for an absent fallback.
+        if (at < 0) next[0] = { ...next[0], acpFallbackModelId: previous };
     }
     return next;
 }
@@ -139,31 +158,24 @@ export async function syncProviderModelCatalog(input: {
     shouldContinue?: () => boolean;
 }): Promise<boolean> {
     if (input.provider.enabled === false || input.shouldContinue?.() === false) return false;
-    return withProviderModelSyncLock(input.provider.id, async () => {
-        try {
-            if (input.shouldContinue?.() === false) return false;
-            const readState = input.getState ?? (() => ({ provider: input.provider, existing: input.existing ?? [] }));
-            const initial = readState();
-            if (!initial || initial.provider.id !== input.provider.id || initial.provider.enabled === false) return false;
-
-            const fetched = await input.fetchModels(initial.provider);
-            if (fetched.length === 0 || input.shouldContinue?.() === false) return false;
-
-            // Re-read under the per-provider lock. This prevents a snapshot taken
-            // before a PUT from overwriting newer model settings or enabled IDs.
+    try {
+        const readState = input.getState ?? (() => ({ provider: input.provider, existing: input.existing ?? [] }));
+        const initial = readState();
+        if (!initial || initial.provider.id !== input.provider.id || initial.provider.enabled === false) return false;
+        // Network latency must not serialize PUTs or explicit fetches. The DB transaction repeats this check across processes.
+        const fetched = await input.fetchModels(initial.provider);
+        if (!fetched.length || input.shouldContinue?.() === false) return false;
+        return await withProviderModelSyncLock(input.provider.id, async () => {
             const current = readState();
             if (!current || current.provider.id !== input.provider.id || current.provider.enabled === false) return false;
-            if (current.provider.revision !== initial.provider.revision) return false;
-            if (input.shouldContinue?.() === false) return false;
-
-            const next = mergeProviderModelCatalog(current.existing, fetched, current.provider.type);
-            // Compare the persisted JSON, not key order or transient undefined fields.
-            if (isDeepStrictEqual(current.existing, JSON.parse(JSON.stringify(next)))) return false;
-            return input.updateModels(next, initial.provider) !== false;
-        } catch {
-            return false;
-        }
-    });
+            if (current.provider.revision !== initial.provider.revision || input.shouldContinue?.() === false) return false;
+            const models = mergeProviderModelCatalog(current.existing, fetched, current.provider.type, undefined, current.provider.keepFirst);
+            if (isDeepStrictEqual(current.existing, JSON.parse(JSON.stringify(models)))) return false;
+            return input.updateModels(models, initial.provider) !== false;
+        });
+    } catch {
+        return false;
+    }
 }
 
 export type ProviderModelSyncScheduler = {
@@ -175,7 +187,7 @@ export type ProviderModelSyncScheduler = {
 
 type SchedulerInput = {
     listProviders: () => SyncProvider[];
-    syncProvider: (providerId: string, signal: AbortSignal) => Promise<void>;
+    syncProvider: (providerId: string, signal: AbortSignal, responses: CatalogResponses) => Promise<void>;
     initialDelayMs?: number;
     intervalMs?: number;
     changedDelayMs?: number;
@@ -190,10 +202,11 @@ function scheduledProviders(input: SchedulerInput, changedId?: string) {
     }
 }
 
-async function refreshProvider(input: SchedulerInput, id: string, controller: AbortController) {
+// A stalled provider gets its own deadline; neither a timeout nor a failed read cancels siblings.
+async function refreshProvider(input: SchedulerInput, id: string, controller: AbortController, responses: CatalogResponses) {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
     try {
-        await input.syncProvider(id, signal);
+        await input.syncProvider(id, signal, responses);
     } catch {
         if (!signal.aborted) console.warn('[ProviderModels] Refresh failed; retrying on the next pass');
     }
@@ -207,32 +220,38 @@ export function createProviderModelSyncScheduler(input: SchedulerInput): Provide
     const running = new Map<string, AbortController>();
     const pending = new Set<string>();
 
-    async function runProvider(id: string, changed: boolean): Promise<void> {
+    async function runProvider(id: string, changed: boolean, responses: CatalogResponses): Promise<void> {
         if (running.has(id)) {
             if (changed) pending.add(id);
             return;
         }
         const controller = new AbortController();
         running.set(id, controller);
-        await refreshProvider(input, id, controller);
+        await refreshProvider(input, id, controller, responses);
         if (running.get(id) !== controller) return;
         running.delete(id);
-        if (pending.delete(id)) void runNow(id);
+        if (pending.delete(id)) schedule(id);
     }
 
     async function runNow(changedId?: string): Promise<void> {
         if (!started) return;
         const providers = scheduledProviders(input, changedId);
-        await Promise.all(providers.map(p => runProvider(p.id, changedId !== undefined)));
+        const responses: CatalogResponses = new Map();
+        await Promise.allSettled(providers.map(p => runProvider(p.id, changedId !== undefined, responses)));
+    }
+
+    // A detached timer cannot rely on a caller to handle enumeration errors.
+    function schedule(id?: string) {
+        void runNow(id).catch(() => console.warn('[ProviderModels] Cannot refresh providers; retrying on the next pass'));
     }
 
     return {
         start() {
             if (started) return;
             started = true;
-            initialTimer = setTimeout(() => void runNow(), input.initialDelayMs ?? PROVIDER_MODEL_SYNC_INITIAL_DELAY_MS);
+            initialTimer = setTimeout(() => schedule(), input.initialDelayMs ?? PROVIDER_MODEL_SYNC_INITIAL_DELAY_MS);
             initialTimer.unref?.();
-            intervalTimer = setInterval(() => void runNow(), input.intervalMs ?? PROVIDER_MODEL_SYNC_INTERVAL_MS);
+            intervalTimer = setInterval(() => schedule(), input.intervalMs ?? PROVIDER_MODEL_SYNC_INTERVAL_MS);
             intervalTimer.unref?.();
         },
         stop() {
@@ -251,7 +270,7 @@ export function createProviderModelSyncScheduler(input: SchedulerInput): Provide
             clearTimeout(changedTimers.get(id));
             const timer = setTimeout(() => {
                 changedTimers.delete(id);
-                void runNow(id);
+                schedule(id);
             }, input.changedDelayMs ?? PROVIDER_MODEL_SYNC_CHANGED_DELAY_MS);
             changedTimers.set(id, timer);
             timer.unref?.();

@@ -101,17 +101,10 @@ export async function fetchOpenRouterModelCatalog(
             }
             const body = (await response.json()) as { data?: OpenRouterCatalogModel[]; has_more?: boolean; nextPageToken?: string };
             const models = Array.isArray(body.data) ? body.data : [];
-            if (
-                requireComplete &&
-                (response.status === 206 ||
-                    body.has_more ||
-                    body.nextPageToken ||
-                    !models.length ||
-                    models.some(m => typeof m?.id !== 'string' || !m.id.trim()))
-            ) {
-                throw new Error(`${endpoint}: incomplete catalog`);
-            }
-            return models;
+            // Manual Fetch can preview a partial catalog, but its caller must know not to store it.
+            const incomplete =
+                response.status === 206 || body.has_more || body.nextPageToken || !models.length || models.some(m => typeof m?.id !== 'string' || !m.id.trim());
+            return { models, incomplete };
         })
     );
 
@@ -119,7 +112,8 @@ export async function fetchOpenRouterModelCatalog(
     const warnings: string[] = [];
     results.forEach((result, index) => {
         if (result.status === 'fulfilled') {
-            catalogs.push(result.value);
+            if (result.value.incomplete) warnings.push(`${endpoints[index]}: incomplete catalog`);
+            catalogs.push(result.value.models);
         } else {
             const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
             warnings.push(`${endpoints[index]} failed: ${reason}`);

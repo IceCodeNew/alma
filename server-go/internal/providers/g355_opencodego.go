@@ -256,7 +256,12 @@ func (s *Service) fetchOpenCodeGo(ctx context.Context, row *jsonx.Object, apiKey
 	if !ok {
 		return nil, "", nil, errDefer // the SyntaxError's V8 message
 	}
-	catalog := parseOpenCodeGoModels(data, s.catalogOnly)
+	catalog := parseOpenCodeGoModels(data, true)
+	if len(catalog) == 0 && !s.catalogOnly {
+		// The interactive preview may show usable rows, but they cannot replace the catalog.
+		s.preview = true
+		catalog = parseOpenCodeGoModels(data, false)
+	}
 	if len(catalog) == 0 {
 		return nil, "", &early{502, errorBody("OpenCode Go returned an empty or unsupported model catalog")}, nil
 	}
