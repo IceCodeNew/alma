@@ -442,7 +442,7 @@ func (t *turn) execNative(def nodebridge.TurnTool, input any, opts ai.ToolExecut
 		}
 	}
 	if raw, ok := o.v.(runScriptRaw); ok {
-		return t.cleanJSONInNode(ctx, name, input, json.RawMessage(raw), opts.ToolCallID, nil)
+		return t.cleanJSONInNode(ctx, name, input, json.RawMessage(raw), opts.ToolCallID, full)
 	}
 	c := &resultCleaner{tool: name, dir: t.p.OverflowDir, spill: md.Overflow, full: full}
 	cleaned := c.clean(o.v, mode)

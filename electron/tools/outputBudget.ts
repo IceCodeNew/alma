@@ -69,12 +69,14 @@ const fullOutputs = new WeakMap<object, Partial<Record<string, FullOutput>>>();
  * file it calls the full output, and it was saving the clipped text, so the
  * middle of a long log was in neither place (#1629).
  */
-export function keepFullOutput<T extends { stdout: string; stderr: string }>(result: T, full: { stdout: string; stderr: string }): T {
+export function keepFullOutput<T extends { stdout?: string; stderr?: string }>(result: T, full: { stdout?: string; stderr?: string }): T {
     const kept: Partial<Record<string, FullOutput>> = {};
     for (const stream of ['stdout', 'stderr'] as const) {
-        if (result[stream] === full[stream]) continue;
-        const archived = clipOutputForModel(full[stream], ARCHIVE_OUTPUT_LIMIT);
-        kept[stream] = { shown: result[stream], text: archived.text, elided: archived.elided };
+        const shown = result[stream];
+        const raw = full[stream];
+        if (typeof shown !== 'string' || typeof raw !== 'string' || shown === raw) continue;
+        const archived = clipOutputForModel(raw, ARCHIVE_OUTPUT_LIMIT);
+        kept[stream] = { shown, text: archived.text, elided: archived.elided };
     }
     if (kept.stdout || kept.stderr) fullOutputs.set(result, kept);
     return result;

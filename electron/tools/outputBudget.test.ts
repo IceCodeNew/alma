@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { ARCHIVE_OUTPUT_LIMIT, MODEL_OUTPUT_BUDGET, adoptFullOutput, bufferOverflowNotice, clipOutputForModel, fullOutputOf, keepFullOutput } from './outputBudget';
+import {
+    ARCHIVE_OUTPUT_LIMIT,
+    MODEL_OUTPUT_BUDGET,
+    adoptFullOutput,
+    bufferOverflowNotice,
+    clipOutputForModel,
+    fullOutputOf,
+    keepFullOutput,
+} from './outputBudget';
 
 describe('clipOutputForModel', () => {
     it('hands output that fits through untouched and calls it complete', () => {
@@ -73,6 +81,13 @@ describe('keepFullOutput', () => {
         const full = fullOutputOf(clipped('c'.repeat(ARCHIVE_OUTPUT_LIMIT + 1_000)), 'stdout');
         expect(full?.elided).toBe(1_000);
         expect(full?.text.length).toBeLessThan(ARCHIVE_OUTPUT_LIMIT + 1_000);
+    });
+
+    it('accepts optional streams such as run_script omitting stderr', () => {
+        const raw = 'x'.repeat(300_000);
+        const result = keepFullOutput({ stdout: raw.slice(0, 100), stderr: undefined }, { stdout: raw, stderr: undefined });
+        expect(fullOutputOf(result, 'stdout')).toMatchObject({ text: raw, elided: 0 });
+        expect(fullOutputOf(result, 'stderr')).toBeUndefined();
     });
 });
 

@@ -39,6 +39,20 @@ sed -n '/^#CT-SH$/,$p' "$2" >"$2.sh"
 exec /bin/sh "$2.sh"
 `)
 	t.Cleanup(func() { os.Remove(pgidLog) })
+	overflowDir := filepath.Join(sandbox, ".config", "alma", "tool-overflow")
+	clearRunScriptArchives := func() {
+		entries, err := os.ReadDir(overflowDir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "run_script-stdout-") {
+				_ = os.Remove(filepath.Join(overflowDir, e.Name()))
+			}
+		}
+	}
+	clearRunScriptArchives()
+	t.Cleanup(clearRunScriptArchives)
 	readFile := filepath.Join(sandbox, "ct-runscript.txt")
 	if err := os.WriteFile(readFile, []byte("alpha\nbeta\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -79,20 +93,16 @@ exec /bin/sh "$2.sh"
 	session := regexp.MustCompile(`ptc-\d+-[0-9a-f]{12}`)
 	duration := regexp.MustCompile(`(\\*"durationMs\\*":)\d+`)
 	spill := regexp.MustCompile(`saved to [^ "\\]*run_script-(stdout|stderr)-[0-9a-f]{12}\.\w+`)
-	// The hard cap's note carries the overflow path (<sandbox>/.config/alma/
-	// tool-overflow/…), so the big run's compacted counts move with the
-	// sandbox's length (mktemp -d: /var/folders/… on macOS, /tmp on Linux):
-	// they are written relative to it. What was cut moves with it twice: the
-	// note is in the text, and the marker's own path leaves less room for it.
+	// The compaction marker carries the overflow path (<sandbox>/.config/alma/
+	// tool-overflow/…), so what was cut moves once with the sandbox's length
+	// (mktemp -d: /var/folders/… on macOS, /tmp on Linux), while the archived
+	// 300,000-byte file itself stays constant.
 	home := len(sandbox)
-	counts := regexp.MustCompile(`(compacted |\(2 lines, )(\d+)( chars| bytes)`)
+	counts := regexp.MustCompile(`(compacted )(\d+)( chars)`)
 	norm := func(s string) string {
 		s = counts.ReplaceAllStringFunc(s, func(m string) string {
 			g := counts.FindStringSubmatch(m)
 			n, _ := strconv.Atoi(g[2])
-			if g[1] == "compacted " {
-				return g[1] + itoa(n-2*home) + "+2<home>" + g[3]
-			}
 			return g[1] + itoa(n-home) + "+<home>" + g[3]
 		})
 		s = strings.ReplaceAll(s, readFile, "<file>")
@@ -108,7 +118,7 @@ exec /bin/sh "$2.sh"
 		n := 0
 		s = as.ReplaceAllStringFunc(s, func(m string) string { n += len(m); return "<a…>" })
 		if n > 0 {
-			s += " a's: " + itoa(n+2*home) + "-2<home>"
+			s += " a's: " + itoa(n+home) + "-<home>"
 		}
 		return s
 	}
@@ -148,6 +158,23 @@ exec /bin/sh "$2.sh"
 		lines = append(lines, call.ID+" model: "+squash(norm(results[call.ID])), call.ID+" part: "+squash(norm(parts[call.ID])))
 	}
 	goldenCompare(t, "run-script-tools.golden.txt", lines)
+
+	// One full 300,000-byte archive on disk for call_rs_big (no double spill).
+	var archives []string
+	if entries, err := os.ReadDir(overflowDir); err == nil {
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "run_script-stdout-") {
+				archives = append(archives, e.Name())
+			}
+		}
+	}
+	if len(archives) != 1 {
+		t.Errorf("expected 1 run_script-stdout archive, got %d: %v", len(archives), archives)
+	} else if st, err := os.Stat(filepath.Join(overflowDir, archives[0])); err != nil {
+		t.Errorf("stat archive %s: %v", archives[0], err)
+	} else if st.Size() != 300_000 {
+		t.Errorf("archive %s: size=%d, want 300000", archives[0], st.Size())
+	}
 
 	// Who ran the sandbox.
 	b, _ := os.ReadFile(pgidLog)

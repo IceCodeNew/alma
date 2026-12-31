@@ -131,7 +131,7 @@ func runScriptDenialMessage(d toolapproval.Decision) string {
 }
 
 // runScriptPrepare checks what would send the call to Node before anything
-// is asked: no usable bun, a preview Go cannot cut, no overflow dir.
+// is asked: no usable bun or a preview Go cannot cut.
 //
 // why is a fixed phrase for the wake reason when the call is Node's (G436).
 func (t *turn) runScriptPrepare(ctx context.Context, in *jsjson.Object) (r runScriptInput, preview, why string) {
@@ -142,9 +142,6 @@ func (t *turn) runScriptPrepare(ctx context.Context, in *jsjson.Object) (r runSc
 	preview, ok = runScriptCodePreview(r.code)
 	if !ok {
 		return r, "", "code preview"
-	}
-	if t.p.NativeTools.Overflow && t.p.OverflowDir == "" {
-		return r, "", "no overflow dir" // hardCap's spill
 	}
 	p, err := t.r.Bun().Path(ctx)
 	if err != nil || p == "" || !filepath.IsAbs(p) {
@@ -237,7 +234,6 @@ func (t *turn) nativeRunScript(ctx context.Context, b PTCBridge, in *jsjson.Obje
 		}
 	}
 
-	c := &resultCleaner{tool: "run_script", dir: t.p.OverflowDir, spill: t.p.NativeTools.Overflow}
 	var buf bytes.Buffer
 	buf.WriteByte('{')
 	field := func(k string, raw []byte) {
@@ -250,9 +246,9 @@ func (t *turn) nativeRunScript(ctx context.Context, b PTCBridge, in *jsjson.Obje
 	}
 	success, _ := res.Val("success").(bool)
 	field("success", jsjson.MustMarshal(success))
-	field("stdout", runScriptHardCap(c, stdout, "stdout"))
+	field("stdout", runScriptHardCap(ctx, stdout, "stdout"))
 	if stderr != "" { // result.stderr || undefined
-		field("stderr", runScriptHardCap(c, stderr, "stderr"))
+		field("stderr", runScriptHardCap(ctx, stderr, "stderr"))
 	}
 	field("exitCode", jsjson.MustMarshal(res.Val("exitCode")))
 	if e, ok := res.Get("error"); ok {
@@ -264,9 +260,6 @@ func (t *turn) nativeRunScript(ctx context.Context, b PTCBridge, in *jsjson.Obje
 	field("savedTokens", jsjson.MustMarshal(closed.SavedTokens))
 	field("note", jsjson.MustMarshal(closed.Note))
 	buf.WriteByte('}')
-	if c.fallback {
-		return nil, &nativeToolError{Msg: "run_script: the overflow store is not available"}
-	}
 	if hasSurrogateEscape(buf.Bytes()) {
 		return runScriptRaw(append([]byte(nil), buf.Bytes()...)), nil
 	}
@@ -346,22 +339,23 @@ func hasSurrogateEscape(b []byte) bool {
 }
 
 // runScriptHardCap is hardCap, as JSON: a cut inside a surrogate pair keeps
-// the lone high half, as JS's slice does.
-func runScriptHardCap(c *resultCleaner, value, fieldKey string) []byte {
+// the lone high half, as JS's slice does. The full stream is kept beside the
+// result so the cleaner archives it once.
+func runScriptHardCap(ctx context.Context, value, fieldKey string) []byte {
 	n := utf16Len(value)
 	if n <= runScriptHardCapMax {
 		return jsjson.MustMarshal(value)
 	}
-	pointer := ""
-	if spill := c.spillOverflow(fieldKey, value, n); spill != nil {
-		pointer = "; full output saved to " + spill.path + " — read it with Read offset/limit or grep"
-	}
-	tail := fmt.Sprintf("\n...[run_script %s hard-capped: %d chars%s]", fieldKey, n, pointer)
+	tail := fmt.Sprintf("\n...[run_script %s hard-capped: %d chars]", fieldKey, n)
 	head, ok := htmlmd.UTF16Prefix(value, runScriptHardCapMax)
 	if ok {
-		return jsjson.MustMarshal(head + tail)
+		shown := head + tail
+		keepFullOutput(ctx, fieldKey, shown, value)
+		return jsjson.MustMarshal(shown)
 	}
-	// The rune after head is split: JS keeps its high surrogate.
+	// The rune after head is split: JS keeps its high surrogate, and Node
+	// adopts full from the wire (cleanJSONInNode).
+	keepFullOutput(ctx, fieldKey, "", value)
 	r, _ := utf8.DecodeRuneInString(value[len(head):])
 	hi := 0xD800 + ((r - 0x10000) >> 10)
 	h := jsjson.MustMarshal(head)
