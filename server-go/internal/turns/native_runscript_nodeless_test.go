@@ -1,6 +1,7 @@
 package turns
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -26,9 +27,17 @@ func (b ptcNoNode) TurnPTC(context.Context, nodebridge.TurnPTCRequest) (*nodebri
 	return nil, errors.New("no")
 }
 
+type ptcFakeBridge struct{ *fakeBridge }
+
+func (ptcFakeBridge) TurnPTC(context.Context, nodebridge.TurnPTCRequest) (*nodebridge.TurnPTCResponse, error) {
+	return nil, errors.New("unexpected TurnPTC")
+}
+
 type fakeBunHost struct {
 	mu  sync.Mutex
 	got []bun.RunConfig
+	out string
+	err string
 }
 
 func (f *fakeBunHost) Path(context.Context) (string, error) { return "/opt/bun/bin/bun", nil }
@@ -38,8 +47,8 @@ func (f *fakeBunHost) Run(_ context.Context, cfg bun.RunConfig) (*jsonx.Object, 
 	f.mu.Unlock()
 	o := jsonx.NewObject()
 	o.Set("success", true)
-	o.Set("stdout", "hi\n")
-	o.Set("stderr", "")
+	o.Set("stdout", cmp.Or(f.out, "hi\n"))
+	o.Set("stderr", f.err)
 	o.Set("exitCode", 0.0)
 	return o, nil
 }

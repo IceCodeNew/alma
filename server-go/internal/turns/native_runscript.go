@@ -339,8 +339,7 @@ func hasSurrogateEscape(b []byte) bool {
 }
 
 // runScriptHardCap is hardCap, as JSON: a cut inside a surrogate pair keeps
-// the lone high half, as JS's slice does. The full stream is kept beside the
-// result so the cleaner archives it once.
+// the lone high half, as JS's slice does; full output stays on ctx for the cleaner.
 func runScriptHardCap(ctx context.Context, value, fieldKey string) []byte {
 	n := utf16Len(value)
 	if n <= runScriptHardCapMax {
@@ -353,8 +352,7 @@ func runScriptHardCap(ctx context.Context, value, fieldKey string) []byte {
 		keepFullOutput(ctx, fieldKey, shown, value)
 		return jsjson.MustMarshal(shown)
 	}
-	// The rune after head is split: JS keeps its high surrogate, and Node
-	// adopts full from the wire (cleanJSONInNode).
+	// The rune after head is split: JS keeps its high surrogate.
 	keepFullOutput(ctx, fieldKey, "", value)
 	r, _ := utf8.DecodeRuneInString(value[len(head):])
 	hi := 0xD800 + ((r - 0x10000) >> 10)

@@ -39,20 +39,15 @@ sed -n '/^#CT-SH$/,$p' "$2" >"$2.sh"
 exec /bin/sh "$2.sh"
 `)
 	t.Cleanup(func() { os.Remove(pgidLog) })
-	overflowDir := filepath.Join(sandbox, ".config", "alma", "tool-overflow")
-	clearRunScriptArchives := func() {
-		entries, err := os.ReadDir(overflowDir)
-		if err != nil {
-			return
-		}
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), "run_script-stdout-") {
-				_ = os.Remove(filepath.Join(overflowDir, e.Name()))
-			}
+	archiveGlob := filepath.Join(sandbox, ".config", "alma", "tool-overflow", "run_script-stdout-*")
+	clearArchives := func() {
+		ms, _ := filepath.Glob(archiveGlob)
+		for _, p := range ms {
+			_ = os.Remove(p)
 		}
 	}
-	clearRunScriptArchives()
-	t.Cleanup(clearRunScriptArchives)
+	clearArchives()
+	t.Cleanup(clearArchives)
 	readFile := filepath.Join(sandbox, "ct-runscript.txt")
 	if err := os.WriteFile(readFile, []byte("alpha\nbeta\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -93,10 +88,7 @@ exec /bin/sh "$2.sh"
 	session := regexp.MustCompile(`ptc-\d+-[0-9a-f]{12}`)
 	duration := regexp.MustCompile(`(\\*"durationMs\\*":)\d+`)
 	spill := regexp.MustCompile(`saved to [^ "\\]*run_script-(stdout|stderr)-[0-9a-f]{12}\.\w+`)
-	// The compaction marker carries the overflow path (<sandbox>/.config/alma/
-	// tool-overflow/…), so what was cut moves once with the sandbox's length
-	// (mktemp -d: /var/folders/… on macOS, /tmp on Linux), while the archived
-	// 300,000-byte file itself stays constant.
+	// The compaction marker carries <sandbox>/…/tool-overflow/…, shifting compacted counts once with len(sandbox).
 	home := len(sandbox)
 	counts := regexp.MustCompile(`(compacted )(\d+)( chars)`)
 	norm := func(s string) string {
@@ -159,21 +151,10 @@ exec /bin/sh "$2.sh"
 	}
 	goldenCompare(t, "run-script-tools.golden.txt", lines)
 
-	// One full 300,000-byte archive on disk for call_rs_big (no double spill).
-	var archives []string
-	if entries, err := os.ReadDir(overflowDir); err == nil {
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), "run_script-stdout-") {
-				archives = append(archives, e.Name())
-			}
-		}
-	}
-	if len(archives) != 1 {
-		t.Errorf("expected 1 run_script-stdout archive, got %d: %v", len(archives), archives)
-	} else if st, err := os.Stat(filepath.Join(overflowDir, archives[0])); err != nil {
-		t.Errorf("stat archive %s: %v", archives[0], err)
-	} else if st.Size() != 300_000 {
-		t.Errorf("archive %s: size=%d, want 300000", archives[0], st.Size())
+	if archives, err := filepath.Glob(archiveGlob); err != nil || len(archives) != 1 {
+		t.Errorf("expected 1 run_script-stdout archive, got %v (err=%v)", archives, err)
+	} else if st, err := os.Stat(archives[0]); err != nil || st.Size() != 300_000 {
+		t.Errorf("archive %s: stat=%v err=%v, want size 300000", archives[0], st, err)
 	}
 
 	// Who ran the sandbox.

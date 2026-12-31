@@ -417,27 +417,22 @@ export function createPtcExecutorTool(siblingTools: Record<string, unknown>, opt
                 const closed = ptcCloseSession(session.id, estimateTokensFromText(result.stdout || ''));
                 await ptcStats.flush(); // recorded (by the Go server when it runs) before the result
 
-                // Belt under the toolHooks cleaner: hard-cap the raw streams at
-                // the source so that even an unhooked path can never leak a
-                // 100MB string into message flow, while keeping the full stream
-                // beside the result so the cleaner archives it once.
+                // Belt under toolHooks: hard-cap raw streams for unhooked callers; keepFullOutput archives once.
                 const hardCap = (value: string | undefined, fieldKey: string): string | undefined => {
                     const MAX = 256_000;
                     if (!value || value.length <= MAX) return value;
                     return `${value.slice(0, MAX)}\n...[run_script ${fieldKey} hard-capped: ${value.length} chars]`;
                 };
 
-                return keepFullOutput(
-                    {
-                        success: result.success,
-                        stdout: hardCap(result.stdout, 'stdout'),
-                        stderr: hardCap(result.stderr || undefined, 'stderr'),
-                        exitCode: result.exitCode,
-                        error: result.error,
-                        ...closed,
-                    },
-                    { stdout: result.stdout, stderr: result.stderr || undefined }
-                );
+                const out = {
+                    success: result.success,
+                    stdout: hardCap(result.stdout, 'stdout'),
+                    stderr: hardCap(result.stderr || undefined, 'stderr'),
+                    exitCode: result.exitCode,
+                    error: result.error,
+                    ...closed,
+                };
+                return keepFullOutput(out, { stdout: result.stdout, stderr: result.stderr || undefined });
             } catch (err) {
                 ptcSessionManager.destroy(session.id);
                 throw err;
