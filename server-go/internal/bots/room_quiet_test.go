@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -264,50 +265,54 @@ func TestRoomHeldRethinksOneAtATime(t *testing.T) {
 	a := g.orch.runnerLocked(g.room.ThreadID, DefaultBotID)
 	d := g.orch.runnerLocked(g.room.ThreadID, g.des.ID)
 	g.orch.mu.Unlock()
-	pause := func(r *roomRunner) time.Duration {
-		t.Helper()
-		start := time.Now()
-		if err := g.orch.roomHeldPause(g.ctx, r, 1); err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		pause := func(r *roomRunner) time.Duration {
+			t.Helper()
+			start := time.Now()
+			if err := g.orch.roomHeldPause(t.Context(), r, 1); err != nil {
+				t.Fatal(err)
+			}
+			g.orch.mu.Lock()
+			claimed := r.inCall
+			g.orch.mu.Unlock()
+			if !claimed {
+				t.Fatal("the pause did not claim the next call")
+			}
+			return time.Since(start)
+		}
+
+		g.orch.setInCall(d, true)
+		releaseD := time.AfterFunc(60*time.Millisecond, func() { g.orch.setInCall(d, false) })
+		defer releaseD.Stop()
+		if el := pause(a); el < 60*time.Millisecond || el > 60*time.Millisecond+roomSpokenDeferPoll {
+			t.Fatalf("Alma rethought %s after the HOLD; Designer's call ended at 60ms", el)
+		}
+		// Alma has the call now: Designer, HELD too, waits for it.
+		releaseA := time.AfterFunc(40*time.Millisecond, func() { g.orch.setInCall(a, false) })
+		defer releaseA.Stop()
+		if el := pause(d); el < 40*time.Millisecond || el > 40*time.Millisecond+roomSpokenDeferPoll {
+			t.Fatalf("Designer rethought %s after the HOLD; Alma's call ended at 40ms", el)
+		}
+		// Designer has spoken and Alma has not: Alma goes first, no wait.
+		g.orch.mu.Lock()
+		st.spoke = map[string]int{g.des.ID: 1}
+		a.inCall, d.inCall = false, true
+		g.orch.mu.Unlock()
+		if el := pause(a); el < roomHeldBackoff || el >= 2*roomHeldBackoff {
+			t.Fatalf("unspoken Alma waited %s for spoken Designer", el)
+		}
+		// Designer's call never ends: Alma goes at the cap.
+		g.orch.mu.Lock()
+		st.spoke = nil
+		a.inCall = false
+		g.orch.mu.Unlock()
+		if el := pause(a); el != roomSpokenYieldMax {
+			t.Fatalf("Alma rethought %s after the HOLD, want the %s cap", el, roomSpokenYieldMax)
 		}
 		g.orch.mu.Lock()
-		claimed := r.inCall
+		a.inCall, d.inCall = false, false
 		g.orch.mu.Unlock()
-		if !claimed {
-			t.Fatal("the pause did not claim the next call")
-		}
-		return time.Since(start)
-	}
-
-	g.orch.setInCall(d, true)
-	time.AfterFunc(60*time.Millisecond, func() { g.orch.setInCall(d, false) })
-	if el := pause(a); el < 60*time.Millisecond || el >= 250*time.Millisecond {
-		t.Fatalf("Alma rethought %s after the HOLD; Designer's call ended at 60ms", el)
-	}
-	// Alma has the call now: Designer, HELD too, waits for it.
-	time.AfterFunc(40*time.Millisecond, func() { g.orch.setInCall(a, false) })
-	if el := pause(d); el < 40*time.Millisecond || el >= 250*time.Millisecond {
-		t.Fatalf("Designer rethought %s after the HOLD; Alma's call ended at 40ms", el)
-	}
-	// Designer has spoken and Alma has not: Alma goes first, no wait.
-	g.orch.mu.Lock()
-	st.spoke = map[string]int{g.des.ID: 1}
-	a.inCall, d.inCall = false, true
-	g.orch.mu.Unlock()
-	if el := pause(a); el >= 30*time.Millisecond {
-		t.Fatalf("unspoken Alma waited %s for spoken Designer", el)
-	}
-	// Designer's call never ends: Alma goes at the cap.
-	g.orch.mu.Lock()
-	st.spoke = nil
-	a.inCall = false
-	g.orch.mu.Unlock()
-	if el := pause(a); el < 300*time.Millisecond || el >= 600*time.Millisecond {
-		t.Fatalf("Alma rethought %s after the HOLD, want the 300ms cap", el)
-	}
-	g.orch.mu.Lock()
-	a.inCall, d.inCall = false, false
-	g.orch.mu.Unlock()
+	})
 }
 
 // ── Fairness ────────────────────────────────────────────────────────────
