@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -229,10 +230,8 @@ func (s *Service) fetchOpenRouter(ctx context.Context, row *jsonx.Object, apiKey
 }
 
 func validRouterList(list []any) bool {
-	for _, item := range list {
-		if id, _ := propOf(item, "id").(string); strings.TrimSpace(id) == "" {
-			return false
-		}
-	}
-	return len(list) != 0
+	return len(list) != 0 && !slices.ContainsFunc(list, func(item any) bool {
+		id, _ := propOf(item, "id").(string)
+		return strings.TrimSpace(id) == ""
+	})
 }

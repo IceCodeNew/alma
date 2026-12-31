@@ -478,7 +478,7 @@ func (a *App) provApplyFetchedModels(st *provState, id string, r *api.ProvModels
 	ms := r.Models
 	if ms == nil {
 		for _, item := range r.Data {
-			d, name := a2ModelIDName(item) // a2_settings.go: extractModelId
+			d, name := a2ModelIDName(item)
 			ms = append(ms, provModel{"id": d, "name": name, "capabilities": map[string]any{}, "isManual": false})
 		}
 	}
@@ -487,7 +487,6 @@ func (a *App) provApplyFetchedModels(st *provState, id string, r *api.ProvModels
 		return nil
 	}
 	if r.Preview {
-		// A partial result adds choices without replacing the list used by saves.
 		seen := make(map[string]bool, len(ms))
 		for _, m := range ms {
 			seen[provMID(m)] = true
@@ -505,11 +504,8 @@ func (a *App) provApplyFetchedModels(st *provState, id string, r *api.ProvModels
 	for _, m := range ms {
 		avail = append(avail, provModel{"id": provMID(m), "name": provMName(m), "isManual": provBool(m["isManual"])})
 	}
-	x.AvailableModels = avail
-	st.avail[id] = ms
-	// An ACP agent's list is the agent's own few models: with none
-	// switched on yet, all of them go on, so the chat's model menu
-	// has the agent's models without ticking each (Discord: ndemonctur).
+	x.AvailableModels, st.avail[id] = avail, ms
+	// Enable all models on first ACP fetch so they appear in the chat menu immediately.
 	if x.Type == "acp" && len(x.Models) == 0 && len(ms) > 0 {
 		return provBulkModelIDs(nil, ms, false)
 	}

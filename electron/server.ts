@@ -583,26 +583,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { createCatalogFetch, fetchCatalogList, IncompleteCatalog, readCatalog, readCatalogItems, type CatalogResponses } from './catalog-http';
 import { catalogProtocol, catalogRevision, enabledCatalogIds, fetchLinkedCatalog, gatewayCatalogRequest, zaiCodingBase } from './provider-catalog';
 import { embedderOf, fetchMagpieEmbedders, storedEmbeds } from './magpie-embedders';
-import {
-    applyGatewayModelHints,
-    firstOfEachId,
-    gatewayModelApiFormat,
-    gatewayModelName,
-    isMagpieProvider,
-    resolveCustomApiFormat,
-} from './gateway-model-hints';
+import { applyGatewayModelHints, firstOfEachId, gatewayModelApiFormat, gatewayModelName, isMagpieProvider, resolveCustomApiFormat } from './gateway-model-hints';
 import { modelDisplayName } from './model-display-name';
 import { imagePromptOf } from './image-prompt';
-import {
-    catalogById,
-    manualCatalogFetched,
-    mergeProviderModelCatalog,
-    providerModelSyncChanged,
-    startProviderModelSync,
-    stopProviderModelSync,
-    syncProviderModelCatalog,
-    withProviderModelSyncLock,
-} from './provider-model-sync';
+import { catalogById, manualCatalogFetched, mergeProviderModelCatalog, providerModelSyncChanged, startProviderModelSync, stopProviderModelSync, syncProviderModelCatalog, withProviderModelSyncLock } from './provider-model-sync';
 import { withInferredReasoningLevels } from './reasoning-levels';
 import { DEEPSEEK_REASONING_LEVELS, createDeepSeekLanguageModel } from './deepseek-language-model';
 import { withUniversalMultimodalInput } from './multimodal-input';
@@ -4385,32 +4369,21 @@ function storedGitPrefs(row?: { settingsData: string }) {
     }
 }
 
-// Gateway declarations outrank stored hints, which outrank local guesses.
 function gatewayCatalogBase(provider: Provider, type: string) {
-    const saved = catalogById(provider.availableModels || [], provider.type);
+    const saved = provider.baseURL ? catalogById(provider.availableModels || [], provider.type) : undefined;
     return async (id: string) => {
         const inferred = await getModelCapabilitiesForApi(id, type);
-        const old = saved.get(id)?.capabilities;
-        if (!old || !provider.baseURL) return inferred;
-        return {
-            ...inferred,
-            ...(old.serviceTiers && { serviceTiers: old.serviceTiers }),
-            ...(old.reasoningLevels && { reasoningLevels: old.reasoningLevels }),
-            ...(old.reasoning && { reasoning: true }),
-            ...(typeof old.imageOutput === 'boolean' && { imageOutput: old.imageOutput }),
-            ...(old.contextWindow && { contextWindow: old.contextWindow }),
-            ...(old.maxOutputTokens && { maxOutputTokens: old.maxOutputTokens }),
-        };
+        const old = saved?.get(id)?.capabilities;
+        if (!old) return inferred;
+        const next = { ...inferred, ...(typeof old.imageOutput === 'boolean' && { imageOutput: old.imageOutput }) };
+        for (const k of ['serviceTiers', 'reasoningLevels', 'reasoning', 'contextWindow', 'maxOutputTokens'] as const) {
+            if (old[k]) Object.assign(next, { [k]: old[k] });
+        }
+        return next;
     };
 }
 
-async function readGatewayCatalog(
-    provider: Provider,
-    response: Response,
-    listUrl: string,
-    headers: Record<string, string>,
-    catalogFetch: typeof fetch
-): Promise<ModelWithCapabilities[]> {
+async function readGatewayCatalog(provider: Provider, response: Response, listUrl: string, headers: Record<string, string>, catalogFetch: typeof fetch) {
     const valid = await readCatalogItems(response);
     const type = provider.type === 'openai' ? 'openai' : provider.apiFormat === 'anthropic' ? 'anthropic' : 'custom';
     const capabilitiesOf = gatewayCatalogBase(provider, type);
@@ -12335,10 +12308,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                 case 'openai': {
                     const isCustomBaseURL = !!provider.baseURL;
                     try {
-                        const {
-                            urls: [listUrl],
-                            headers: listHeaders,
-                        } = gatewayCatalogRequest(provider);
+                        const { urls: [listUrl], headers: listHeaders } = gatewayCatalogRequest(provider);
                         const response = await catalogFetch(listUrl, { headers: listHeaders });
 
                         if (response.ok) {
@@ -13455,15 +13425,12 @@ Write it in the same language as the user's message (or the agent's reply if the
     }
 
     private async syncProviderModelsInBackground(providerId: string, signal: AbortSignal, responses?: CatalogResponses): Promise<void> {
-        const shouldContinue = () => !signal.aborted;
         const readState = () => {
             const current = databaseService.getProviderByIdFromDatabaseOnly(providerId);
             if (!current?.enabled) return undefined;
             const linked = current.acpApiProviderId ? databaseService.getProviderByIdFromDatabaseOnly(current.acpApiProviderId) : undefined;
-            // Neither backend bumps updatedAt when writing only the model list.
-            const revision = catalogRevision(current, linked);
             return {
-                provider: { id: current.id, type: current.type, enabled: current.enabled, revision, keepFirst: !!linked && !current.models?.length },
+                provider: { id: current.id, type: current.type, enabled: current.enabled, revision: catalogRevision(current, linked), keepFirst: !!linked && !current.models?.length },
                 existing: current.availableModels,
             };
         };
@@ -13473,13 +13440,11 @@ Write it in the same language as the user's message (or the agent's reply if the
             fetchModels: async () => {
                 const provider = databaseService.getProviderByIdFromDatabaseOnly(providerId);
                 if (!provider?.enabled) return [];
-                const protocol = catalogProtocol(provider);
-                const keys = ['acp', 'anthropic', 'google'].includes(protocol) ? [] : splitApiKeys(provider.apiKey);
+                const keys = ['acp', 'anthropic', 'google'].includes(catalogProtocol(provider)) ? [] : splitApiKeys(provider.apiKey);
                 const models: StoredProviderModel[] = [];
-                // The interactive multi-key fetch tolerates partial success. A timer must not.
                 const catalogFetch = createCatalogFetch(signal, responses);
                 for (const key of keys.length > 1 ? keys : [provider.apiKey]) {
-                    if (!shouldContinue()) return [];
+                    if (signal.aborted) return [];
                     const list = await this.fetchProviderModelsUnlocked(providerId, undefined, { ...provider, apiKey: key }, catalogFetch);
                     if (!Array.isArray(list) || !list.length) return [];
                     models.push(...list);
@@ -13487,11 +13452,8 @@ Write it in the same language as the user's message (or the agent's reply if the
                 return firstOfEachId(models);
             },
             updateModels: (models, expected) =>
-                databaseService.writeTransaction(() => {
-                    if (!shouldContinue() || readState()?.provider.revision !== expected.revision) return false;
-                    return !!databaseService.updateProviderAvailableModels(providerId, models);
-                }),
-            shouldContinue,
+                databaseService.writeTransaction(() => !signal.aborted && readState()?.provider.revision === expected.revision && !!databaseService.updateProviderAvailableModels(providerId, models)),
+            shouldContinue: () => !signal.aborted,
         });
         if (changed) this.broadcastProviderSync('provider_updated', { id: providerId });
     }
@@ -33721,59 +33683,59 @@ ${memoryList}`;
                 }
                 lastStreamTimestamp = nowTimestamp;
 
-                    // Extract memories from Recall tool results
-                    if (uiMessage.parts) {
-                        for (const part of uiMessage.parts) {
-                            if (
-                                part.type === 'tool-Recall' &&
-                                (part as { state?: string }).state === 'output-available' &&
-                                (part as { output?: { memories?: Array<{ id: string; content: string }> } }).output?.memories
-                            ) {
-                                const recallOutput = (part as { output: { memories: Array<{ id: string; content: string }> } }).output;
-                                for (const memory of recallOutput.memories) {
-                                    if (!usedMemories.some(m => m.id === memory.id)) {
-                                        usedMemories.push({ id: memory.id, content: memory.content });
-                                    }
+                // Extract memories from Recall tool results
+                if (uiMessage.parts) {
+                    for (const part of uiMessage.parts) {
+                        if (
+                            part.type === 'tool-Recall' &&
+                            (part as { state?: string }).state === 'output-available' &&
+                            (part as { output?: { memories?: Array<{ id: string; content: string }> } }).output?.memories
+                        ) {
+                            const recallOutput = (part as { output: { memories: Array<{ id: string; content: string }> } }).output;
+                            for (const memory of recallOutput.memories) {
+                                if (!usedMemories.some(m => m.id === memory.id)) {
+                                    usedMemories.push({ id: memory.id, content: memory.content });
                                 }
                             }
+                        }
 
-                            // Write tool file_path tracking
-                            const writeInput = (part as { input?: { file_path?: string; content?: string } }).input;
-                            if (!isAcpProvider && part.type === 'tool-Write' && turn.workspacePath && writeInput?.file_path && writeInput.content) {
-                                const filePath = writeInput.file_path;
-                                const toolCallId = (part as { toolCallId?: string }).toolCallId;
-                                const trackerKey = toolCallId ?? `idx-${uiMessage.parts!.indexOf(part)}`;
-                                const tracker = writeToolPathTracker.get(trackerKey);
+                        // Write tool file_path tracking
+                        const writeInput = (part as { input?: { file_path?: string; content?: string } }).input;
+                        if (!isAcpProvider && part.type === 'tool-Write' && turn.workspacePath && writeInput?.file_path && writeInput.content) {
+                            const filePath = writeInput.file_path;
+                            const toolCallId = (part as { toolCallId?: string }).toolCallId;
+                            const trackerKey = toolCallId ?? `idx-${uiMessage.parts!.indexOf(part)}`;
+                            const tracker = writeToolPathTracker.get(trackerKey);
 
-                                if (!tracker || tracker.path !== filePath) {
-                                    writeToolPathTracker.set(trackerKey, { path: filePath, stableCount: 1 });
-                                } else {
-                                    tracker.stableCount++;
-                                    if (tracker.stableCount >= REQUIRED_STABLE_COUNT && !touchedFilesThisGeneration.has(filePath)) {
-                                        touchedFilesThisGeneration.add(filePath);
-                                        // Only files that will actually land in this workspace get a
-                                        // placeholder. An external absolute path has no position in the
-                                        // tree — the old `startsWith` + `slice` left it absolute and
-                                        // handed it to touchFile, where path.join folded it back under
-                                        // the root and grew a shadow of the machine's filesystem here.
-                                        const relativePath = relativeInsideWorkspace(turn.workspacePath, filePath);
-                                        if (relativePath) {
-                                            // Never creates directories: create_directories
-                                            // may still be streaming (it follows content), and
-                                            // a directory made here let a Write with
-                                            // create_directories:false succeed. A missing
-                                            // parent just means no placeholder; the Write
-                                            // itself creates (or refuses) the directory.
-                                            touchFile(turn.workspacePath, relativePath, { mkdirp: false }).catch(err => {
-                                                if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return;
-                                                console.error('[Streaming] Failed to touch file:', err);
-                                            });
-                                        }
+                            if (!tracker || tracker.path !== filePath) {
+                                writeToolPathTracker.set(trackerKey, { path: filePath, stableCount: 1 });
+                            } else {
+                                tracker.stableCount++;
+                                if (tracker.stableCount >= REQUIRED_STABLE_COUNT && !touchedFilesThisGeneration.has(filePath)) {
+                                    touchedFilesThisGeneration.add(filePath);
+                                    // Only files that will actually land in this workspace get a
+                                    // placeholder. An external absolute path has no position in the
+                                    // tree — the old `startsWith` + `slice` left it absolute and
+                                    // handed it to touchFile, where path.join folded it back under
+                                    // the root and grew a shadow of the machine's filesystem here.
+                                    const relativePath = relativeInsideWorkspace(turn.workspacePath, filePath);
+                                    if (relativePath) {
+                                        // Never creates directories: create_directories
+                                        // may still be streaming (it follows content), and
+                                        // a directory made here let a Write with
+                                        // create_directories:false succeed. A missing
+                                        // parent just means no placeholder; the Write
+                                        // itself creates (or refuses) the directory.
+                                        touchFile(turn.workspacePath, relativePath, { mkdirp: false }).catch(err => {
+                                            if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+                                            console.error('[Streaming] Failed to touch file:', err);
+                                        });
                                     }
                                 }
                             }
                         }
                     }
+                }
 
                 applyBashApprovalDecisions(uiMessage.parts as UIPart[] | undefined);
                 this.annotateToolCallDurations(uiMessage, toolTimingTracker);
@@ -37637,8 +37599,7 @@ ${memoryList}`;
         ]);
     }
     async stop(): Promise<void> {
-        // Invalidate timers and in-flight catalog writes before any shutdown
-        // work, and well before the database is closed.
+        // Stop timers and in-flight catalog writes before shutdown closes the database.
         stopProviderModelSync();
         this.genMirrorSampler.flush();
         // The turns this quit cuts off: their finalizers clear isGenerating as

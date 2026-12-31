@@ -525,11 +525,9 @@ func (st *provState) mergeList(ps []api.ProvConfig) {
 	st.list = out
 }
 
-// /providers supplies effective capabilities. Fetch and Model Options also
-// know the detected defaults, which are valid only for matching results.
+// /providers supplies effective capabilities; keep cached detected defaults when capabilities still match.
 func provRefreshModels(stored []provModel, old *api.ProvConfig, cached []provModel) []provModel {
-	byID := make(map[string]provModel, len(cached))
-	sparse := map[string]bool{}
+	byID, sparse := make(map[string]provModel, len(cached)), map[string]bool{}
 	if old != nil {
 		for _, m := range cached {
 			byID[provMID(m)] = m
@@ -542,8 +540,7 @@ func provRefreshModels(stored []provModel, old *api.ProvConfig, cached []provMod
 	}
 	rows := make([]provModel, 0, len(stored))
 	for _, m := range stored {
-		id := provMID(m)
-		c := provModel{}
+		id, c := provMID(m), provModel{}
 		maps.Copy(c, m)
 		if provMName(c) == "" {
 			c["name"] = id

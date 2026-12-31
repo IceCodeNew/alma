@@ -44,17 +44,14 @@ func (s *Service) fetchACP(ctx context.Context, db *sql.DB, row, lp *jsonx.Objec
 			return nil, &early{400, errorBody("Linked provider unavailable")}, nil
 		}
 		list, ok, err := s.acpLinkedModels(ctx, acpCommand, lp)
-		if errors.Is(err, errIncompleteLinkedCatalog) {
-			return nil, &early{502, errorBody("Cannot list models for this linked provider")}, nil
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, errIncompleteLinkedCatalog) {
 			return nil, nil, err
 		}
 		if ok {
 			return uniqueFetched(list), nil, nil
 		}
 		// A vendor CLI defaults to its own API. Never pass another vendor's key to it.
-		if !(acpCommand == "claude-code-acp" && lp.Val("type") == "anthropic" || acpCommand == "codex-acp" && lp.Val("type") == "openai") {
+		if err != nil || !(acpCommand == "claude-code-acp" && lp.Val("type") == "anthropic" || acpCommand == "codex-acp" && lp.Val("type") == "openai") {
 			return nil, &early{502, errorBody("Cannot list models for this linked provider")}, nil
 		}
 	}
@@ -83,7 +80,18 @@ func linkedRevision(row *jsonx.Object) string {
 	return jsonx.MarshalString(config)
 }
 
-// Resolve by provider, never by agent. Unknown types and missing custom bases have no trusted destination.
+var linkedBaseDefaults = map[string]struct {
+	url        string
+	claudeOnly bool
+}{
+	"zai-coding-plan":  {zaiCodingBase, true},
+	"kimi-coding-plan": {"https://api.kimi.com/coding/v1", true},
+	"moonshot":         {"https://api.moonshot.cn/v1", false},
+	"volcengine":       {"https://ark.cn-beijing.volces.com/api/v3", false},
+	"deepseek":         {"https://api.deepseek.com", false},
+}
+
+// Resolve by provider, never by agent; unknown links have no trusted destination.
 func linkedCatalogRequest(cmd string, lp *jsonx.Object) ([]string, []header, error) {
 	key, _ := lp.Val("apiKey").(string)
 	base, ok := stringOrFalsy(lp.Val("baseURL"))
@@ -96,8 +104,9 @@ func linkedCatalogRequest(cmd string, lp *jsonx.Object) ([]string, []header, err
 			return nil, nil, nil
 		}
 	}
+	typ, _ := lp.Val("type").(string)
 	h := bearer(key)
-	switch lp.Val("type") {
+	switch typ {
 	case "openai":
 		return gatewayCatalogRequest(lp, key, cmp.Or(base, "https://api.openai.com/v1"))
 	case "custom":
@@ -105,6 +114,8 @@ func linkedCatalogRequest(cmd string, lp *jsonx.Object) ([]string, []header, err
 			return nil, nil, nil
 		}
 		return gatewayCatalogRequest(lp, key, base)
+	case "openrouter":
+		return gatewayCatalogRequest(lp, key, openRouterCatalogBase(base))
 	case "anthropic":
 		if cmd != "claude-code-acp" {
 			return nil, nil, nil
@@ -114,29 +125,15 @@ func linkedCatalogRequest(cmd string, lp *jsonx.Object) ([]string, []header, err
 			base += "/v1"
 		}
 		h = anthropicHeaders(key)
-	case "zai-coding-plan":
-		if cmd != "claude-code-acp" {
-			return nil, nil, nil
-		}
-		base = cmp.Or(base, zaiCodingBase)
-	case "kimi-coding-plan":
-		if cmd != "claude-code-acp" {
-			return nil, nil, nil
-		}
-		base = cmp.Or(base, "https://api.kimi.com/coding/v1")
-	case "moonshot":
-		base = cmp.Or(base, "https://api.moonshot.cn/v1")
-	case "volcengine":
-		base = cmp.Or(base, "https://ark.cn-beijing.volces.com/api/v3")
-	case "deepseek":
-		base = cmp.Or(base, "https://api.deepseek.com")
-	case "openrouter":
-		return gatewayCatalogRequest(lp, key, openRouterCatalogBase(base))
 	case "aihubmix":
 		base = AihubmixOpenAIBase(base)
 		h = append(h, header{"APP-Code", "OJQA1051"})
 	default:
-		return nil, nil, nil
+		spec, found := linkedBaseDefaults[typ]
+		if !found || (spec.claudeOnly && cmd != "claude-code-acp") {
+			return nil, nil, nil
+		}
+		base = cmp.Or(base, spec.url)
 	}
 	return []string{base + "/models"}, h, nil
 }

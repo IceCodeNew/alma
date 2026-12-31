@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -197,20 +198,22 @@ func itemsWithID(data any, requireComplete bool) ([]*jsonx.Object, error) {
 	return out, nil
 }
 
-// A manual response can show the valid subset, but only a complete catalog may replace stored rows.
-func (s *Service) gatewayItems(data any) ([]*jsonx.Object, error) {
+func (s *Service) readGatewayCatalog(ctx context.Context, row *jsonx.Object, data any, apiKey, baseURL, listURL string, h []header, typ string) ([]fetched, error) {
 	items, err := itemsWithID(data, s.catalogOnly)
-	if !s.catalogOnly {
-		raw, _ := propOf(data, "data").([]any)
-		if len(items) != len(raw) {
-			s.preview = true
-		}
+	if err != nil {
+		return nil, err
 	}
-	return items, err
+	if raw, _ := propOf(data, "data").([]any); !s.catalogOnly && len(items) != len(raw) {
+		s.preview = true
+	}
+	magpie := IsMagpieProvider(row.Val("id"), apiKey, baseURL)
+	list, err := s.gatewayModels(ctx, row, items, typ, magpie)
+	if err != nil {
+		return nil, err
+	}
+	return s.withEmbedders(ctx, row, list, items, listURL, h, typ, magpie)
 }
 
-// Check pagination before provider-specific parsers discard the response envelope.
-// No caller may persist a single page as a replacement catalog.
 func (s *Service) catalogJSON(res *fetchResult) (any, bool) {
 	data, ok := res.json()
 	if jsonx.Truthy(propOf(data, "has_more")) || jsonx.Truthy(propOf(data, "nextPageToken")) {
@@ -367,23 +370,16 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 	var list []fetched
 	var warning string
 	var linked *jsonx.Object
+	var er *early
 	reader := &Service{Caps: s.Caps, fetch: s.fetch}
 	if typ == "acp" {
 		if link, _ := row.Val("acpApiProviderId").(string); link != "" {
-			linked, err = providerByID(ctx, db, link)
-			if err != nil {
+			if linked, err = providerByID(ctx, db, link); err != nil {
 				return httpx.DeferBecause("provider row")
 			}
 		}
-		var er *early
 		reader.ACPDiscover, reader.CodexCatalogFile = s.ACPDiscover, s.CodexCatalogFile
-		if list, er, err = reader.fetchACP(ctx, db, row, linked); err != nil {
-			return err
-		}
-		if er != nil {
-			httpx.JSON(w, r, er.status, er.body)
-			return nil
-		}
+		list, er, err = reader.fetchACP(ctx, db, row, linked)
 	} else {
 		apiKey, ok := row.Val("apiKey").(string)
 		if !ok {
@@ -398,33 +394,26 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 				return httpx.DeferBecause("customHeaders not a string")
 			}
 		}
-		var er *early
 		list, warning, er, err = reader.fetchEachKey(ctx, row, typ, apiKey, baseURL)
-		if err != nil {
-			return err
-		}
-		if er != nil {
-			httpx.JSON(w, r, er.status, er.body)
-			return nil
-		}
+	}
+	if err != nil {
+		return err
+	}
+	if er != nil {
+		httpx.JSON(w, r, er.status, er.body)
+		return nil
 	}
 
 	if (typ == "openrouter" || typ == "acp") && reader.preview && len(list) > 0 && warning == "" {
 		warning = "Partial model catalog"
 	}
 	if typ == "openrouter" && reader.preview && len(list) == 0 {
-		list, err = reader.withCaps(ctx, openRouterFallback, nil, typ)
-		if err != nil {
+		if list, err = reader.withCaps(ctx, openRouterFallback, nil, typ); err != nil {
 			return err
 		}
 	}
 	// A preview can still answer the caller, but cannot replace a complete list.
-	persist := !reader.preview && warning == "" && len(list) > 0
-	for _, f := range list {
-		if strings.TrimSpace(f.id) == "" {
-			persist = false
-		}
-	}
+	persist := !reader.preview && warning == "" && len(list) > 0 && !slices.ContainsFunc(list, func(f fetched) bool { return strings.TrimSpace(f.id) == "" })
 	// Merge with the stored list, keeping the user's per-model settings.
 	autoByID := map[string]*jsonx.Object{}
 	for _, f := range list {
@@ -511,30 +500,9 @@ func (s *Service) FetchModels(w http.ResponseWriter, r *http.Request, _ []byte, 
 	return nil
 }
 
-// Both callers store the same ACP capabilities and per-model settings.
-func normalizeModel(typ string, f fetched, ex *jsonx.Object) *jsonx.Object {
-	o := jsonx.NewObject()
-	o.Set("id", f.id)
-	o.Set("name", f.name)
-	if f.description != "" {
-		o.Set("description", f.description)
-	}
-	if typ == "acp" && !f.probedCaps {
-		o.Set("capabilities", keepACPCaps(f.caps, ex))
-	} else {
-		o.Set("capabilities", f.caps)
-	}
-	if f.apiFormat != "" {
-		o.Set("apiFormat", f.apiFormat)
-	}
-	for _, k := range []string{"capabilityOverrides", "providerOptions", "customHeaders", "extraBody", "imageGenerationMode"} {
-		copyIfPresent(o, ex, k)
-	}
-	return o
-}
+var modelSettingKeys = []string{"capabilityOverrides", "providerOptions", "customHeaders", "extraBody", "imageGenerationMode"}
 
-// Desktop displays the first row for an ID. Keep its choices and fill in
-// settings that were saved on later rows, without changing the PUT path.
+// First row wins on display while later duplicates contribute missing settings.
 func catalogModelMap(row *jsonx.Object) (map[string]*jsonx.Object, error) {
 	typ, _ := row.Val("type").(string)
 	return indexStoredModels(row.Val("availableModels"), func(first, later *jsonx.Object) *jsonx.Object {
@@ -542,10 +510,16 @@ func catalogModelMap(row *jsonx.Object) (map[string]*jsonx.Object, error) {
 		for _, key := range []string{"capabilities", "capabilityOverrides", "providerOptions"} {
 			if extra, ok := jsonx.AsObject(later.Val(key)); ok {
 				prior, _ := jsonx.AsObject(first.Val(key))
-				merged.Set(key, mergeStoredSettings(key, prior, extra))
+				settings := jsonx.Assign(extra, prior)
+				pp, ok1 := jsonx.AsObject(propOf(prior, "pricing"))
+				ep, ok2 := jsonx.AsObject(extra.Val("pricing"))
+				if key == "capabilityOverrides" && ok1 && ok2 {
+					settings.Set("pricing", jsonx.Assign(ep, pp))
+				}
+				merged.Set(key, settings)
 			}
 		}
-		for _, key := range []string{"customHeaders", "extraBody", "imageGenerationMode"} {
+		for _, key := range modelSettingKeys[2:] {
 			if !first.Has(key) {
 				copyIfPresent(merged, later, key)
 			}
@@ -562,16 +536,25 @@ func catalogModelMap(row *jsonx.Object) (map[string]*jsonx.Object, error) {
 	})
 }
 
-func mergeStoredSettings(key string, first, later *jsonx.Object) *jsonx.Object {
-	settings := jsonx.Assign(later, first)
-	if key == "capabilityOverrides" && first != nil {
-		prior, _ := jsonx.AsObject(first.Val("pricing"))
-		extra, _ := jsonx.AsObject(later.Val("pricing"))
-		if prior != nil && extra != nil {
-			settings.Set("pricing", jsonx.Assign(extra, prior))
-		}
+func normalizeModel(typ string, f fetched, ex *jsonx.Object) *jsonx.Object {
+	o := jsonx.NewObject()
+	o.Set("id", f.id)
+	o.Set("name", f.name)
+	if f.description != "" {
+		o.Set("description", f.description)
 	}
-	return settings
+	caps := f.caps
+	if typ == "acp" && !f.probedCaps {
+		caps = keepACPCaps(caps, ex)
+	}
+	o.Set("capabilities", caps)
+	if f.apiFormat != "" {
+		o.Set("apiFormat", f.apiFormat)
+	}
+	for _, k := range modelSettingKeys {
+		copyIfPresent(o, ex, k)
+	}
+	return o
 }
 
 // A short list cannot erase a configured model, even on a manual refresh.
@@ -640,11 +623,12 @@ func (s *Service) fetchEachKey(ctx context.Context, row *jsonx.Object, typ, apiK
 	protocol := catalogProtocol(row)
 	for i, k := range keys {
 		list, warn, er, err := s.fetchList(ctx, row, typ, k, baseURL)
-		if (protocol == "google" || protocol == "anthropic") && (s.preview || !completeList(list, warn, er, err)) {
+		complete := completeList(list, warn, er, err)
+		if (protocol == "google" || protocol == "anthropic") && (s.preview || !complete) {
 			// A missing page from one key makes the entire union incomplete.
 			return nil, "", &early{502, errorBody("Incomplete model catalog")}, nil
 		}
-		if !completeList(list, warn, er, err) {
+		if !complete {
 			if s.catalogOnly {
 				return nil, warn, er, err
 			}
@@ -707,19 +691,9 @@ func (s *Service) fetchList(ctx context.Context, row *jsonx.Object, typ, apiKey,
 		if err != nil {
 			return nil, "", nil, err
 		}
-		u := urls[0]
-		list, er, err := s.standard(ctx, custom, typ, u, h,
+		list, er, err := s.standard(ctx, custom, typ, urls[0], h,
 			func(data any) ([]fetched, error) {
-				items, err := s.gatewayItems(data)
-				if err != nil {
-					return nil, err
-				}
-				magpie := IsMagpieProvider(row.Val("id"), apiKey, baseURL)
-				list, err := s.gatewayModels(ctx, row, items, "openai", magpie)
-				if err != nil {
-					return nil, err
-				}
-				return s.withEmbedders(ctx, row, list, items, u, h, "openai", magpie)
+				return s.readGatewayCatalog(ctx, row, data, apiKey, baseURL, urls[0], h, "openai")
 			},
 			static([]string{"gpt-4o-mini", "gpt-4o", "gpt-4-turbo", "gpt-3.5-turbo"}, nil, "openai"))
 		return list, "", er, err
@@ -1102,14 +1076,10 @@ func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, ba
 			if !ok {
 				return nil, "", nil, httpx.DeferBecause("response not JSON") // the SyntaxError's text is in the warning
 			}
-			items, err := s.gatewayItems(data)
-			if err != nil {
+			list, err := s.readGatewayCatalog(ctx, row, data, apiKey, baseURL, from, h, capType)
+			var t *thrown
+			if errors.As(err, &t) {
 				return nil, "", nil, fetchDefer(err, "model list shape")
-			}
-			magpie := IsMagpieProvider(row.Val("id"), apiKey, baseURL)
-			list, err := s.gatewayModels(ctx, row, items, capType, magpie)
-			if err == nil {
-				list, err = s.withEmbedders(ctx, row, list, items, from, h, capType, magpie)
 			}
 			return list, "", nil, err
 		}
@@ -1155,25 +1125,19 @@ func (s *Service) fetchCustom(ctx context.Context, row *jsonx.Object, apiKey, ba
 	return list, warning, nil, err
 }
 
-// Check before sending a queued request and again inside the write transaction.
+// Verify target and linked snapshots before HTTP and again inside the write transaction.
 func checkCatalogSnapshot(ctx context.Context, q querier, expected, linked *jsonx.Object) (*jsonx.Object, error) {
 	id, _ := expected.Val("id").(string)
 	cur, err := providerByID(ctx, q, id)
 	if err != nil {
 		return nil, httpx.DeferBecause("store")
 	}
-	if cur == nil {
-		return nil, errCatalogChanged
-	}
-	// Model PUTs do not bump updatedAt. Compare the whole snapshot inside
-	// the SQLite transaction, including edits made by the other process.
-	if jsonx.MarshalString(cur) != jsonx.MarshalString(expected) {
+	if cur == nil || jsonx.MarshalString(cur) != jsonx.MarshalString(expected) {
 		return nil, errCatalogChanged
 	}
 	if linked != nil {
 		linkedID, _ := linked.Val("id").(string)
-		current, err := providerByID(ctx, q, linkedID)
-		if err != nil || current == nil || linkedRevision(current) != linkedRevision(linked) {
+		if current, err := providerByID(ctx, q, linkedID); err != nil || current == nil || linkedRevision(current) != linkedRevision(linked) {
 			return nil, errCatalogChanged
 		}
 	}

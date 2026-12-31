@@ -21,19 +21,16 @@ export interface OpenRouterImageGenerationResponse {
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export function openRouterCatalogBase(baseURL?: string | null): string {
-    if (baseURL == null || baseURL === '') return 'https://openrouter.ai/api/v1';
-    // Validate the base first: appending /models to a bare scheme can turn "models" into the host.
+    if (!baseURL) return 'https://openrouter.ai/api/v1';
     const url = new URL(baseURL);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('OpenRouter requires an HTTP or HTTPS base URL');
     return baseURL.replace(/\/+$/, '');
 }
 
-export function linkedOpenRouterModelsRequest(provider: { baseURL?: string | null; apiKey: string }) {
-    return {
-        url: `${openRouterCatalogBase(provider.baseURL)}/models`,
-        headers: { Authorization: `Bearer ${provider.apiKey}` },
-    };
-}
+export const linkedOpenRouterModelsRequest = (provider: { baseURL?: string | null; apiKey: string }) => ({
+    url: `${openRouterCatalogBase(provider.baseURL)}/models`,
+    headers: { Authorization: `Bearer ${provider.apiKey}` },
+});
 
 function unique(values: Array<string | undefined>): string[] | undefined {
     const merged = [...new Set(values.filter((value): value is string => Boolean(value)))];
